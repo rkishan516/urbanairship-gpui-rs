@@ -247,6 +247,7 @@ fn an_input_that_is_off_keeps_the_press_unless_it_is_a_toggle_layout(cx: &mut Te
     let numbers = json!({ "type": "number_range", "start": 1, "end": 3, "bindings": bindings() });
     let list = json!({
         "options": { "type": "static", "options": [{ "reporting_value": "a", "label": "One" }] },
+        "text_appearance": {},
     });
     let inputs = [
         (inner("toggle", look()), "inner", true),

@@ -247,11 +247,14 @@ pub struct Unsupported {
     pub view_type: String,
     pub reason: String,
     /// Whether the Web SDK shows nothing of a scene with such a view on screen. Without this it
-    /// leaves the place of the view empty, as it does for a type that it does not know.
+    /// leaves the place of the view empty, as it does for a type that it does not know. A
+    /// `pager_indicator` without bindings is left empty only outside of a pager controller.
     pub is_known: bool,
     /// Whether it does so while the view is hidden or on a later page as well. It asks all views
     /// for their pictures before it shows any.
     pub stops_unseen: bool,
+    /// Whether it does so while the view itself is hidden, once it has built what the view is in.
+    pub stops_hidden: bool,
 }
 
 impl View {
@@ -448,6 +451,7 @@ impl ViewKind {
                 reason: "the view has no type".into(),
                 is_known: false,
                 stops_unseen: false,
+                stops_hidden: false,
             });
         };
         let view_type = view_type.to_owned();
@@ -457,18 +461,24 @@ impl ViewKind {
                 reason: format!("it is inside more than {} views", View::MAX_DEPTH - 1),
                 is_known: true,
                 stops_unseen: false,
+                stops_hidden: false,
             });
         }
         let value = Value::Object(object);
-        let stops_unseen = has_no_picture(&view_type, &value);
-        Self::decode(&view_type, value).unwrap_or_else(|reason| {
+        let unsupported = |view_type, reason, stops| {
             Self::Unsupported(Unsupported {
                 view_type,
-                reason: reason.to_string(),
+                reason,
                 is_known: true,
-                stops_unseen,
+                stops_unseen: matches!(stops, Stops::Always),
+                stops_hidden: matches!(stops, Stops::OnceAround),
             })
-        })
+        };
+        if let Some((reason, stops)) = lack(&view_type, &value) {
+            return unsupported(view_type, reason.into(), stops);
+        }
+        Self::decode(&view_type, value)
+            .unwrap_or_else(|error| unsupported(view_type, error.to_string(), Stops::OnceShown))
     }
 
     fn decode(view_type: &str, mut value: Value) -> serde_json::Result<Self> {
@@ -478,10 +488,8 @@ impl ViewKind {
                 reason,
                 is_known: false,
                 stops_unseen: false,
+                stops_hidden: false,
             }));
-        }
-        if let Some(missing) = missing_in_items(view_type, &value) {
-            return Err(serde_json::Error::custom(missing));
         }
         let empty = without_its_picture(view_type, &value);
         if let Some(empty) = empty {
@@ -532,6 +540,7 @@ impl ViewKind {
                 reason: format!("unknown view type {other}"),
                 is_known: false,
                 stops_unseen: false,
+                stops_hidden: false,
             })),
         }
     }
@@ -552,49 +561,147 @@ fn left_out(view_type: &str, value: &Value) -> Option<String> {
             (!has_name).then(|| "the custom view has no name".into())
         }
         "pager_indicator" => {
-            let has_bindings = value.get("bindings").is_some_and(|it| !it.is_null());
-            (!has_bindings).then(|| "the indicator has no bindings".into())
+            let lacks = |it: &str| is_gone(value, it);
+            (lacks("/bindings/selected") || lacks("/bindings/unselected"))
+                .then(|| "the indicator has no bindings".into())
         }
         _ => None,
     }
 }
 
-/// What an item of this layout lacks that the Web SDK cannot do without. Any other bad item is
-/// dropped.
-fn missing_in_items(view_type: &str, value: &Value) -> Option<&'static str> {
-    let is_linear = view_type == "linear_layout";
-    if !is_linear && !matches!(view_type, "container" | "grid_layout" | "pager") {
-        return None;
-    }
-    let items = value.get("items").and_then(Value::as_array)?;
-    let lacks = |key: &str| {
-        let mut items = items.iter().filter_map(Value::as_object);
-        items.any(|item| item.get(key).is_none_or(Value::is_null))
-    };
-    if lacks("view") {
-        Some(NO_VIEW)
-    } else if is_linear && lacks("size") {
-        Some("an item has no size")
-    } else {
-        None
-    }
+/// When the Web SDK ends a scene because of a view that lacks a key.
+enum Stops {
+    /// Before the scene opens, wherever the view is: it cannot look for the pictures in it.
+    Always,
+    /// Once it builds what the view is in, even if the view itself is hidden.
+    OnceAround,
+    /// Once it builds the view.
+    OnceShown,
 }
 
-/// Whether the view, if it cannot be read, is one that the Web SDK fails on while it looks for
-/// the pictures of a scene.
-fn has_no_picture(view_type: &str, value: &Value) -> bool {
+/// What the view lacks that the Web SDK cannot do without. What the model needs as well is left to
+/// its decoders if it is [`Stops::OnceShown`].
+fn lack(view_type: &str, value: &Value) -> Option<(&'static str, Stops)> {
+    let no_picture = no_picture(view_type, value).map(|it| (it, Stops::Always));
+    no_picture
+        .or_else(|| nothing_to_build(view_type, value).map(|it| (it, Stops::OnceAround)))
+        .or_else(|| nothing_to_draw(view_type, value).map(|it| (it, Stops::OnceShown)))
+}
+
+/// What breaks the search for the pictures of a scene, which goes through all its views.
+fn no_picture(view_type: &str, value: &Value) -> Option<&'static str> {
+    let items = value.get("items");
     match view_type {
+        "container" | "linear_layout" | "grid_layout" | "pager" => {
+            let is_flow = matches!(view_type, "container" | "linear_layout");
+            if items.map_or(is_flow, |it| !it.is_array()) {
+                Some("its items are no list")
+            } else if some_item(value, |it| !has_view(it)) {
+                Some("an item has no view")
+            } else if is_flow && some_item(value, |it| is_gone(it, "/size")) {
+                Some("an item has no size")
+            } else {
+                None
+            }
+        }
+        "stack_image_button" | "stack_image_view" => {
+            if items.is_some_and(|it| !it.is_array()) {
+                Some("its items are no list")
+            } else {
+                some_item(value, Value::is_null).then_some("an item is null")
+            }
+        }
+        "scroll_layout"
+        | "button_layout"
+        | "pager_controller"
+        | "form_controller"
+        | "nps_form_controller"
+        | "state_controller"
+        | "video_controller"
+        | "checkbox_controller"
+        | "radio_input_controller"
+        | "score_controller"
+        | "basic_toggle_layout"
+        | "checkbox_toggle_layout"
+        | "radio_input_toggle_layout"
+        | "score_toggle_layout" => {
+            let is_odd = value.get("view").is_some() && !has_view(value);
+            is_odd.then_some("it has no view")
+        }
         "image_button" => match value.get("image") {
-            Some(Value::Object(image)) => image.get("url").is_some_and(|url| !url.is_string()),
-            Some(Value::Array(_)) => false,
-            _ => true,
+            Some(Value::Object(image)) => {
+                let is_url = image.get("type").is_some_and(|it| it == "url");
+                let is_odd = image.get("url").is_some_and(|url| !url.is_string());
+                (is_url && is_odd).then_some("the url of its image is no text")
+            }
+            Some(Value::Array(_)) => None,
+            _ => Some("it has no image"),
         },
-        "media" => value["media_type"] == "image" && !value["url"].is_string(),
-        _ => missing_in_items(view_type, value) == Some(NO_VIEW),
+        "media" => {
+            let has_none = value["media_type"] == "image" && !value["url"].is_string();
+            has_none.then_some("the image has no url")
+        }
+        _ => None,
     }
 }
 
-const NO_VIEW: &str = "an item has no view";
+/// What the Web SDK reads of a view before it asks whether the view is hidden.
+fn nothing_to_build(view_type: &str, value: &Value) -> Option<&'static str> {
+    match view_type {
+        "checkbox" | "radio_input" | "toggle" => {
+            is_gone(value, "/style").then_some("it has no style")
+        }
+        "grid_layout" => {
+            let is_odd = |edge: &str| value.get(edge).is_some_and(|it| !has_view(it));
+            if is_gone(value, "/config/columns") {
+                Some("it has no columns")
+            } else if value.get("items").is_none() {
+                Some("it has no items")
+            } else {
+                (is_odd("header") || is_odd("footer")).then_some("its header or footer has no view")
+            }
+        }
+        _ => None,
+    }
+}
+
+fn nothing_to_draw(view_type: &str, value: &Value) -> Option<&'static str> {
+    let (is_bad, reason) = match view_type {
+        "container" => {
+            let has_no_place = some_item(value, |it| is_gone(it, "/position"));
+            (has_no_place, "an item has no position")
+        }
+        "stack_image_button" | "stack_image_view" => {
+            let is_empty = |it: &Value| it["type"] == "shape" && is_gone(it, "/shape");
+            (some_item(value, is_empty), "an item has no shape")
+        }
+        "radio_input" | "radio_input_toggle_layout" | "score_toggle_layout" => {
+            let is_mute = is_gone(value, "/reporting_value");
+            (is_mute, "it has no reporting value")
+        }
+        "text_input" | "dropdown_input" => {
+            let is_plain = is_gone(value, "/text_appearance");
+            (is_plain, "it has no text appearance")
+        }
+        _ => return None,
+    };
+    is_bad.then_some(reason)
+}
+
+fn some_item(value: &Value, is_bad: impl Fn(&Value) -> bool) -> bool {
+    let items = value.get("items").and_then(Value::as_array);
+    items.is_some_and(|it| it.iter().any(is_bad))
+}
+
+fn is_gone(value: &Value, at: &str) -> bool {
+    value.pointer(at).is_none_or(Value::is_null)
+}
+
+/// To the Web SDK a list is a view without a type.
+fn has_view(value: &Value) -> bool {
+    let view = value.get("view");
+    view.is_some_and(|it| it.is_object() || it.is_array())
+}
 
 /// The type with nothing in it that stands for this view, if it is a button or an icon without a
 /// picture that can be read. The Web SDK draws such a view empty.

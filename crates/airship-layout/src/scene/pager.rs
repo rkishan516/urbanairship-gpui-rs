@@ -330,11 +330,7 @@ impl Pager {
                 .into_iter()
                 .flatten()
                 .find(|it| applies(it.when_state_matches.as_ref(), state))
-                .and_then(|it| {
-                    self.pages
-                        .iter()
-                        .position(|page| page.identifier == it.page_id)
-                });
+                .and_then(|it| self.pages.iter().position(|page| it.leads_to(page)));
         }
         way
     }

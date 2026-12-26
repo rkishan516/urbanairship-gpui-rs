@@ -12,6 +12,7 @@ static NO_PLACEMENT: LazyLock<Unsupported> = LazyLock::new(|| Unsupported {
     reason: "the placement for this window cannot be read".into(),
     is_known: true,
     stops_unseen: true,
+    stops_hidden: false,
 });
 
 impl AirshipLayout {
@@ -25,9 +26,10 @@ impl AirshipLayout {
     /// shows nothing of it. The place of every other unsupported view stays empty.
     ///
     /// A view that is hidden when the scene opens stops nothing, and neither does one behind the
-    /// next page of a pager, unless it [`stops_unseen`](Unsupported::stops_unseen). Once the user
-    /// gets there, [`SceneState::is_broken`] says so. A placement that cannot be read is listed too,
-    /// as the view type `presentation`.
+    /// next page of a pager, unless it [`stops_unseen`](Unsupported::stops_unseen) or
+    /// [`stops_hidden`](Unsupported::stops_hidden). Once the user gets there,
+    /// [`SceneState::is_broken`] says so. A placement that cannot be read is listed too, as the view
+    /// type `presentation`.
     pub fn stopping_views_in(&self, environment: &Environment, seed: &str) -> Vec<&Unsupported> {
         let host = self.environment(environment.clone());
         if self.presentation.is_unplaced(&host) {
@@ -44,8 +46,7 @@ impl AirshipLayout {
         let mut found = Vec::new();
         self.view.walk(&mut |view| {
             if let Some(it) = unreadable(&scene, view)
-                && it.is_known
-                && (it.stops_unseen || is_built(&scene, view))
+                && (it.stops_unseen || breaks(&scene, view, it))
             {
                 found.push(it);
             }
@@ -59,9 +60,9 @@ impl SceneState {
     /// cannot. The Web SDK takes the whole scene away then, at once and without a report of its end.
     pub fn is_broken(&self) -> bool {
         self.layout().presentation.is_unplaced(self.environment())
-            || self.views().any(|view| {
-                unreadable(self, view).is_some_and(|it| it.is_known) && is_built(self, view)
-            })
+            || self
+                .views()
+                .any(|view| unreadable(self, view).is_some_and(|it| breaks(self, view, it)))
     }
 }
 
@@ -90,9 +91,22 @@ fn is_given(scene: &SceneState, view: &View, label: &Label, lacking: &Lacking) -
     (!lacking.text || text.is_some()) && (!lacking.text_appearance || look.is_some())
 }
 
+/// Whether the Web SDK has come to the view and fails on it.
+fn breaks(scene: &SceneState, view: &View, unsupported: &Unsupported) -> bool {
+    // It builds no indicator outside of a pager controller, so there it misses nothing.
+    let counts_pages = || {
+        unsupported.view_type == "pager_indicator"
+            && scene
+                .with_parents(view.id)
+                .any(|it| matches!(it.kind, ViewKind::PagerController(_)))
+    };
+    (unsupported.is_known || counts_pages()) && is_built(scene, view, unsupported.stops_hidden)
+}
+
 /// Whether the Web SDK has built the view: everything that is switched on, on the pages around the
-/// one that shows and on those it has built before.
-fn is_built(scene: &SceneState, view: &View) -> bool {
+/// one that shows and on those it has built before. With `is_hidden_too` the view itself can be
+/// switched off.
+fn is_built(scene: &SceneState, view: &View, is_hidden_too: bool) -> bool {
     let line: Vec<&Arc<View>> = scene.with_parents(view.id).collect();
     let is_near = |child: &View, parent: &View| match &parent.kind {
         ViewKind::Pager(pager) => {
@@ -104,6 +118,7 @@ fn is_built(scene: &SceneState, view: &View) -> bool {
             .is_some_and(|content| content.id == child.id),
         _ => true,
     };
-    line.iter().all(|it| scene.is_visible(it.id))
+    let mut switched = line.iter().skip(usize::from(is_hidden_too));
+    switched.all(|it| scene.is_visible(it.id))
         && line.windows(2).all(|pair| is_near(pair[0], pair[1]))
 }

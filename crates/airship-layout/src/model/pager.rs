@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use super::color::{LayoutColor, or_unseen, unpainted};
 use super::graphic::{Background, Bindings};
 use super::outcome::{ActionsPayload, Outcome, Outcomes, StateAction};
-use super::style::Direction;
+use super::style::{Direction, length};
 use super::view::{LocalizedText, View};
 use crate::predicate::Predicate;
 use crate::{lossy, name};
@@ -42,6 +42,7 @@ pub struct DisableSwipe {
 pub struct PagerItem {
     /// `undefined` if the page has none. Anything but a text is written as JSON.
     pub identifier: String,
+    key: Option<PageKey>,
     /// Run every time the page is shown.
     pub on_display: Vec<Outcome>,
     pub automated_actions: Vec<AutomatedAction>,
@@ -52,10 +53,30 @@ pub struct PagerItem {
     pub view: Arc<View>,
 }
 
+/// An identifier with its type, by which the Web SDK tells pages apart. What JavaScript does not
+/// take as true names no page, and neither does an object or a list.
+#[derive(Debug, Clone, PartialEq)]
+enum PageKey {
+    Text(String),
+    Number(f64),
+    True,
+}
+
+impl PageKey {
+    fn new(identifier: Option<&Value>) -> Option<Self> {
+        match identifier? {
+            Value::String(it) if !it.is_empty() => Some(Self::Text(it.clone())),
+            Value::Number(it) => it.as_f64().filter(|it| *it != 0.0).map(Self::Number),
+            Value::Bool(true) => Some(Self::True),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct PagerItemWire {
-    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
-    identifier: String,
+    #[serde(default, deserialize_with = "name::given")]
+    identifier: Option<Value>,
     #[serde(default, deserialize_with = "lossy::optional_list")]
     display_outcomes: Option<Vec<Outcome>>,
     #[serde(default, deserialize_with = "lossy::list")]
@@ -96,7 +117,8 @@ impl From<PagerItemWire> for PagerItem {
                 .collect()
         });
         Self {
-            identifier: wire.identifier,
+            key: PageKey::new(wire.identifier.as_ref()),
+            identifier: name::text(wire.identifier),
             on_display,
             automated_actions: wire.automated_actions,
             accessibility_actions: wire.accessibility_actions,
@@ -107,10 +129,37 @@ impl From<PagerItemWire> for PagerItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "PageSelectorWire")]
 pub struct PageSelector {
-    #[serde(default)]
     pub when_state_matches: Option<Predicate>,
+    /// Written like [`PagerItem::identifier`]. Ask [`leads_to`](Self::leads_to) for the page.
     pub page_id: String,
+    key: Option<PageKey>,
+}
+
+#[derive(Deserialize)]
+struct PageSelectorWire {
+    #[serde(default)]
+    when_state_matches: Option<Predicate>,
+    #[serde(default, deserialize_with = "name::given")]
+    page_id: Option<Value>,
+}
+
+impl From<PageSelectorWire> for PageSelector {
+    fn from(wire: PageSelectorWire) -> Self {
+        Self {
+            when_state_matches: wire.when_state_matches,
+            key: PageKey::new(wire.page_id.as_ref()),
+            page_id: name::text(wire.page_id),
+        }
+    }
+}
+
+impl PageSelector {
+    /// Whether `page` has the identifier that this one names, of the same type.
+    pub fn leads_to(&self, page: &PagerItem) -> bool {
+        self.key.is_some() && self.key == page.key
+    }
 }
 
 /// Runs by itself once its page has been shown for `delay` seconds.
@@ -319,7 +368,7 @@ pub struct PagerCompletion {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PagerIndicator {
     pub bindings: Bindings,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "length")]
     pub spacing: f64,
     #[serde(default, deserialize_with = "lossy::list")]
     pub automated_accessibility_actions: Vec<IndicatorAnnouncement>,
@@ -369,7 +418,7 @@ pub enum StoryStyle {
         #[serde(default, deserialize_with = "lossy::field")]
         sizing: StorySizing,
         /// Points between segments. Absent means 10.
-        #[serde(default, deserialize_with = "lossy::field")]
+        #[serde(default, deserialize_with = "length")]
         spacing: Option<f64>,
         #[serde(default = "unpainted", deserialize_with = "or_unseen")]
         progress_color: LayoutColor,

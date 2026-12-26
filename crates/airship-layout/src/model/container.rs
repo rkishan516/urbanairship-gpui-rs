@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 
 use super::graphic::{Background, Override};
-use super::style::{Direction, HorizontalPosition, Margin, Position, Size};
+use super::style::{Direction, HorizontalPosition, Margin, Position, Size, length, strict_length};
 use super::view::View;
 use crate::environment::LengthRange;
 use crate::lossy;
@@ -41,7 +41,7 @@ pub struct LinearLayout {
     #[serde(default, deserialize_with = "lossy::field")]
     pub direction: Direction,
     /// Points between two items.
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "length")]
     pub spacing: f64,
     /// Read the order from `SceneState::item_order`.
     #[serde(default, deserialize_with = "lossy::field")]
@@ -229,10 +229,12 @@ pub enum GridColumns {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ColumnWidth {
     Fixed {
+        #[serde(deserialize_with = "strict_length")]
         size: f64,
     },
     /// Multiply by the environment's text scale.
     TextScaled {
+        #[serde(deserialize_with = "strict_length")]
         size: f64,
     },
 }
@@ -251,12 +253,14 @@ impl ColumnWidth {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GridSpacing {
     Fixed {
+        #[serde(deserialize_with = "strict_length")]
         space: f64,
     },
     /// Takes up the space that the cells leave.
     Spread {
+        #[serde(deserialize_with = "strict_length")]
         min_space: f64,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "strict_length")]
         max_space: Option<f64>,
     },
 }

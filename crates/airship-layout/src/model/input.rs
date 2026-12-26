@@ -15,7 +15,7 @@ use super::graphic::{Background, Bindings, Icon, Override, ToggleStyle};
 use super::inference::AiInference;
 use super::outcome::Outcomes;
 use super::preset;
-use super::style::TextAppearance;
+use super::style::{TextAppearance, length};
 use super::view::{EnableBehavior, View};
 use crate::{lossy, name};
 
@@ -294,13 +294,18 @@ fn primitive(value: Value) -> Option<Value> {
     }
 }
 
+/// What JavaScript takes off the ends of a text.
+fn is_space(it: char) -> bool {
+    it == '\u{feff}' || (it.is_whitespace() && it != '\u{85}')
+}
+
 /// `Number(value)` of JavaScript.
 fn number(value: &Value) -> Option<f64> {
     let text = match value {
         Value::Null => return Some(0.),
         Value::Bool(it) => return Some(f64::from(u8::from(*it))),
         Value::Number(it) => return it.as_f64(),
-        Value::String(text) => text.trim(),
+        Value::String(text) => text.trim_matches(is_space),
         _ => return None,
     };
     if text.is_empty() {
@@ -337,7 +342,7 @@ pub enum ScoreStyle {
         start: Option<i64>,
         #[serde(default, deserialize_with = "lossy::field")]
         end: Option<i64>,
-        #[serde(default, deserialize_with = "lossy::field")]
+        #[serde(default, deserialize_with = "length")]
         spacing: f64,
         bindings: Bindings,
         /// Absent keeps all numbers on one line.
@@ -358,7 +363,7 @@ impl ScoreStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct ScoreWrapping {
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "length")]
     pub line_spacing: f64,
     #[serde(deserialize_with = "lossy::field")]
     pub max_items_per_line: Option<u32>,
@@ -481,8 +486,8 @@ fn options<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<DropdownOption>, D::Er
             }
         }
         Value::Object(mut wire) => match wire.remove("options") {
-            Some(options) => listed(options),
-            None => Err(D::Error::missing_field("options")),
+            Some(options) if !options.is_null() => listed(options),
+            _ => Err(D::Error::missing_field("options")),
         },
         _ => Err(D::Error::custom(
             "options that are neither a list nor a preset",

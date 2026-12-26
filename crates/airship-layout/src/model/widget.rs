@@ -12,7 +12,7 @@ use super::graphic::{
 };
 use super::outcome::Outcomes;
 use super::pager::outcomes_without;
-use super::style::{MarkdownOptions, Position, TextAppearance};
+use super::style::{MarkdownOptions, Position, TextAppearance, length};
 use super::view::{Unsupported, View};
 use crate::lossy;
 
@@ -98,6 +98,7 @@ impl Label {
                 reason: error.to_string(),
                 is_known: true,
                 stops_unseen: false,
+                stops_hidden: false,
             },
         });
         Ok(label)
@@ -184,7 +185,7 @@ fn second_level() -> u8 {
 pub struct FloatingIcon {
     pub icon: Icon,
     /// Points between the icon and the text.
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "length")]
     pub space: f64,
 }
 

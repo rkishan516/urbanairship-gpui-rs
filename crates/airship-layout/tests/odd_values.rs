@@ -88,6 +88,16 @@ fn a_colour_is_read_however_it_is_written() {
         // The second digit of a part may be none.
         ("#FFZ000", Rgba::BLACK),
         ("#FF0Z00", half_red),
+        ("1_2_3_", Rgba::opaque(1, 2, 3).with_opacity(0.5)),
+        ("0_0_0_", Rgba::BLACK.with_opacity(0.5)),
+        ("_1_2_3", Rgba::BLACK),
+        // It is `parseInt(part, 16)`, for which `0x` is a prefix without a number.
+        ("0x1234", Rgba::BLACK),
+        ("120x34", Rgba::BLACK),
+        ("12340X", Rgba::BLACK),
+        ("0xFF0000", Rgba::BLACK),
+        ("FF00000x", Rgba::BLACK),
+        ("0x1", Rgba::BLACK),
         // More than four parts have the opacity at the end.
         ("#FF000080FF", shine(0x80)),
         ("#FF00008012345678", shine(0x80)),
@@ -112,6 +122,7 @@ fn an_opacity_is_read_as_in_css() {
         (json!(-1), 0.),
         (json!("0.5"), 0.5),
         (json!(" 0.5 "), 0.5),
+        (json!("\t\n\r\u{c}0.5\u{c}"), 0.5),
         (json!("50%"), 0.5),
         (json!([0.5]), 0.5),
         (json!("+.5"), 0.5),
@@ -138,6 +149,11 @@ fn an_opacity_is_read_as_in_css() {
         json!("nan"),
         json!("infinity"),
         json!([null]),
+        // Unlike JavaScript, CSS takes none of these for a space.
+        json!("\u{b}0.5"),
+        json!("0.5\u{a0}"),
+        json!("\u{2003}0.5"),
+        json!("\u{feff}0.5"),
     ] {
         let color = icon_color(hex(json!("#FF0000"), alpha.clone()));
         assert_eq!(color, Some(Rgba::BLACK), "{alpha}");
@@ -607,6 +623,8 @@ fn a_gradient_with_a_colour_that_cannot_be_read_is_not_drawn() {
     assert_eq!(stops(json!({ "default": { "hex": "#0000FF" } })), 1);
     assert_eq!(stops(json!({ "default": odd, "selectors": [green] })), 1);
     assert_eq!(stops(json!({ "default": odd })), 0);
+    assert_eq!(stops(json!({ "default": { "hex": "1_2_3_" } })), 1);
+    assert_eq!(stops(json!({ "default": { "hex": "0x1234" } })), 0);
 }
 
 #[test]
@@ -651,6 +669,10 @@ fn the_ends_of_a_score_are_read_however_they_are_written() {
         (json!(8), json!("10"), vec![8, 9, 10]),
         (json!("1"), json!("3"), vec![1, 2, 3]),
         (json!(" 1"), json!(" 3 "), vec![1, 2, 3]),
+        (json!("\u{feff}1"), json!(3), vec![1, 2, 3]),
+        (json!(1), json!("\u{a0}3\u{2028}\u{feff}"), vec![1, 2, 3]),
+        (json!("\u{85}1"), json!(3), vec![]),
+        (json!("\u{200b}1"), json!(3), vec![]),
         (json!("+1"), json!(3), vec![1, 2, 3]),
         (json!("0x1"), json!(3), vec![1, 2, 3]),
         (json!(0), json!(2.5), vec![0, 1, 2]),
@@ -727,4 +749,142 @@ fn a_page_shows_whatever_its_identifier_is() {
         assert_eq!(first(Some(identifier.clone())), expected, "{identifier}");
     }
     assert_eq!(first(None), "undefined");
+}
+
+/// Every length that a view can state, as this one.
+fn of_length(length: f64) -> AirshipLayout {
+    let red = json!({ "default": { "hex": "#FF0000", "alpha": 1 } });
+    let size = json!({ "width": length.abs(), "height": length.abs() });
+    let margin = json!({ "top": length, "bottom": length, "start": length, "end": length });
+    let corners = json!({
+        "top_left": length, "top_right": length, "bottom_left": length, "bottom_right": length,
+    });
+    let shadow = json!({
+        "color": red, "radius": length, "blur_radius": length, "offset_x": length,
+        "offset_y": length,
+    });
+    let icon = json!({
+        "type": "floating", "space": length,
+        "icon": { "type": "icon", "icon": "close", "color": red },
+    });
+    let mut words = label("Words", json!({}));
+    words["border"] = json!({ "radius": length, "stroke_width": length, "corner_radius": corners });
+    words["shadow"] = json!({ "selectors": [{ "shadow": { "box_shadow": shadow } }] });
+    words["icon_start"] = icon;
+    words["markdown"] = json!({ "appearance": { "highlight": { "corner_radius": length } } });
+    let marks = json!({ "shapes": [], "text_appearance": {} });
+    let marks = json!({ "selected": marks, "unselected": marks });
+    let score = json!({
+        "type": "score", "identifier": "it",
+        "style": {
+            "type": "number_range", "start": 0, "end": 3, "spacing": length, "bindings": marks,
+            "wrapping": { "line_spacing": length },
+        },
+    });
+    let progress = json!({
+        "type": "linear_progress", "spacing": length, "progress_color": red, "track_color": red,
+    });
+    let grid = |columns: Value, spacing: Value| {
+        json!({
+            "type": "grid_layout", "items": [],
+            "config": { "columns": columns, "column_spacing": spacing, "row_spacing": spacing },
+        })
+    };
+    let views = [
+        words,
+        score,
+        json!({ "type": "pager_indicator", "spacing": length, "bindings": marks }),
+        json!({ "type": "story_indicator", "source": { "type": "pager" }, "style": progress }),
+        grid(
+            json!({ "type": "fit", "min_width": { "type": "fixed", "size": length } }),
+            json!({ "type": "fixed", "space": length }),
+        ),
+        grid(
+            json!({ "type": "fit", "min_width": { "type": "text_scaled", "size": length } }),
+            json!({ "type": "spread", "min_space": length, "max_space": length }),
+        ),
+    ];
+    let items = views.map(|view| json!({ "size": size, "margin": margin, "view": view }));
+    let view = json!({
+        "type": "linear_layout", "direction": "vertical", "spacing": length, "items": items,
+    });
+    layout("modal", json!({ "size": size }), view)
+}
+
+#[test]
+fn a_length_without_measure_is_the_longest_one_of_edge() {
+    for (length, longest) in [
+        (33_554_429., 33_554_428.),
+        (1e39, 33_554_428.),
+        (1e300, 33_554_428.),
+        (-1e39, -33_554_428.),
+    ] {
+        let read = of_length(length);
+        assert_eq!(read.unsupported_views(), Vec::<&_>::new(), "{length}");
+        assert_eq!(read.view, of_length(longest).view, "{length}");
+    }
+    assert_ne!(of_length(33_554_427.).view, of_length(33_554_428.).view);
+}
+
+#[test]
+fn a_page_leads_to_the_one_with_the_same_identifier_of_the_same_type() {
+    let pager = |page_id: Option<Value>, identifier: Option<Value>| {
+        let mut selector = json!({});
+        if let Some(it) = page_id {
+            selector["page_id"] = it;
+        }
+        let first = json!({
+            "identifier": "first", "view": label("Page", json!({})),
+            "branching": { "next_page": { "selectors": [selector] } },
+        });
+        let mut second = json!({ "view": label("Page", json!({})) });
+        if let Some(it) = identifier {
+            second["identifier"] = it;
+        }
+        match read(json!({ "type": "pager", "items": [first, second] })) {
+            ViewKind::Pager(pager) => pager,
+            other => panic!("{other:?}"),
+        }
+    };
+    let leads = |page_id: Option<Value>, identifier: Option<Value>| {
+        let pager = pager(page_id, identifier);
+        pager.items[0].next_page[0].leads_to(&pager.items[1])
+    };
+    for same in [
+        json!("two"),
+        json!("undefined"),
+        json!(5),
+        json!(-1.5),
+        json!(true),
+        json!(9_007_199_254_740_992_u64),
+    ] {
+        assert!(leads(Some(same.clone()), Some(same.clone())), "{same}");
+    }
+    assert!(leads(Some(json!(3)), Some(json!(3.0))));
+    for (page_id, identifier) in [
+        (json!(5), json!("5")),
+        (json!("5"), json!(5)),
+        (json!("true"), json!(true)),
+        (json!("null"), json!(null)),
+        (json!("[1]"), json!([1])),
+    ] {
+        let found = leads(Some(page_id.clone()), Some(identifier.clone()));
+        assert!(!found, "{page_id} {identifier}");
+    }
+    // JavaScript takes none of these for a value, or never two of them for the same.
+    for never in [
+        json!(""),
+        json!(0),
+        json!(false),
+        json!(null),
+        json!([1]),
+        json!({}),
+    ] {
+        assert!(!leads(Some(never.clone()), Some(never.clone())), "{never}");
+    }
+    assert!(!leads(None, None));
+    assert_eq!(
+        pager(Some(json!(5)), None).items[0].next_page[0].page_id,
+        "5"
+    );
 }

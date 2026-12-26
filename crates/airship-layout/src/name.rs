@@ -14,12 +14,20 @@ pub(crate) fn undefined() -> String {
 }
 
 pub(crate) fn text_of<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    Ok(
-        match lossy::with_whole_numbers(Value::deserialize(deserializer)?) {
-            Value::String(text) => text,
-            other => other.to_string(),
-        },
-    )
+    given(deserializer).map(text)
+}
+
+/// Tells null from nothing at all.
+pub(crate) fn given<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+pub(crate) fn text(identifier: Option<Value>) -> String {
+    match identifier.map(lossy::with_whole_numbers) {
+        None => undefined(),
+        Some(Value::String(text)) => text,
+        Some(other) => other.to_string(),
+    }
 }
 
 /// Whether the layout has an identifier there, if only an empty one.

@@ -41,11 +41,8 @@ fn a_container_cuts_a_child_that_is_too_large(cx: &mut TestAppContext) {
         let stripe = |view: fn(Value, Value) -> Value| view(json!(width), json!(height));
         list(direction, vec![stripe(red), stripe(blue), stripe(red)])
     };
-    let wide = stack(vec![sized(
-        json!(120),
-        json!(20),
-        stripes("horizontal", 40, 20),
-    )]);
+    let wide = sized(json!(120), json!(20), stripes("horizontal", 40, 20));
+    let wide = stack(vec![centered(wide)]);
     let [red, blue] = seen(cx, placed(json!(100), json!(20), wide));
     assert_eq!(red, [[0., 0., 40., 20.], [80., 0., 20., 20.]]);
     assert_eq!(
@@ -54,11 +51,8 @@ fn a_container_cuts_a_child_that_is_too_large(cx: &mut TestAppContext) {
         "it starts where the box starts"
     );
 
-    let high = stack(vec![sized(
-        json!(50),
-        json!(60),
-        stripes("vertical", 50, 20),
-    )]);
+    let high = sized(json!(50), json!(60), stripes("vertical", 50, 20));
+    let high = stack(vec![centered(high)]);
     let [red, blue] = seen(cx, placed(json!(50), json!(40), high));
     assert_eq!(red, [[0., 0., 50., 10.], [0., 30., 50., 10.]]);
     assert_eq!(blue, [[0., 10., 50., 20.]], "it is in the middle");
@@ -67,7 +61,7 @@ fn a_container_cuts_a_child_that_is_too_large(cx: &mut TestAppContext) {
 /// As in a browser. Two pixels of the screen are one point here.
 #[gpui::test]
 fn an_edge_halfway_between_two_pixels_goes_right_and_down(cx: &mut TestAppContext) {
-    let small = stack(vec![red(json!(15.5), json!(15.5))]);
+    let small = stack(vec![centered(red(json!(15.5), json!(15.5)))]);
     let [red_boxes, _] = seen(cx, placed(json!(100), json!(100), small));
     assert_eq!(red_boxes, [[42.5, 42.5, 15.5, 15.5]]);
 

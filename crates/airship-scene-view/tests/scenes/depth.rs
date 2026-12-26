@@ -174,7 +174,7 @@ fn the_deepest_scene_leaves_most_of_a_small_stack_to_the_app() {
             1,
             Box::new(move |view| {
                 merged(
-                    json!({ "type": "container", "items": [item(view)] }),
+                    json!({ "type": "container", "items": [centered(item(view))] }),
                     look(),
                 )
             }),

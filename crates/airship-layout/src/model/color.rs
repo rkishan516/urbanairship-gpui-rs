@@ -7,6 +7,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use super::style::css_trim;
 use crate::environment::{Condition, Environment};
 use crate::lossy;
 
@@ -111,8 +112,12 @@ fn pairs_of_digits(text: &str) -> Vec<(char, char)> {
     pairs
 }
 
-/// The number before the first letter that is no digit.
+/// `parseInt(part, 16)` of JavaScript: the number before the first letter that is no digit. `0x` is
+/// a prefix there, which leaves no number.
 fn hex_part((first, second): (char, char)) -> Option<u8> {
+    if first == '0' && matches!(second, 'x' | 'X') {
+        return None;
+    }
     let first = first.to_digit(16)?;
     let number = second.to_digit(16).map_or(first, |it| first * 0x10 + it);
     u8::try_from(number).ok()
@@ -153,9 +158,9 @@ fn opacity(alpha: &Value) -> Option<f32> {
     match alpha {
         Value::Null => Some(1.0),
         Value::Number(number) => Some(number.as_f64()? as f32),
-        Value::String(text) => match text.trim().strip_suffix('%') {
+        Value::String(text) => match css_trim(text).strip_suffix('%') {
             Some(percent) => Some(css_number(percent)? / 100.0),
-            None => css_number(text.trim()),
+            None => css_number(css_trim(text)),
         },
         Value::Array(items) => match &items[..] {
             [item] if !item.is_null() => opacity(item),

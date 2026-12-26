@@ -349,3 +349,21 @@ fn answers_on_a_page_that_a_jump_left_out_do_not_count() {
     let answers = result["forms"]["survey"]["children"].as_object().unwrap();
     assert_eq!(answers.keys().collect::<Vec<_>>(), ["one", "three"]);
 }
+
+#[test]
+fn a_branch_leads_only_to_an_identifier_of_the_same_type() {
+    for (page_id, identifier, expected) in [
+        (json!("two"), json!("two"), vec![0, 1]),
+        (json!(5), json!(5), vec![0, 1]),
+        (json!(5), json!("5"), vec![0]),
+        (json!("5"), json!(5), vec![0]),
+        (json!(""), json!(""), vec![0]),
+        (json!(null), json!(null), vec![0]),
+    ] {
+        let first = plain("one", json!([{ "page_id": page_id }]));
+        let mut second = plain("two", json!([]));
+        second["identifier"] = identifier.clone();
+        let stage = Stage::new(controller(vec![first, second], vec![]));
+        assert_eq!(path(&stage), expected, "{page_id} {identifier}");
+    }
+}

@@ -94,18 +94,23 @@ pub fn parse(source: &str) -> Vec<Run> {
     merge(parser.pieces.into_iter().map(|it| it.run).collect())
 }
 
-/// Every line end as `\n`, and every tab before the text of a line as four spaces.
+/// Every line end as `\n`, and as four spaces each of the first tabs of a line that has nothing but
+/// spaces before them. U+2028 and U+2029 end a line as well.
 fn with_plain_line_starts(source: &str) -> Cow<'_, str> {
     if !source.contains(['\t', '\r']) {
         return source.into();
     }
     let source = source.replace("\r\n", "\n").replace('\r', "\n");
     let line = |line: &str| {
-        let text = line.trim_start_matches([' ', '\t']);
-        let start = &line[..line.len() - text.len()];
-        start.replace('\t', "    ") + text
+        let tabs = line.trim_start_matches(' ');
+        let text = tabs.trim_start_matches('\t');
+        let spaces = &line[..line.len() - tabs.len()];
+        spaces.to_owned() + &"    ".repeat(tabs.len() - text.len()) + text
     };
-    source.split_inclusive('\n').map(line).collect()
+    source
+        .split_inclusive(['\n', '\u{2028}', '\u{2029}'])
+        .map(line)
+        .collect()
 }
 
 /// Drops empty runs and joins neighbours that look the same.

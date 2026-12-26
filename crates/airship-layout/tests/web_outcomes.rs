@@ -13,13 +13,8 @@ use serde_json::{Value, json};
 /// What opens here although the Web SDK shows nothing. Each of them can be shown without the
 /// broken part, or was accepted by the Android SDK.
 const SHOWN_ALL_THE_SAME: &[(&str, &str)] = &[
-    ("container", "/items/0"),
-    ("container", "/items/0/size"),
-    ("linear", "/items/0"),
     ("label", "/text_appearance/color/default"),
-    ("pager_indicator", "/view/items/1/view/bindings"),
     ("dropdown", "/view/items/0/view/options"),
-    ("checkbox", "/view/items/0"),
     ("full_banner", "/presentation/default_placement/shadow"),
     ("full_ib_url", "/items/0/view/button_click"),
     ("full_image", "/items/0/view/url_selectors"),
@@ -66,8 +61,6 @@ const SHOWN_ALL_THE_SAME: &[(&str, &str)] = &[
         "score",
         "/view/items/0/view/style/bindings/unselected/shapes/0/color",
     ),
-    ("score_tl", "/view/items/0/view/view/items"),
-    ("story", "/view/items/0/view/items/0/view"),
 ];
 
 #[derive(Deserialize)]

@@ -205,7 +205,7 @@ fn a_button_that_is_off_is_pale_as_a_whole(cx: &mut TestAppContext) {
         ] }),
         json!({
             "type": "button_layout", "identifier": "nested", "background_color": hex("#00AA00"),
-            "view": { "type": "container", "items": [red] },
+            "view": { "type": "container", "items": [centered(red)] },
         }),
         button("framed", frame),
     ];
@@ -235,7 +235,7 @@ fn a_button_that_is_off_is_pale_as_a_whole(cx: &mut TestAppContext) {
 fn a_button_that_is_off_shows_what_lies_below_it(cx: &mut TestAppContext) {
     let blue = sized(json!(100), json!(40), empty("#0000FF"));
     let above = sized(json!(100), json!(40), off(button("go", json!({}))));
-    let view = json!({ "type": "container", "items": [blue, above] });
+    let view = json!({ "type": "container", "items": [centered(blue), centered(above)] });
     let mut scene = Scene::settled(cx, on_the_last_page(view));
     let corner = scene.at("go").origin;
     assert_eq!(scene.color_at(corner + point(px(2.), px(2.))), 0x6161FF);
@@ -576,7 +576,7 @@ fn a_toggle_layout_has_no_background_and_no_border(cx: &mut TestAppContext) {
         "border": { "stroke_width": 4, "stroke_color": hex("#FF0000") },
     });
     let inner = sized(json!(50), json!(20), empty("#00AA00"));
-    let inner = json!({ "type": "container", "items": [inner] });
+    let inner = json!({ "type": "container", "items": [centered(inner)] });
     let toggle = |kind: &str, extra: Value| {
         let toggle = json!({ "type": kind, "identifier": "own", "view": inner });
         merged(merged(toggle, look.clone()), extra)
