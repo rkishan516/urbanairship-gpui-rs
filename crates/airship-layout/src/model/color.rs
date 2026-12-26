@@ -38,28 +38,10 @@ impl Rgba {
         }
     }
 
-    /// Reads `#RGB`, `#RGBA`, `#RRGGBB` and `#AARRGGBB`. The `#` is optional.
+    /// Reads `#RGB`, `#RGBA`, `#RRGGBB` and `#AARRGGBB`. The `#` is optional. Any other text is read
+    /// as the Web SDK does it, which takes what looks like digits out of it.
     pub fn from_hex(text: &str) -> Option<Self> {
-        let digits: Vec<u8> = digits(text)
-            .chars()
-            .map(|it| Some(it.to_digit(16)? as u8))
-            .collect::<Option<_>>()?;
-        let one = |at: usize| digits[at] * 0x11;
-        let two = |at: usize| digits[at] * 0x10 + digits[at + 1];
-        let (red, green, blue, alpha) = match digits.len() {
-            3 => (one(0), one(1), one(2), 0xFF),
-            4 => (one(0), one(1), one(2), one(3)),
-            // The Web SDK does not look at a seventh digit.
-            6 | 7 => (two(0), two(2), two(4), 0xFF),
-            8 => (two(2), two(4), two(6), two(0)),
-            _ => return None,
-        };
-        Some(Self {
-            red,
-            green,
-            blue,
-            alpha: f32::from(alpha) / 255.0,
-        })
+        Some(HexText::read(text)?.color)
     }
 
     pub fn with_opacity(self, opacity: f32) -> Self {
@@ -70,8 +52,70 @@ impl Rgba {
     }
 }
 
-fn digits(hex: &str) -> &str {
-    hex.trim().trim_matches('#')
+struct HexText {
+    color: Rgba,
+    states_opacity: bool,
+}
+
+impl HexText {
+    fn read(text: &str) -> Option<Self> {
+        let text = text.strip_prefix('#').unwrap_or(text);
+        let is_short = text.encode_utf16().count() < 5;
+        let parts = if is_short {
+            single_digits(text)
+        } else {
+            pairs_of_digits(text)
+        };
+        let (red, green, blue, alpha) = match parts[..] {
+            [red, green, blue] => (red, green, blue, None),
+            [alpha, red, green, blue] if !is_short => (red, green, blue, Some(alpha)),
+            [red, green, blue, alpha, ..] => (red, green, blue, Some(alpha)),
+            _ => return None,
+        };
+        let alpha_part = alpha.map_or(Some(0xFF), hex_part)?;
+        Some(Self {
+            color: Rgba {
+                red: hex_part(red)?,
+                green: hex_part(green)?,
+                blue: hex_part(blue)?,
+                alpha: f32::from(alpha_part) / 255.0,
+            },
+            states_opacity: alpha.is_some(),
+        })
+    }
+}
+
+/// What can be a digit for the Web SDK. It finds out later that most letters are none.
+fn is_digit_like(letter: char) -> bool {
+    letter.is_ascii_alphanumeric() || letter == '_'
+}
+
+fn single_digits(text: &str) -> Vec<(char, char)> {
+    let digits = text.chars().filter(|it| is_digit_like(*it));
+    digits.map(|it| (it, it)).collect()
+}
+
+fn pairs_of_digits(text: &str) -> Vec<(char, char)> {
+    let mut pairs = Vec::new();
+    let mut first = None;
+    for letter in text.chars() {
+        first = match first {
+            _ if !is_digit_like(letter) => None,
+            None => Some(letter),
+            Some(first) => {
+                pairs.push((first, letter));
+                None
+            }
+        };
+    }
+    pairs
+}
+
+/// The number before the first letter that is no digit.
+fn hex_part((first, second): (char, char)) -> Option<u8> {
+    let first = first.to_digit(16)?;
+    let number = second.to_digit(16).map_or(first, |it| first * 0x10 + it);
+    u8::try_from(number).ok()
 }
 
 impl fmt::Debug for Rgba {
@@ -93,30 +137,44 @@ impl<'de> Deserialize<'de> for Rgba {
             alpha: Value,
         }
         let wire = Wire::deserialize(deserializer)?;
-        let color = Self::from_hex(&wire.hex)
+        let text = HexText::read(&wire.hex)
             .ok_or_else(|| D::Error::custom(format!("not a hex colour: {}", wire.hex)))?;
-        if matches!(digits(&wire.hex).len(), 4 | 8) {
-            return Ok(color);
+        if text.states_opacity {
+            return Ok(text.color);
         }
         let opacity = opacity(&wire.alpha)
             .ok_or_else(|| D::Error::custom(format!("not an opacity: {}", wire.alpha)))?;
-        Ok(color.with_opacity(opacity))
+        Ok(text.color.with_opacity(opacity))
     }
 }
 
 /// Reads an opacity as CSS does, which the Web SDK leaves it to.
 fn opacity(alpha: &Value) -> Option<f32> {
-    let opacity = match alpha {
-        Value::Null => 1.0,
-        Value::Number(number) => number.as_f64()? as f32,
+    match alpha {
+        Value::Null => Some(1.0),
+        Value::Number(number) => Some(number.as_f64()? as f32),
         Value::String(text) => match text.trim().strip_suffix('%') {
-            Some(percent) => percent.parse::<f32>().ok()? / 100.0,
-            None => text.trim().parse().ok()?,
+            Some(percent) => Some(css_number(percent)? / 100.0),
+            None => css_number(text.trim()),
         },
-        Value::Array(items) if items.len() == 1 => return opacity(&items[0]),
-        _ => return None,
-    };
-    opacity.is_finite().then_some(opacity)
+        Value::Array(items) => match &items[..] {
+            [item] if !item.is_null() => opacity(item),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Unlike Rust, CSS has no words for numbers, and wants a digit after the point.
+fn css_number(text: &str) -> Option<f32> {
+    let is_open =
+        |(_, fraction): (&str, &str)| !fraction.starts_with(|it: char| it.is_ascii_digit());
+    if text.contains(|it: char| it.is_ascii_alphabetic() && !matches!(it, 'e' | 'E'))
+        || text.split_once('.').is_some_and(is_open)
+    {
+        return None;
+    }
+    text.parse().ok()
 }
 
 /// A colour as the layout states it. Resolve it with [`Palette::resolve`] or

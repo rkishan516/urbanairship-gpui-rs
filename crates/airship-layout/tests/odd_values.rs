@@ -68,6 +68,28 @@ fn a_colour_is_read_however_it_is_written() {
         ("#FF", Rgba::BLACK),
         ("#FF000", Rgba::BLACK),
         ("#GG0000", Rgba::BLACK),
+        // Up to four characters are digits by themselves. All others between them do not count.
+        ("F!00", half_red),
+        ("\tF00", half_red),
+        ("#F0 0", half_red),
+        ("\t#F00", Rgba::BLACK),
+        (" F00 ", Rgba::BLACK),
+        ("F_00", Rgba::BLACK),
+        ("#F00G", Rgba::BLACK),
+        // In a longer text only two digits side by side are a part.
+        ("\t#FF0000", half_red),
+        ("#FF 00 00", half_red),
+        ("#FF0000;", half_red),
+        ("#éFF0000", half_red),
+        ("+F0000", Rgba::BLACK),
+        ("F F 0 0 0 0", Rgba::BLACK),
+        ("#80;FF0000", shine(0x80)),
+        // The second digit of a part may be none.
+        ("#FFZ000", Rgba::BLACK),
+        ("#FF0Z00", half_red),
+        // More than four parts have the opacity at the end.
+        ("#FF000080FF", shine(0x80)),
+        ("#FF00008012345678", shine(0x80)),
     ] {
         assert_eq!(
             icon_color(hex(json!(text), json!(0.5))),
@@ -91,6 +113,10 @@ fn an_opacity_is_read_as_in_css() {
         (json!(" 0.5 "), 0.5),
         (json!("50%"), 0.5),
         (json!([0.5]), 0.5),
+        (json!("+.5"), 0.5),
+        (json!("5e-1"), 0.5),
+        (json!(1e40), 1.),
+        (json!("1e400"), 1.),
     ] {
         let color = icon_color(hex(json!("#FF0000"), alpha.clone()));
         assert_eq!(color, Some(RED.with_opacity(opacity)), "{alpha}");
@@ -102,6 +128,15 @@ fn an_opacity_is_read_as_in_css() {
         json!({}),
         json!(true),
         json!(false),
+        json!("5."),
+        json!("0."),
+        json!("1.e0"),
+        json!("50 %"),
+        json!("0x1"),
+        json!("inf"),
+        json!("nan"),
+        json!("infinity"),
+        json!([null]),
     ] {
         let color = icon_color(hex(json!("#FF0000"), alpha.clone()));
         assert_eq!(color, Some(Rgba::BLACK), "{alpha}");
