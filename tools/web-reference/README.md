@@ -36,6 +36,8 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --origin URL         the origin of the page (default http://localhost:8080); a path, a query
                        and a fragment in it are where the page is loaded
   --background COLOR   the page background (default #1f2329)
+  --font FAMILY,SIZE   the font of the page's body (default: the browser's own, Times New Roman 16
+                       on Windows); scene_shot has the same option
   --host-css FILE      a stylesheet for the page, as an app that hosts the SDK has one
   --html-attr NAME=V   an attribute for the page's html element (may be repeated)
   --embedded ID,WxH    a place of this size in the top left corner of the page, where the SDK shows
@@ -107,6 +109,8 @@ Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" | Where-Object Comma
 Once the processes have ended, the next run into the same output directory also deletes the folder.
 
 The harness page loads the SDK the way Airship's documented snippet does, from `https://aswpsdkeu.com/notify/v2/ua-sdk.min.js` for site `eu` or `https://aswpsdkus.com/notify/v2/ua-sdk.min.js` for site `us`. The page has no real host. The tool answers every request to the page's origin itself through the DevTools Fetch domain, so `--origin http://tauri.localhost` works without any server. A path, a query and a fragment in `--origin` are where the page is loaded, for example `--origin "http://localhost:8080/shop/shoes?size=9#top"`. They are part of that one argument because Git Bash on Windows rewrites an argument that starts with a slash.
+
+A text that names no font gets that of the page. `--font "Segoe UI,16"` sets it, as `body { font: 16px "Segoe UI" }` in a stylesheet does. Without the option the page names no font, and the browser takes its own, while `scene_shot` takes Segoe UI 16. So give both programs the same `--font` when you compare them. A font in `--host-css` comes later and wins. `font` in `result.json` holds `family` and `size`, or `null` without the option.
 
 `--host-css` and `--html-attr` let the page stand for the page of an app that hosts the SDK, for example `--host-css app.css --html-attr data-theme=dark --html-attr class=desktop`. The stylesheet comes after the page's own styles and before the SDK starts. The tool serves no other file of the app. A relative address in the stylesheet gets a 404, and another host needs `--allow-host`. A `data:` URL works.
 
@@ -335,7 +339,7 @@ A promise of the SDK that has not settled after `--pending-after` is noted on th
 
 With `--hide-urls`, `url` is only the scheme, for example `https`, and `null` for an address that names none. The option changes nothing else. The recording, the trees and the outlines still name the addresses in the scene.
 
-This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `host_css`, `html_attributes`, `embedded`, `color_scheme`, `sdk_options`, `pictures`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
+This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `font`, `host_css`, `html_attributes`, `embedded`, `color_scheme`, `sdk_options`, `pictures`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
 
 ### Tree
 
@@ -410,7 +414,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - Sizes are percentages of the viewport. 90% by 70% in 480x640 is a box of 432x448 at 24, 96.
 - The shade is the placement's `shade_color`. A placement without one has no shade.
 - The `window_size` and the `orientation` of a placement selector follow the viewport and not the screen, which was 800x600 and landscape in every run. The size class comes from the longer side of the viewport, small below 1024 and large from 1920 on. At 600x1023 a `small` selector applied and at 600x1024 it did not. At 1919x900 a `large` selector did not apply and at 1920x900 it did. `displayBreakpoints` moves both limits. A square viewport counts as portrait.
-- A scene inherits the font of the page. A label without font families is drawn in the page's font, which is the browser's default serif on the harness page. `sans-serif` is Arial on Windows.
+- A scene inherits the font of the page. A label without font families is drawn in the page's font, which is the browser's default serif on the harness page unless `--font` names another. `sans-serif` is Arial on Windows.
 - The rules of the page's stylesheet apply to a scene too. What the SDK sets itself stays: a stylesheet with rules for `button` and `input` changed neither the background nor the border of a scene's close button and text input. What the SDK does not set comes from the page. A letter spacing on the body spaced out every label of a scene but not its text input, and a rule for `*` changed the `box-sizing` of many of its elements.
 - A label's line is 1.2 times its font size high, whatever line height the page has. A text input and a dropdown take the family and the size of the page's font, not those of their own text appearance. Its colours they do use. Where a layout asked for 15 px they were 16 px on the harness page, and 13 px on a page set to 13 px.
 - A modal fades in over 200 ms and out over 300 ms. A pager slides for 500 ms. A banner slides in over 300 ms.

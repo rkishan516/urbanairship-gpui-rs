@@ -25,6 +25,8 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
   --origin URL         the origin of the page (default http://localhost:8080); a path, a query
                        and a fragment in it are where the page is loaded
   --background COLOR   the page background (default #1f2329)
+  --font FAMILY,SIZE   the font of the page's body (default: the browser's own, Times New Roman 16
+                       on Windows); scene_shot has the same option
   --host-css FILE      a stylesheet for the page, as an app that hosts the SDK has one
   --html-attr NAME=V   an attribute for the page's html element (may be repeated)
   --embedded ID,WxH    a place of this size in the top left corner of the page, where the SDK shows
@@ -143,6 +145,12 @@ export function parseArguments(argv) {
       case '--background':
         options.background = value();
         break;
+      case '--font': {
+        const match = value().match(/^(.+),(\d+(?:\.\d+)?)$/s);
+        if (!match || !(Number(match[2]) > 0)) throw new UsageError('--font looks like Segoe UI,16');
+        options.font = { family: match[1], size: Number(match[2]) };
+        break;
+      }
       case '--host-css':
         options.hostCss = value();
         break;
@@ -445,6 +453,7 @@ async function run(options) {
     page: options.page,
     viewport: { w: width, h: height },
     background: options.background,
+    font: options.font ?? null,
     host_css: options.hostCss ?? null,
     html_attributes: options.htmlAttributes,
     embedded: options.embedded ?? null,
@@ -474,8 +483,8 @@ async function run(options) {
   writeFileSync(traceFile, '');
   const trace = (text) => appendFileSync(traceFile, `${redact.text(`${String(since()).padStart(6)} ${text}`)}\n`);
 
-  const { background, htmlAttributes, embedded } = options;
-  const page = harnessPage({ scriptUrl, options: report.sdk_options, background, hostCss, htmlAttributes, embedded });
+  const { background, font, htmlAttributes, embedded } = options;
+  const page = harnessPage({ scriptUrl, options: report.sdk_options, background, font, hostCss, htmlAttributes, embedded });
   const served = new Map();
   if (options.pushWorker !== undefined) served.set(WORKER_PATH, { type: 'text/javascript', body: readFileSync(options.pushWorker), omitted: 'push worker' });
   served.set(new URL(options.page, options.origin).pathname, { type: 'text/html', body: Buffer.from(page), omitted: 'harness page' });

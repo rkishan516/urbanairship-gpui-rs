@@ -83,9 +83,11 @@ Both SDKs get the scene from the mock server here, as an app gets it from Airshi
 	cargo run -p airship-gpui --example scene_shot -- --mock $AIRSHIP_SITE \
 		--flow tools/scene-parity/scene-flow.json \
 		--styles-from crates/airship-layout/tests/fixtures/scenes/modal.json --out $RUN/gpui
-	node tools/web-reference/drive.mjs --strict --mock $AIRSHIP_SITE \
+	node tools/web-reference/drive.mjs --strict --mock $AIRSHIP_SITE --font "Segoe UI,16" \
 		--flow tools/scene-parity/scene-flow.json --out $RUN/web
 	```
+
+	`--font` matters for a text that names no font. Without it `drive.mjs` draws such a text in the browser's own font, Times New Roman 16 on Windows, and `scene_shot` in Segoe UI 16. In the fixture `dropdown-survey.json` this alone made `compare.py` name seven texts that both SDKs draw alike.
 
 4. Compare the pictures and the trees:
 
@@ -130,7 +132,7 @@ python tools/scene-parity/run_all.py --out target/scene-parity/all --image-cache
 
 Each scene gets the folder `target/scene-parity/all/<name>/gpui`. The contact sheets `sheet-1.png`, `sheet-2.png` and so on show every picture with the name of its scene, and `run_all.json` says how each run went. The four `html-*` messages are web pages, which `scene_shot` cannot draw, so this command ends with exit code 1 and names them.
 
-The page around a scene gives it the font of every text that names none, and the look of the focus ring around its `<button>` elements, which are the image buttons and the toggles. When `drive.mjs` runs with a `--host-css` that sets them, give `run_all.py` or `scene_shot` the same values. For `body { font: 15px "Segoe UI" }` and `button:focus-visible { outline: 2px solid #5b5bd6; outline-offset: 2px }` they are `--font "Segoe UI,15" --button-ring "2,#5b5bd6,2"`.
+The page around a scene gives it the font of every text that names none, and the look of the focus ring around its `<button>` elements, which are the image buttons and the toggles. Both programs take the font as `--font "Segoe UI,16"`. When `drive.mjs` runs with a `--host-css` that sets them, give `run_all.py` or `scene_shot` the same values. For `body { font: 15px "Segoe UI" }` and `button:focus-visible { outline: 2px solid #5b5bd6; outline-offset: 2px }` they are `--font "Segoe UI,15" --button-ring "2,#5b5bd6,2"`.
 
 An embedded scene shows only in a place of the app. To compare one, give `scene_shot --mock` and `drive.mjs` the same place, for example `--embedded "pager 100pct x 200pt,480x300"`. The part before the last comma is the `embedded_id` of the scene file. `run_all.py --mock` takes the option too, and gives every window this place.
 
