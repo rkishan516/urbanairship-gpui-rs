@@ -205,7 +205,7 @@ impl TextLayout {
         let row = &self.rows[ix];
         let (start, line) = &self.lines[row.line];
         let x = position.x - row.indent + row.unwrapped_x;
-        let offset = start + line.unwrapped_layout.closest_index_for_x(x);
+        let offset = start + closest_index(&line.unwrapped_layout, x);
         offset.clamp(row.range.start, self.row_end(row))
     }
 
@@ -373,6 +373,18 @@ impl TextLayout {
         // GPUI rounds a glyph at half a pixel up on the screen, and a browser down.
         let nudge = px(1. / 128. / window.scale_factor());
         self.baseline - baseline + nudge
+    }
+}
+
+/// GPUI takes all of the last letter for the end of the line.
+fn closest_index(line: &LineLayout, x: Pixels) -> usize {
+    let last = line.runs.iter().rev().find_map(|run| run.glyphs.last());
+    match last {
+        Some(last) if x >= last.position.x => {
+            let middle = (last.position.x + line.width) / 2.;
+            if x < middle { last.index } else { line.len }
+        }
+        _ => line.closest_index_for_x(x),
     }
 }
 

@@ -482,6 +482,39 @@ fn blur_ends_a_composition_within_the_length_limit(cx: &mut TestAppContext) {
     assert_eq!(text(&input, cx), "abl");
 }
 
+/// Edge puts the caret before the last of the letters "boats" for a click at x 41 of 40 to 48.
+#[gpui::test]
+fn a_click_on_the_left_half_of_the_last_letter_goes_before_it(cx: &mut TestAppContext) {
+    for multi_line in [false, true] {
+        let (_, input, cx) = form(cx, multi_line);
+        let texts: &[&str] = if multi_line {
+            &[
+                "b",
+                "boats",
+                "boats\nboat",
+                "boats and boats and boats and boats and boats and boats",
+            ]
+        } else {
+            &["b", "boats"]
+        };
+        for text in texts {
+            input.update(cx, |input, cx| input.set_text(text, cx));
+            cx.run_until_parked();
+            for end in text.match_indices('\n').map(|it| it.0).chain([text.len()]) {
+                let (left, right) = (boundary(&input, end - 1, cx), boundary(&input, end, cx));
+                let width = right.x - left.x;
+                assert!(width > px(0.), "{text}");
+                for (part, wanted) in [(0.1, end - 1), (0.4, end - 1), (0.6, end), (3., end)] {
+                    let at = point(left.x - px(1.) + width * part, left.y);
+                    cx.simulate_click(at, Modifiers::none());
+                    cx.run_until_parked();
+                    assert_eq!(selection(&input, cx), [wanted; 2], "{text} {part}");
+                }
+            }
+        }
+    }
+}
+
 #[gpui::test]
 fn mouse_places_extends_and_multi_clicks(cx: &mut TestAppContext) {
     let (_, input, cx) = form(cx, false);
