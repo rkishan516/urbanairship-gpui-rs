@@ -3,6 +3,8 @@ use std::ops::Range;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::line_break::without_hanging_blanks;
+
 pub(super) const SOFT_HYPHEN: char = '\u{ad}';
 
 /// The order of the characters of a text on the screen, by the Unicode Bidirectional Algorithm.
@@ -52,7 +54,7 @@ impl Order {
             return vec![Piece { range, kind, level }];
         };
         let base = base_of(self.is_rtl);
-        let words_end = range.start + text[range.clone()].trim_end().len();
+        let words_end = range.start + without_hanging_blanks(&text[range.clone()]).len();
         let mut runs: Vec<(Range<usize>, Level)> = Vec::new();
         for (ix, character) in text[range.clone()].char_indices() {
             let at = range.start + ix;

@@ -14,6 +14,12 @@ static SEGMENTER: LazyLock<LineSegmenterBorrowed<'static>> = LazyLock::new(|| {
     LineSegmenter::new_dictionary(options)
 });
 
+/// `text` without the blanks that take no room at the end of a row. A no-break space and the blanks
+/// of a fixed width, such as an em space, do take room in a browser.
+pub(crate) fn without_hanging_blanks(text: &str) -> &str {
+    text.trim_end_matches([' ', '\t', '\u{3000}', '\r', '\u{c}'])
+}
+
 /// The offsets inside `line` where a new row may start in Chromium. That has rules of its own
 /// between two ASCII characters and beside blanks, and a newer version of the Unicode rules.
 pub(crate) fn break_points(line: &str) -> Vec<usize> {

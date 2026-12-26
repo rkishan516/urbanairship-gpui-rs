@@ -7,7 +7,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::rich_text::{break_points, is_in, joined, spaced};
+use crate::rich_text::{break_points, is_in, joined, spaced, without_hanging_blanks};
 
 /// How much of what a field shows a page key moves past.
 const PAGE: f32 = 0.875;
@@ -435,7 +435,7 @@ fn row_starts(text: &str, x: impl Fn(usize) -> Pixels, width: Pixels) -> Vec<usi
     let mut word = 0;
     for end in break_points(text).into_iter().chain([text.len()]) {
         // The spaces after the last word may stand out.
-        let solid = word + text[word..end].trim_end().len();
+        let solid = word + without_hanging_blanks(&text[word..end]).len();
         if word > row && x(solid) - x(row) > width {
             starts.push(word);
             row = word;

@@ -10,7 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{
     bidi::{Character, Order, PieceKind, SOFT_HYPHEN, caret, show_hyphen},
     joined::is_in,
-    line_break::break_points,
+    line_break::{break_points, without_hanging_blanks},
     placement,
 };
 
@@ -499,7 +499,8 @@ impl Source {
     }
 
     fn trim_end(&self, range: Range<usize>) -> Range<usize> {
-        range.start..range.start + self.text[range.clone()].trim_end().len()
+        let words = without_hanging_blanks(&self.text[range.clone()]);
+        range.start..range.start + words.len()
     }
 
     /// Shapes a range without line breaks, one segment for each change of font size
