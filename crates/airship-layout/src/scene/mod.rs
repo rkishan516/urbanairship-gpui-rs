@@ -49,7 +49,7 @@ use field::Field;
 use form::{Form, FormView};
 use opening::Opening;
 use outcome::{Origin, Step, Work};
-use pager::Pager;
+use pager::{Pager, PagerState};
 use tree::{Node, Scope};
 use variables::Variables;
 use video::Videos;
@@ -72,7 +72,13 @@ pub struct SceneState {
     forms: Vec<Form>,
     form_views: Vec<FormView>,
     fields: Vec<Field>,
+    /// One for each controller.
     pagers: Vec<Pager>,
+    /// One for each identifier of a pager.
+    pager_states: Vec<PagerState>,
+    /// The pagers in the order in which the Web SDK gets to know them: one
+    /// inside another comes first.
+    pager_order: Vec<usize>,
     videos: Videos,
     async_views: Vec<AsyncView>,
     /// Current width of each grid, once it is laid out.
@@ -94,6 +100,7 @@ pub struct SceneState {
     life: Life,
     opening: Option<Opening>,
     next_request: u64,
+    /// The state of the pager whose page was viewed last, if it has a name.
     latest_pager: Option<usize>,
     latest_form: Option<usize>,
     /// Whether the app's model that reads text can be used. `None` until the
@@ -103,9 +110,9 @@ pub struct SceneState {
     queue: VecDeque<Work>,
     /// How much more work the event may lead to.
     steps_left: usize,
-    /// Views of pages that completed their pager. The web SDK reports them
-    /// after everything else that happens right now.
-    completing_views: Vec<(PageView, Origin)>,
+    /// Views of pages of completed pagers, with the state of the pager. The web
+    /// SDK reports them after everything else that happens right now.
+    completing_views: Vec<(usize, PageView, Origin)>,
     effects: Vec<SceneEffect>,
 }
 
@@ -157,6 +164,8 @@ impl SceneState {
             form_views: Vec::new(),
             fields: Vec::new(),
             pagers: Vec::new(),
+            pager_states: Vec::new(),
+            pager_order: Vec::new(),
             videos: Videos::default(),
             async_views: Vec::new(),
             grids: Vec::new(),
@@ -216,9 +225,7 @@ impl SceneState {
         }
         if is_heard {
             self.run_to_rest();
-            for (view, origin) in std::mem::take(&mut self.completing_views) {
-                self.report(Report::PageViewed(view), &origin);
-            }
+            self.report_completing_views();
         }
         std::mem::take(&mut self.effects)
     }
@@ -377,6 +384,7 @@ impl SceneState {
             // All that follows sees the new contexts, so they alone are no
             // reason for another pass.
             self.refresh_contexts();
+            self.refresh_registrations();
             let mut has_changed = self.refresh_pagers();
             has_changed |= self.refresh_checks();
             has_changed |= self.refresh_forms();
@@ -438,7 +446,7 @@ impl SceneState {
         for context in &self.contexts {
             context.state.hash(&mut hasher);
         }
-        for pager in &self.pagers {
+        for pager in &self.pager_states {
             pager.place().hash(&mut hasher);
         }
         hasher.finish()
@@ -450,7 +458,7 @@ impl SceneState {
             return false;
         }
         let mut has_changed = false;
-        for pager in 0..self.pagers.len() {
+        for pager in 0..self.pager_states.len() {
             has_changed |= self.refresh_page(pager);
         }
         // The pages around a form are reported before it.
@@ -511,8 +519,8 @@ impl SceneState {
             display_time: self.clock.saturating_sub(self.displayed_at),
         };
         self.report(report, &origin);
-        for pager in 0..self.pagers.len() {
-            if let Some(summary) = self.pagers[pager].summary(self.clock) {
+        for pager in 0..self.pager_states.len() {
+            if let Some(summary) = self.pager_states[pager].summary(self.clock) {
                 self.report(summary, &origin);
             }
         }
@@ -525,10 +533,13 @@ impl SceneState {
     }
 
     fn layout_context(&self, origin: &Origin) -> LayoutContext {
-        let pager = origin.scope.pager.or(self.latest_pager);
         LayoutContext {
             cause: self.cause,
-            pager: pager.and_then(|it| self.pagers[it].report_context(self.clock)),
+            // The page that was viewed last, also when the report comes from
+            // another pager.
+            pager: self
+                .latest_pager
+                .and_then(|it| self.pager_states[it].report_context(self.clock)),
             button_identifier: origin.button.clone(),
             form: self.latest_form.and_then(|it| self.form_context(it)),
         }

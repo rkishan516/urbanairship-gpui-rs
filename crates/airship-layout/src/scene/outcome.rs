@@ -111,7 +111,7 @@ impl SceneState {
             Outcome::Dismiss { cancel } => self.dismiss(origin.resolution(), cancel),
             Outcome::PagerPlayback { command } => {
                 if let Some(pager) = origin.scope.pager {
-                    self.pagers[pager].run_playback(command);
+                    self.state_of_pager_mut(pager).run_playback(command);
                 }
             }
             Outcome::PagerJump { page } => {

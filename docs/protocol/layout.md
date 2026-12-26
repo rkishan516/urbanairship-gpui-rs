@@ -429,6 +429,16 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
 - Inputs of different kinds with one identifier keep their own values. In the result one that the user
   changed counts, and one that was left alone does not replace it. Web 2.25.2 mixes the values: a text
   after a switch reads `trueabc`.
+- Pagers of one identifier are one pager, wherever they are: one page index, one path, one clock, one
+  history. A turn or a pause of one holds for all. Each shows its own page at that index, or nothing if
+  it has fewer, and the last one says how far they go. Each page is viewed and runs its
+  `display_outcomes`, but only the one viewed last runs its `automated_actions`. There is one summary. A
+  pager that was switched off and comes back is the last.
+- Pagers without an identifier turn together too. Their pages are neither viewed nor completed in any
+  report, have no summary and are no part of the context. Only the first page runs its
+  `automated_actions`, each time it is shown.
+- Pagers of one identifier with `branching` walk one path here. Web 2.25.2 counts their pages on across
+  both, and "previous" can then do nothing.
 - Inputs outside every form share nothing. On web a text input or a switch there fails when it is used.
 - Web 2.25.2 can stay `validating` for good when form controllers of one identifier have different
   `validation_mode`s. Here such a form gets its verdict.
@@ -522,7 +532,8 @@ goes first. A form that was switched off itself reports it again when it comes b
 field never does.
 
 The context has `pager {identifier, page_identifier, page_index, completed, count, page_history[]}`
-and `form {identifier, submitted, type, response_type}`. The form is the one that was displayed or
+and `form {identifier, submitted, type, response_type}`. The pager is the one whose page was viewed
+last, also for a tap inside another one, as on web. The form is the one that was displayed or
 handed in last, also for a tap inside another one, as on web. The button of a tap is only in
 `LayoutContext::button_identifier`, because web does not send it.
 

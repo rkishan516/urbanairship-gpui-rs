@@ -59,6 +59,7 @@ impl SceneState {
         };
         put("$forms", self.form_payload(scope.form));
         let pager = self.pagers.get(scope.pager.unwrap_or(0));
+        let pager = pager.map(|it| &self.pager_states[it.state]);
         put(
             "$pagers",
             json!({ "paused": pager.is_some_and(|it| it.is_paused) }),

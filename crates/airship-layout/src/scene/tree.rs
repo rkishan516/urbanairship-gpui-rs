@@ -5,7 +5,6 @@ use std::sync::Arc;
 use super::async_view::AsyncView;
 use super::context::PredicateContext;
 use super::field::Field;
-use super::pager::Pager;
 use super::variables::Variables;
 use super::{SceneState, Trigger};
 use crate::model::{NodeId, View, ViewKind};
@@ -62,13 +61,12 @@ impl SceneState {
                 scope.choice = None;
             }
             ViewKind::PagerController(it) => {
-                self.pagers.push(Pager::new(view.id, it, outer));
-                scope.pager = Some(self.pagers.len() - 1);
+                scope.pager = Some(self.add_pager(view.id, it, outer));
                 scope.page = None;
             }
             ViewKind::Pager(it) => {
                 if let Some(pager) = scope.pager {
-                    self.pagers[pager].set_pages(view.id, &it.items, self.clock);
+                    self.set_pages(pager, view.id, &it.items);
                 }
             }
             ViewKind::VideoController(it) => scope.video = Some(self.videos.add(it)),
@@ -122,6 +120,9 @@ impl SceneState {
         for (index, child) in view.children().into_iter().enumerate() {
             let page = if is_paged { Some(index) } else { scope.page };
             self.add_view(child, Some(view.id), Scope { page, ..scope });
+        }
+        if matches!(view.kind, ViewKind::PagerController(_)) {
+            self.pager_order.extend(scope.pager);
         }
     }
 

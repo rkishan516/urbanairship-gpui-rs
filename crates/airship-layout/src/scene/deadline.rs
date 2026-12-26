@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use super::field::Field;
-use super::pager::Pager;
 use super::{Life, SceneState};
 use crate::model::Presentation;
 
@@ -37,11 +36,7 @@ impl SceneState {
             .chain(forms)
             .chain(self.banner_timeout().filter(|_| self.is_open()))
             .map(|at| at.saturating_sub(self.clock));
-        let pages = self
-            .pagers
-            .iter()
-            .filter(|it| self.is_running(it))
-            .filter_map(Pager::next_action);
+        let pages = (0..self.pagers.len()).filter_map(|it| self.next_page_action(it));
         moments.chain(pages).min()
     }
 
@@ -62,10 +57,5 @@ impl SceneState {
         };
         let exit = transition?.exit?.duration_milliseconds?;
         Some(Duration::from_millis(exit))
-    }
-
-    /// Whether time passes on the current page.
-    pub(super) fn is_running(&self, pager: &Pager) -> bool {
-        pager.is_ready() && self.is_shown(pager.node)
     }
 }

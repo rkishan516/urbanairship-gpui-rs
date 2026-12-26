@@ -235,8 +235,8 @@ impl SceneState {
     /// page that holds the pager.
     fn has_reached(&self, scope: Scope) -> bool {
         scope.pager.is_none_or(|it| {
-            let pager = &self.pagers[it];
-            scope.page.is_none_or(|it| pager.has_reached(it)) && self.has_reached(pager.outer)
+            let has_come = |page| self.has_reached_page(it, page);
+            scope.page.is_none_or(has_come) && self.has_reached(self.pagers[it].outer)
         })
     }
 
@@ -273,10 +273,12 @@ impl SceneState {
                 scope.form.is_none_or(|it| self.allows_validated_views(it))
             }
             EnableBehavior::FormSubmission => scope.form.is_none_or(|it| !self.is_submitted(it)),
-            EnableBehavior::PagerNext => scope.pager.is_some_and(|it| self.pagers[it].has_next()),
-            EnableBehavior::PagerPrevious => {
-                scope.pager.is_some_and(|it| self.pagers[it].has_previous())
-            }
+            EnableBehavior::PagerNext => scope
+                .pager
+                .is_some_and(|it| self.state_of_pager(it).has_next()),
+            EnableBehavior::PagerPrevious => scope
+                .pager
+                .is_some_and(|it| self.state_of_pager(it).has_previous()),
         })
     }
 
