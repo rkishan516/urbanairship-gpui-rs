@@ -1080,7 +1080,26 @@ impl Tree {
                 taken[quad] = true;
                 place = quad + 1;
             }
-            let quad = quad.map(|index| &quads[index]);
+            // The line of a field with the focus is painted by itself, around the filled part.
+            let is_field = matches!(node.kind, Kind::Dropdown | Kind::Input);
+            let line = quad.filter(|_| is_field).and_then(|fill| {
+                let fill = &quads[fill];
+                (0..quads.len()).find(|&index| {
+                    let line = &quads[index];
+                    let is_line = line.background.is_none() && line.bordered;
+                    let is_around = line.rect.is_about(fill.rect) && line.rect.is_around(fill.rect);
+                    !taken[index] && is_line && is_around
+                })
+            });
+            if let Some(line) = line {
+                taken[line] = true;
+                place = place.max(line + 1);
+            }
+            let quad = quad.map(|index| PaintedQuad {
+                background: quads[index].background,
+                ..quads[line.unwrap_or(index)].clone()
+            });
+            let quad = quad.as_ref();
             let own_kind = if is_around_its_text(node) {
                 Kind::Container
             } else {
@@ -1903,6 +1922,24 @@ mod tests {
         };
         let tree = build(&alone("Edit", "Your words", FIELD), &[border], &[]);
         assert_eq!(by_path(&tree, "1")["radius"], json!([8., 8., 8., 8.]));
+        assert_eq!(tree["nodes"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_focused_field_is_as_large_as_its_line() {
+        const FIELD: [f64; 4] = [40., 203., 400., 46.];
+        let fill = quad(FIELD, [249, 249, 249, 255], 7.);
+        let line = PaintedQuad {
+            background: None,
+            bordered: true,
+            ..quad([39., 202., 402., 48.], [0; 4], 8.)
+        };
+        let tree = build(&alone("ComboBox", "Green", FIELD), &[fill, line], &[]);
+        let field = by_path(&tree, "1");
+        assert_eq!(field["kind"], "dropdown");
+        assert_eq!(field["radius"], json!([8., 8., 8., 8.]));
+        assert_eq!(field["background"], "#f9f9f9ff");
+        assert_eq!((&field["x"], &field["w"]), (&json!(39.), &json!(402.)));
         assert_eq!(tree["nodes"].as_array().unwrap().len(), 1);
     }
 
