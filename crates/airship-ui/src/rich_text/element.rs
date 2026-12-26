@@ -919,8 +919,7 @@ mod tests {
                     cx.notify();
                 });
                 cx.run_until_parked();
-                let sizes = layout.found.borrow().len();
-                sizes
+                layout.found.borrow().len()
             };
             // The width of the words without a limit is looked up in each frame.
             let same = sizes_at(100.);
