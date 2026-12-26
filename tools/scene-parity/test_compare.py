@@ -1083,7 +1083,8 @@ class Pictures(unittest.TestCase):
                     self.assertIn(said or "", err)
 
     def small_control(self, kind, side, scale, snapped, mark=0.5, ink=None, ground=WHITE,
-                      line=(0, 80, 200), by=0.0, wider=0.0, chosen=True, ring=False, thick=2):
+                      line=(0, 80, 200), by=0.0, wider=0.0, chosen=True, ring=False, thick=2,
+                      corner=4, shape=None):
         """A checkbox with a check or a radio with a dot whose outline is `scale` of its place at
         20,20. One program draws it between the pixels and the other on whole ones."""
         fine = 10
@@ -1100,16 +1101,20 @@ class Pictures(unittest.TestCase):
         if kind == "radio":
             draw.ellipse(outline, WHITE, line, width)
             if chosen and mark:
-                draw.ellipse(around(side * scale * mark), ink or line)
+                (draw.rectangle if shape == "square" else draw.ellipse)(
+                    around(side * scale * mark), ink or line)
         else:
-            draw.rounded_rectangle(outline, 4 * fine, line if chosen else WHITE, line, width)
-            if chosen and mark:
-                reach = side * scale * mark / 2
+            draw.rounded_rectangle(
+                outline, corner * fine, line if chosen else WHITE, line, width)
+            strokes = {"cross": (((-0.7, -0.7), (0.7, 0.7)), ((-0.7, 0.7), (0.7, -0.7))),
+                       "arrow": (((-0.8, -0.4), (0, 0.4), (0.8, -0.4)),)}.get(
+                           shape, (((-1, 0), (-0.3, 0.7), (1, -0.7)),))
+            reach = side * scale * mark / 2 if chosen else 0
+            for stroke in strokes if reach else ():
                 draw.line([(fine * (20 + side / 2 + by + x * reach),
-                            fine * (20 + side / 2 + by + y * reach))
-                           for x, y in ((-1, 0), (-0.3, 0.7), (1, -0.7))],
+                            fine * (20 + side / 2 + by + y * reach)) for x, y in stroke],
                           ink or WHITE, round(fine * side * scale / 10), "curve")
-        for reach, colour in ((1, (16, 16, 16)), (2, WHITE)) if ring else ():
+        for reach, colour in ((2, WHITE), (1, (16, 16, 16))) if ring else ():
             draw.rounded_rectangle(
                 [fine * (20 - reach)] * 2 + [fine * (20 + side + reach) - 1] * 2,
                 4 * fine, None, colour, 2 * fine)
@@ -1254,6 +1259,30 @@ class Pictures(unittest.TestCase):
                         tag="svg")
                     self.assertEqual(found, code, err)
 
+    def test_a_dot_close_to_its_line_equals_itself(self):
+        """A quarter of a radio of 14 pixels, as the two programs draw it: how much of its colour
+        each pixel has. Less than a pixel of the ground is between the line and the dot."""
+        quarters = ((
+            "  0   0   0   0   0   0   0", "  0   0   0   0  13  45  63", "  0   0   0  48 100 100 100",
+            "  0   0  48 100 100  70  66", "  0  13 100 100  68 100 100", "  0  45 100  70 100 100 100",
+            "  0  63 100  66 100 100 100"), (
+            "  0   0   0   0   0   0   0", "  0   0   0   0  48  81  98", "  0   0  16  82 100 100 100",
+            "  0   0  82 100  86  87 100", "  0  48 100  86 100 100 100", "  0  81 100  87 100 100 100",
+            "  0  98 100 100 100 100 100"))
+        for ground, ink in ((WHITE, (0, 80, 200)), (STAGE, (240, 160, 32))):
+            made = []
+            for rows in quarters:
+                rows = [[int(it) for it in row.split()] for row in rows]
+                drawn = Image.new("RGB", SIZE, ground)
+                for x, y in itertools.product(range(14), repeat=2):
+                    share = rows[min(y, 13 - y)][min(x, 13 - x)] / 100
+                    drawn.putpixel((20 + x, 20 + y), tuple(
+                        round(a + share * (b - a)) for a, b in zip(ground, ink)))
+                made.append(drawn)
+            with self.subTest(ground=ground):
+                code, err = self.compare_small("radio", 14, *made)
+                self.assertEqual(code, 0, err)
+
     def test_another_mark_or_outline_of_a_scaled_control_is_above(self):
         for kind, side, scale in itertools.product(
                 ("checkbox", "radio"), (16, 24, 40), (0.5, 0.7, 0.9)):
@@ -1335,6 +1364,71 @@ class Pictures(unittest.TestCase):
                         kind, side, control((138, 146, 156), is_snapped),
                         control((128, 136, 146), True))
                     self.assertEqual(code, 1, err)
+
+    def check_changes(self, kind, side, scale, ground, base, changes, chosen=True, ring=False):
+        """Each change is told with its words, whichever program draws the reference."""
+        for is_snapped, (name, change, said) in itertools.product((True, False), changes):
+            with self.subTest(kind=kind, side=side, ground=ground, is_snapped=is_snapped, name=name):
+                look = {"chosen": chosen, "ground": ground, "ring": ring, **base}
+                code, err = self.compare_small(
+                    kind, side, self.small_control(kind, side, scale, is_snapped, **look),
+                    self.small_control(kind, side, scale, True, **{**look, **change}), ring)
+                self.assertEqual(code, 1, err)
+                self.assertRegex(err, said)
+
+    def test_the_mark_of_a_small_scaled_checkbox_is_judged(self):
+        """Less than 8 pixels of these controls are inside of their line."""
+        for side, scale, ground in ((16, 0.8, WHITE), (16, 0.8, STAGE), (16, 1, WHITE)):
+            self.check_changes("checkbox", side, scale, ground, {"mark": 0.6}, (
+                ("no mark", {"mark": 0}, "the mark of .* is only in the reference"),
+                ("an orange mark", {"ink": (240, 140, 20)}, "the mark of .* is another drawing"),
+                ("a cross", {"shape": "cross"}, "the mark of .* is another drawing"),
+                ("an arrow", {"shape": "arrow"}, "the mark of .* is another drawing"),
+            ))
+
+    def test_the_corners_of_a_small_checkbox_are_judged(self):
+        for side, scale, chosen in itertools.product((16, 24), (0.8, 1), (True, False)):
+            self.check_changes("checkbox", side, scale, WHITE, {}, (
+                ("no round corners", {"corner": 0}, "the corners of .* less round"),
+                ("a circle", {"corner": side * scale / 2}, "the corners of .* rounder"),
+            ), chosen)
+
+    def test_the_dot_of_a_small_radio_is_judged(self):
+        for side, scale in ((16, 0.8), (16, 1), (24, 0.8)):
+            self.check_changes("radio", side, scale, WHITE, {}, (
+                ("no dot", {"mark": 0}, "the dot of .* is only in the reference"),
+                ("a square dot", {"shape": "square"},
+                 "the dot of .* is round in the reference and square in the candidate"),
+                ("a disc without a ring", {"mark": 1}, "is only in the reference"),
+            ))
+
+    def test_the_line_of_a_small_radio_is_judged(self):
+        for (side, scale), chosen, ring in itertools.product(
+                ((16, 0.8), (16, 1), (24, 0.8)), (True, False), (False, True)):
+            self.check_changes("radio", side, scale, WHITE, {"line": (138, 146, 156)}, (
+                # A focus ring covers a line of one pixel but for its corners.
+                ("a thinner line", {"thick": 1},
+                 "the line around .* px thick|a frame around .* px thinner"),
+                ("a thicker line", {"thick": 3}, "the line around .* px thick"),
+                ("a line of another colour", {"line": (90, 146, 200), "ink": (138, 146, 156)},
+                 "the colour of the edge of .* is .* off"),
+            ), chosen, ring)
+
+    def test_a_drawing_on_an_empty_small_control_is_told(self):
+        for kind, (side, scale), ring in itertools.product(
+                ("checkbox", "radio"), ((16, 0.8), (24, 0.8)), (False, True)):
+            look = {"line": (138, 146, 156), "ring": ring}
+            empty = self.small_control(kind, side, scale, False, chosen=False, **look)
+            drawn = self.small_control(kind, side, scale, True, chosen=False, **look)
+            strokes = ImageDraw.Draw(drawn)
+            middle = 20 + side / 2
+            for way in (-1, 1):
+                strokes.line((middle - 3, middle - 3 * way, middle + 2, middle + 2 * way),
+                             (200, 40, 40))
+            with self.subTest(kind=kind, side=side, ring=ring):
+                code, err = self.compare_small(kind, side, empty, drawn, ring)
+                self.assertEqual(code, 1, err)
+                self.assertRegex(err, "something else inside of its outline|only in the candidate")
 
     def test_a_round_outline_of_the_same_size_is_another_one(self):
         """Its line of two pixels hides the difference of the corners but for half a pixel."""
