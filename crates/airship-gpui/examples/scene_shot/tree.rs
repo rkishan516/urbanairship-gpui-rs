@@ -113,7 +113,7 @@ impl Rect {
         (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
     }
 
-    fn area(self) -> f64 {
+    pub fn area(self) -> f64 {
         self.w * self.h
     }
 
@@ -136,6 +136,15 @@ impl Rect {
         ]
         .iter()
         .all(|gap| *gap > 0.5)
+    }
+
+    pub fn scaled(self, by: f64) -> Self {
+        Self {
+            x: self.x * by,
+            y: self.y * by,
+            w: self.w * by,
+            h: self.h * by,
+        }
     }
 
     fn turned(self) -> Self {
@@ -213,15 +222,16 @@ fn is_as_round(one: Corners, other: Corners) -> bool {
 
 /// A rectangle as the renderer got it, in pixels of the viewport. GPUI hands over a rectangle
 /// that has a border or round corners in parts: its middle and four strips around it. Each part
-/// has the bounds of the whole and may paint in its own corner of them only.
+/// has the bounds of the whole and may paint in its own corner of them only. A box that lies
+/// between two pixels has one part for its fill and one for its line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuadPart {
     pub rect: Rect,
     /// Red, green, blue, alpha. `None` when it is not one flat colour.
     pub background: Option<[u8; 4]>,
     pub radius: Corners,
-    /// Whether it has a border of some width that can be seen.
-    pub bordered: bool,
+    /// How wide the border is where it is widest. 0 when none can be seen.
+    pub line: f64,
     /// Where it may paint.
     pub mask: Rect,
     pub order: u32,
@@ -260,14 +270,14 @@ impl PaintedQuad {
             match same {
                 Some(it) => {
                     it.radius = rounder(it.radius, part.radius);
-                    it.has_width |= part.bordered;
+                    it.line = it.line.max(part.line);
                     it.shown.push(shown);
                 }
                 None => gathered.push(Gathered {
                     rect: part.rect,
                     background: part.background,
                     radius: part.radius,
-                    has_width: part.bordered,
+                    line: part.line,
                     order: part.order,
                     shown: vec![shown],
                 }),
@@ -293,18 +303,19 @@ impl PaintedQuad {
                     rect: it.rect,
                     background: it.background,
                     radius: it.radius,
-                    bordered: it.has_width,
+                    bordered: it.line > 0.0,
                     order: it.order,
                 });
                 continue;
             }
             let around = painted.iter_mut().rev().find(|quad| {
-                quad.rect == it.rect
-                    && !quad.bordered
-                    && (is_as_round(it.radius, quad.radius) || !has_own_border(quad))
+                let is_at_border = quad.rect == it.rect
+                    && (is_as_round(it.radius, quad.radius) || !has_own_border(quad));
+                !quad.bordered && (is_at_border || it.runs_along_edge_of(quad))
             });
             match around {
                 Some(quad) => {
+                    quad.rect = it.rect;
                     quad.radius = rounder(quad.radius, it.radius);
                     quad.bordered = true;
                 }
@@ -326,7 +337,7 @@ struct Gathered {
     rect: Rect,
     background: Option<[u8; 4]>,
     radius: Corners,
-    has_width: bool,
+    line: f64,
     order: u32,
     /// Where each part painted.
     shown: Vec<Rect>,
@@ -335,6 +346,28 @@ struct Gathered {
 impl Gathered {
     fn is_filled(&self) -> bool {
         self.background.is_none_or(|[.., alpha]| alpha > 0)
+    }
+
+    /// Whether the edge of a box is the middle of this line, as in an SVG. A line of a focus ring
+    /// can lie at the same place, but it has corners of its own.
+    fn runs_along_edge_of(&self, PaintedQuad { rect, radius, .. }: &PaintedQuad) -> bool {
+        let half = self.width_of_line() / 2.0;
+        let near = |a: f64, b: f64| (a - b).abs() < 0.1;
+        let corners = radius.map(|it| if it > 0.0 { it + half } else { 0.0 });
+        near(rect.x - self.rect.x, half)
+            && near(rect.y - self.rect.y, half)
+            && near(self.rect.w - rect.w, 2.0 * half)
+            && near(self.rect.h - rect.h, 2.0 * half)
+            && self.radius.iter().zip(corners).all(|(&a, b)| near(a, b))
+    }
+
+    fn width_of_line(&self) -> f64 {
+        if self.is_ring() {
+            let thin = self.shown.iter().map(|strip| strip.w.min(strip.h));
+            thin.fold(f64::INFINITY, f64::min)
+        } else {
+            self.line
+        }
     }
 
     /// Whether these are the four strips of a border without round corners. GPUI paints them
@@ -355,7 +388,7 @@ impl Gathered {
             }
         });
         let covered: f64 = self.shown.iter().map(|part| part.area()).sum();
-        !self.has_width && !rest.is_empty() && covered < around.area() - 0.5
+        self.line == 0.0 && !rest.is_empty() && covered < around.area() - 0.5
     }
 }
 
@@ -1329,7 +1362,7 @@ mod tests {
             rect: rect_of(rect),
             background: Some(background),
             radius: [radius; 4],
-            bordered: false,
+            line: 0.,
             mask: rect_of(mask),
             order: 0,
         }
@@ -2470,7 +2503,7 @@ mod tests {
         const RED: [u8; 4] = [224, 64, 32, 255];
         let line = |color: [u8; 4], radius: f64| {
             strips(CARD, 14.).map(|strip| QuadPart {
-                bordered: true,
+                line: 3.,
                 ..part(CARD, [color[0], color[1], color[2], 0], radius, strip)
             })
         };
@@ -2501,6 +2534,48 @@ mod tests {
         }
     }
 
+    /// The fill of a shape ends in the middle of its line.
+    #[test]
+    fn a_line_along_the_edge_of_a_fill_is_its_border() {
+        const FILL: [f64; 4] = [20.25, 30.5, 27.5, 27.5];
+        const GREEN: [u8; 4] = [0, 255, 0, 255];
+        const RED: [u8; 4] = [224, 64, 32, 255];
+        let around = |by: f64| {
+            let [x, y, w, h] = FILL;
+            [x - by, y - by, w + 2. * by, h + 2. * by]
+        };
+        let fill = part(FILL, GREEN, 4., WHOLE);
+        let path = QuadPart {
+            line: 1.5,
+            ..part(around(0.75), [0; 4], 4.75, WHOLE)
+        };
+        let square = strips(around(0.75), 1.5);
+        let square: Vec<_> = square
+            .map(|strip| part(around(0.75), RED, 4.75, strip))
+            .into();
+        for line in [vec![path.clone()], square] {
+            let painted = PaintedQuad::from_parts(&[vec![fill.clone()], line].concat());
+
+            let shape = PaintedQuad {
+                bordered: true,
+                ..quad(around(0.75), GREEN, 4.75)
+            };
+            assert_eq!(painted, [shape]);
+        }
+
+        let further_out = QuadPart {
+            rect: part(around(1.5), GREEN, 0., WHOLE).rect,
+            ..path.clone()
+        };
+        let of_a_focus_ring = QuadPart {
+            radius: [4.; 4],
+            ..path
+        };
+        for line in [further_out, of_a_focus_ring] {
+            assert_eq!(PaintedQuad::from_parts(&[fill.clone(), line]).len(), 2);
+        }
+    }
+
     #[test]
     fn a_border_around_nothing_is_a_rectangle_without_a_fill() {
         const RING: [f64; 4] = [100., 100., 80., 40.];
@@ -2510,7 +2585,7 @@ mod tests {
         let round: Vec<QuadPart> = strips(RING, 8.)
             .map(|strip| {
                 let mut part = part(RING, [200, 0, 0, 0], 8., strip);
-                part.bordered = true;
+                part.line = 2.;
                 part
             })
             .into();
