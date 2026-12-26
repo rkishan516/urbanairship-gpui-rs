@@ -86,8 +86,6 @@ CORNER_SHARE = 0.05
 # rings one pixel rounder or partly covered, 9 to 33 percent were more than PICTURE_DISTANCE off.
 RING_REACH = 3
 RING_SHARE = 0.04
-# The middle of a circle gives lines of up to 0.79 of its side, and its focus ring some of 0.92.
-ARC_SHARE = 0.85
 # The smallest square of something else, outside all that is judged on its own, that is a mark. The
 # edge of a shape that lies a pixel off, and its corner with another curve, are thinner.
 MARK_SIDE = 5
@@ -421,23 +419,23 @@ def is_circle(node, place):
         isinstance(it, (int, float)) and it >= min(place[2:]) / 2 for it in radii)
 
 
-def without_outlines(lines, outlined, trees):
-    """The lines without those of the outlines that `compare_outlines` has measured. A line that
-    lies between the pixels has no pixel of its own colour that tells how thick it is, and the
-    outline in a focus ring has no ground beside it. The arcs of a circle in a focus ring are left
-    to `compare_pictures`."""
-    within = [(node["x"] + 1, node["y"] + 1, node["w"] - 2, node["h"] - 2) for node in outlined
+def without_insides(pictures, outlined, trees):
+    """The pictures without the controls that are judged on their own: the outlines that
+    `compare_outlines` has measured, and the circles in a focus ring, whose colours
+    `compare_pictures` judges. A line that lies between the pixels has no pixel of its own colour
+    that tells how thick it is, and what touches a focus ring is not told from it."""
+    places = [[node[side] for side in "xywh"] for node in outlined
               if node["line"]["reference"] or node["line"]["candidate"]]
-    circles = [place for tree in trees for node, place in shown(tree, ("radio",))
+    places += [place for tree in trees for node, place in shown(tree, ("radio",))
                if is_circle(node, place) and has_focus_ring(trees, place)]
-
-    def is_left_out(line):
-        place = [line[side] for side in "xywh"]
-        return any(holds(it, place) for it in within) or any(
-            holds(it, place) and max(place[2:]) < ARC_SHARE * min(it[2:]) for it in circles)
-
-    return {listed: [it for it in found if not is_left_out(it["line"])]
-            for listed, found in lines.items()}
+    pictures = [picture.copy() for picture in pictures]
+    for x, y, w, h in places:
+        grounds = [outlines.ground_beyond(picture, (x, y, w, h)) for picture in pictures]
+        if None not in grounds:
+            for picture, ground in zip(pictures, grounds):
+                picture.paste(ground, (round(x) + 1, round(y) + 1,
+                                       round(x + w) - 1, round(y + h) - 1))
+    return pictures
 
 
 def compare_outlines(trees, reference, candidate, tolerance):
@@ -447,7 +445,8 @@ def compare_outlines(trees, reference, candidate, tolerance):
     found = []
     for node, place, box in marks_of(trees, size):
         drawn = outlines.outlines_of(
-            (reference, candidate), place, has_focus_ring(trees, place))
+            (reference, candidate), place, has_focus_ring(trees, place),
+            is_circle(node, place))
         if drawn is None:
             continue
         inside_apart, whole_apart = drawn.apart_by()
@@ -1496,13 +1495,13 @@ def main(argv=None):
         icons = icon_areas(drawings, reference, candidate, tolerance)
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
-        lines = compare_lines(line_places(only_trees, places, both), reference, candidate)
-        lines = without_outlines(lines, outlined, only_trees)
+        around = without_insides((reference, candidate), outlined, only_trees)
+        lines = compare_lines(line_places(only_trees, places, both), *around)
         small = [
             it for it in compare_pictures(only_trees, text, reference, candidate)
             if not any(is_same_place([it[side] for side in "xywh"], other)
                        for other in with_outline)]
-        rings = compare_rings(only_trees, distance)
+        rings = compare_rings(only_trees, distances(*around, size))
         marks = find_marks(only_trees, ImageChops.lighter(text, icons), reference, candidate)
 
     pixels = size[0] * size[1]

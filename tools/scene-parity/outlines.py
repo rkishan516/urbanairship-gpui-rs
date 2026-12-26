@@ -7,7 +7,7 @@ import math
 import operator
 import statistics
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 import shapes
 
@@ -257,16 +257,26 @@ def shares_apart(wide, high):
             else (INSIDE_APART, WHOLE_APART))
 
 
-def has_ground_around(picture, place, ground):
-    """Whether a control stands on this colour, looked for beyond its focus ring."""
+def colours_around(picture, place):
+    """The colours in the middle of the four sides of a control, beyond its focus ring."""
     x, y, w, h = place
     reach = shapes.RING_REACH + 1
     beside = ((x - reach, y + h / 2), (x + w + reach, y + h / 2),
               (x + w / 2, y - reach), (x + w / 2, y + h + reach))
-    return any(
-        0 <= left < picture.width and 0 <= top < picture.height
-        and shapes.apart(picture.getpixel((int(left), int(top))), ground) <= shapes.FLAT
-        for left, top in beside)
+    return [picture.getpixel((int(left), int(top))) for left, top in beside
+            if 0 <= left < picture.width and 0 <= top < picture.height]
+
+
+def has_ground_around(picture, place, ground):
+    """Whether a control stands on this colour."""
+    return any(shapes.apart(colour, ground) <= shapes.FLAT
+               for colour in colours_around(picture, place))
+
+
+def ground_beyond(picture, place):
+    """The colour of the most sides of a control, beyond its focus ring, or None."""
+    found = colours_around(picture, place)
+    return max(set(found), key=lambda colour: (found.count(colour), colour)) if found else None
 
 
 def inside_of_circle(picture, place, box):
@@ -288,10 +298,11 @@ def inside_of_circle(picture, place, box):
     return part
 
 
-def outlines_of(pictures, place, has_ring):
+def outlines_of(pictures, place, has_ring, is_full):
     """The outlines of a control in two pictures, or None when one of them has none inside the
     rectangle of the control. A focus ring may reach into the control by a pixel, and a soft edge
-    may begin right at the edge of the rectangle."""
+    may begin right at the edge of the rectangle. A control that is known to fill its place has no
+    outline that touches its ring."""
     size = min(place[2:]) + 2
     for reach in (-1,) if has_ring else (0, 1):
         found = outlines_in(pictures, place, reach)
@@ -303,10 +314,13 @@ def outlines_of(pictures, place, has_ring):
             for spans in found.spans() for span in spans
         )):
             return found
-    return None
+    return outlines_in(pictures, place, -1, True) if has_ring and not is_full else None
 
 
-def outlines_in(pictures, place, reach):
+def outlines_in(pictures, place, reach, is_framed=False):
+    """The outlines within so many pixels around a place. An outline that touches its focus ring has
+    no ground beside it, so it is framed with the ground beyond the ring. Three pixels in
+    each corner are the ring's."""
     x, y, w, h = place
     box = (max(round(x) - reach, 0), max(round(y) - reach, 0),
            min(round(x + w) + reach, *(it.width for it in pictures)),
@@ -314,5 +328,14 @@ def outlines_in(pictures, place, reach):
     if min(box[2] - box[0], box[3] - box[1]) <= 2 * OUTLINE:
         return None
     areas = [picture.crop(box) for picture in pictures]
+    if is_framed:
+        grounds = [ground_beyond(picture, place) for picture in pictures]
+        if None in grounds:
+            return None
+        for area, ground in zip(areas, grounds):
+            for x, y in itertools.product((0, area.width - 1), (0, area.height - 1)):
+                for at in ((x, y), (abs(x - 1), y), (x, abs(y - 1))):
+                    area.putpixel(at, ground)
+        areas = [ImageOps.expand(area, OUTLINE, ground) for area, ground in zip(areas, grounds)]
     bodies = [body_of(area) for area in areas]
     return None if None in bodies else Outlines(areas, bodies)

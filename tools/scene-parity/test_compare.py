@@ -1096,13 +1096,6 @@ class Pictures(unittest.TestCase):
                 start, end = round(start), round(end)
             return [round(fine * start)] * 2 + [round(fine * end) - 1] * 2
 
-        if ring:
-            for reach, colour in ((2, WHITE), (1, (16, 16, 16))):
-                draw.rounded_rectangle(
-                    [fine * (20 - reach)] * 2 + [fine * (20 + side + reach) - 1] * 2,
-                    4 * fine, None, colour, 2 * fine)
-            draw.rounded_rectangle(
-                [fine * 21] * 2 + [fine * (19 + side) - 1] * 2, 3 * fine, ground)
         outline, width = around(side * scale + wider), thick * fine
         if kind == "radio":
             draw.ellipse(outline, WHITE, line, width)
@@ -1116,6 +1109,10 @@ class Pictures(unittest.TestCase):
                             fine * (20 + side / 2 + by + y * reach))
                            for x, y in ((-1, 0), (-0.3, 0.7), (1, -0.7))],
                           ink or WHITE, round(fine * side * scale / 10), "curve")
+        for reach, colour in ((1, (16, 16, 16)), (2, WHITE)) if ring else ():
+            draw.rounded_rectangle(
+                [fine * (20 - reach)] * 2 + [fine * (20 + side + reach) - 1] * 2,
+                4 * fine, None, colour, 2 * fine)
         return made.resize(SIZE, Image.Resampling.BOX)
 
     def compare_small(self, kind, side, one, other, ring=False, **members):
@@ -1146,18 +1143,25 @@ class Pictures(unittest.TestCase):
                     self.small_control(kind, side, scale, True, **look))
                 self.assertEqual(code, 0, err)
 
-    def test_the_outline_of_a_scaled_control_is_measured_inside_its_focus_ring(self):
-        for kind, scale, ground in itertools.product(
-                ("checkbox", "radio"), (0.6, 0.8, 0.9), (WHITE, STAGE)):
-            with self.subTest(kind=kind, scale=scale, ground=ground):
-                look = {"ground": ground, "ring": True}
-                one = self.small_control(kind, 40, scale, False, **look)
-                code, err = self.compare_small(
-                    kind, 40, one, self.small_control(kind, 40, scale, True, **look), True)
-                self.assertEqual(code, 0, err)
-                code, err = self.compare_small(
-                    kind, 40, one, self.small_control(kind, 40, scale, True, mark=0, **look), True)
-                self.assertEqual(code, 1, err)
+    def test_the_outline_of_a_scaled_checkbox_is_measured_inside_its_focus_ring(self):
+        self.check_outlines_in_a_ring("checkbox")
+
+    def test_the_outline_of_a_scaled_radio_is_measured_inside_its_focus_ring(self):
+        self.check_outlines_in_a_ring("radio")
+
+    def check_outlines_in_a_ring(self, kind):
+        chosen, empty = {"chosen": True}, {"chosen": False}
+        for side, scale, ground in itertools.product(
+                (16, 20, 24, 32, 40), (0.6, 0.8, 0.9), (WHITE, STAGE)):
+            for one, other, expected in (
+                    (chosen, chosen, 0), (empty, empty, 0), (chosen, {"mark": 0}, 1),
+                    (empty, {**empty, "line": (200, 0, 80)}, 1)):
+                with self.subTest(kind=kind, side=side, scale=scale, ground=ground, other=other):
+                    look = {"ground": ground, "ring": True}
+                    code, err = self.compare_small(
+                        kind, side, self.small_control(kind, side, scale, False, **look, **one),
+                        self.small_control(kind, side, scale, True, **look, **other), True)
+                    self.assertEqual(code, expected, err)
 
     def test_a_radio_that_fills_its_place_equals_itself(self):
         """The Web SDK draws its circle a quarter of a pixel further in than scene_shot. Beside a
