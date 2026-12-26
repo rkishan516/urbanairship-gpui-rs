@@ -117,6 +117,8 @@ The Web SDK places an embedded scene by these rules, measured in 2.25.2:
 
 - Size: `width` and `height` are points, `"50%"` or `"auto"`, with an optional `aspect_ratio` (width
   by height). Placements add `min_width`, `max_width`, `min_height`, `max_height`.
+  Web hands a text on to CSS, so `"10px"` is 10 points, while `"10"` has no unit and counts as `"auto"`.
+  So does each other text that is no length, and a length below 0. As a limit it sets none.
 - Position: `horizontal` is `start`, `center`, `end`; `vertical` is `top`, `center`, `bottom`.
 - Margin: `top`, `bottom`, `start`, `end`.
 - Colour: `{"default": {"type": "hex", "hex": "#112233", "alpha": 1}, "selectors": [{"dark_mode": true, "color": {..}}]}`,
