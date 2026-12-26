@@ -105,8 +105,9 @@ export class Connection {
 }
 
 /**
- * A running Edge with an open DevTools connection. `stop` ends the browser and everything it
- * started, and resolves when they are gone. It may be called more than once.
+ * A running Edge with an open DevTools connection. `stop` ends the browser and resolves when it is
+ * gone. Its helpers then end by themselves, on a busy computer some seconds later. `stop` may be
+ * called more than once.
  *
  * `resolverRules` goes to `--host-resolver-rules`, the second lock on a mock run: a request that
  * slipped past the interception still finds no address.

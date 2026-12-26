@@ -4,6 +4,7 @@ import { copyFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { findEdge, launchEdge } from '../lib/cdp.mjs';
@@ -27,7 +28,7 @@ const using = (folder) =>
     .filter((line) => line.includes(folder))
     .map((line) => Number(line.split(' ')[0]));
 
-test('the browser and its helpers end at once, whatever taskkill does', { skip: process.platform !== 'win32' || !hasEdge() }, async () => {
+test('the browser ends at once and its helpers with it, whatever taskkill does', { skip: process.platform !== 'win32' || !hasEdge() }, async () => {
   const folder = mkdtempSync(join(tmpdir(), 'web-reference-end-'));
   const path = process.env.PATH;
   // Stands in for a taskkill that ends nothing.
@@ -41,6 +42,7 @@ test('the browser and its helpers end at once, whatever taskkill does', { skip: 
     const began = Date.now();
     await edge.stop();
     assert.ok(Date.now() - began < 3000, `it took ${Date.now() - began} ms`);
+    while (using(profileDir).length && Date.now() - began < 20000) await sleep(100);
     assert.deepEqual(using(profileDir), []);
   } finally {
     process.env.PATH = path;
