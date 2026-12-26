@@ -98,6 +98,7 @@ impl Label {
                 reason: error.to_string(),
                 is_known: true,
                 stops_unseen: false,
+                stops_hidden: false,
             },
         });
         Ok(label)

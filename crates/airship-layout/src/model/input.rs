@@ -486,8 +486,8 @@ fn options<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<DropdownOption>, D::Er
             }
         }
         Value::Object(mut wire) => match wire.remove("options") {
-            Some(options) => listed(options),
-            None => Err(D::Error::missing_field("options")),
+            Some(options) if !options.is_null() => listed(options),
+            _ => Err(D::Error::missing_field("options")),
         },
         _ => Err(D::Error::custom(
             "options that are neither a list nor a preset",

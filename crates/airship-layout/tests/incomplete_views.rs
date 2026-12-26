@@ -276,6 +276,10 @@ fn a_view_that_the_web_leaves_out_keeps_its_neighbours() {
             "the indicator has no bindings",
         ),
         (
+            json!({ "type": "pager_indicator", "bindings": { "selected": {} } }),
+            "the indicator has no bindings",
+        ),
+        (
             json!({ "type": "custom_view" }),
             "the custom view has no name",
         ),
@@ -285,6 +289,7 @@ fn a_view_that_the_web_leaves_out_keeps_its_neighbours() {
         assert_eq!(left_out.len(), 1);
         assert_eq!(left_out[0].reason, reason);
         assert!(!left_out[0].is_known, "{reason}");
+        assert_eq!(layout.stopping_views(), Vec::<&_>::new());
     }
 }
 
@@ -313,10 +318,10 @@ fn a_view_without_which_the_web_shows_nothing_stops_the_scene() {
             with(words(), "text", json!(null)),
             "invalid type: null, expected a string",
         ),
-        (without(media(), "url"), "missing field `url`"),
+        (without(media(), "url"), "the image has no url"),
         (
             without(input(), "text_appearance"),
-            "missing field `text_appearance`",
+            "it has no text appearance",
         ),
         (item(json!({ "size": size() })), "an item has no view"),
         (item(json!({ "view": words() })), "an item has no size"),
