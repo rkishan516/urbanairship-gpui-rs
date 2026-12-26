@@ -1,6 +1,7 @@
 //! Which incomplete scenes open. `fixtures/web_outcomes.json` holds, for one view of every kind and
 //! each of its parts, whether the Web SDK 2.25.2 shows a scene in which that part is wrong. The
-//! row of each kind without a change is the control: it shows.
+//! row of each kind without a change is the control: it shows. A `full_` scene has nearly every part
+//! that its kind can have.
 
 #![allow(clippy::unwrap_used)]
 
@@ -18,6 +19,55 @@ const SHOWN_ALL_THE_SAME: &[(&str, &str)] = &[
     ("label", "/text_appearance/color/default"),
     ("pager_indicator", "/view/items/1/view/bindings"),
     ("dropdown", "/view/items/0/view/options"),
+    ("checkbox", "/view/items/0"),
+    ("full_banner", "/presentation/default_placement/shadow"),
+    ("full_ib_url", "/items/0/view/button_click"),
+    ("full_image", "/items/0/view/url_selectors"),
+    ("full_label", "/border/stroke_color"),
+    ("full_label", "/icon_start/icon/color/selectors"),
+    ("full_label", "/labels/type"),
+    (
+        "full_label",
+        "/shadow/selectors/0/shadow/box_shadow/color/default/hex",
+    ),
+    ("full_label", "/text_appearance/color/default"),
+    ("full_label", "/view_overrides/border/0"),
+    ("full_label", "/view_overrides/icon_start"),
+    ("full_label", "/visibility/invert_when_state_matches"),
+    ("full_pager", "/branching"),
+    (
+        "full_pager",
+        "/view/items/0/view/items/0/automated_actions/0",
+    ),
+    (
+        "full_pager",
+        "/view/items/0/view/items/0/branching/next_page",
+    ),
+    ("full_pager", "/view/items/0/view/items/0/state_actions/0"),
+    ("full_sms", "/view/items/0/view/locales/0"),
+    ("full_stack_view", "/items/0/view/items/2/url"),
+    (
+        "full_stack_view",
+        "/items/0/view/view_overrides/items/0/value",
+    ),
+    (
+        "full_stack_view",
+        "/items/0/view/view_overrides/items/0/when_state_matches",
+    ),
+    (
+        "pager_indicator",
+        "/view/items/1/view/bindings/selected/shapes",
+    ),
+    (
+        "radio",
+        "/view/items/0/view/view/items/0/view/style/bindings",
+    ),
+    (
+        "score",
+        "/view/items/0/view/style/bindings/unselected/shapes/0/color",
+    ),
+    ("score_tl", "/view/items/0/view/view/items"),
+    ("story", "/view/items/0/view/items/0/view"),
 ];
 
 #[derive(Deserialize)]
@@ -94,7 +144,7 @@ fn opens(outcomes: &Outcomes, case: &Case) -> bool {
 fn a_scene_opens_wherever_the_web_shows_it() {
     let outcomes: Outcomes =
         serde_json::from_str(include_str!("fixtures/web_outcomes.json")).unwrap();
-    assert!(outcomes.cases.len() > 400);
+    assert!(outcomes.cases.len() > 1000);
     let mut refused = Vec::new();
     let mut shown = Vec::new();
     for case in &outcomes.cases {
