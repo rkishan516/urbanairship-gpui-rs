@@ -13,7 +13,7 @@ use super::graphic::{
 use super::outcome::Outcomes;
 use super::pager::outcomes_without;
 use super::style::{MarkdownOptions, Position, TextAppearance, length};
-use super::view::{Unsupported, View};
+use super::view::{Unsupported, View, has_no_look};
 use crate::lossy;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -62,7 +62,7 @@ impl Label {
             value["text"] = words(value["text"].take());
         }
         let text = !value["text"].is_string();
-        let text_appearance = value["text_appearance"].is_null();
+        let text_appearance = has_no_look(&value);
         if !text && !text_appearance {
             return serde_json::from_value(value);
         }

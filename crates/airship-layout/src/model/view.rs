@@ -474,11 +474,19 @@ impl ViewKind {
                 stops_hidden: matches!(stops, Stops::OnceAround),
             })
         };
+        if let Some(reason) = no_picture(&view_type, &value) {
+            return unsupported(view_type, reason.into(), Stops::Always);
+        }
+        let lacks_inside = no_picture_inside(&view_type, &value, depth);
+        let without_it = |reason: String, stops| match lacks_inside {
+            Some(inside) => unsupported(view_type.clone(), inside.into(), Stops::Always),
+            None => unsupported(view_type.clone(), reason, stops),
+        };
         if let Some((reason, stops)) = lack(&view_type, &value) {
-            return unsupported(view_type, reason.into(), stops);
+            return without_it(reason.into(), stops);
         }
         Self::decode(&view_type, value)
-            .unwrap_or_else(|error| unsupported(view_type, error.to_string(), Stops::OnceShown))
+            .unwrap_or_else(|error| without_it(error.to_string(), Stops::OnceShown))
     }
 
     fn decode(view_type: &str, mut value: Value) -> serde_json::Result<Self> {
@@ -582,9 +590,8 @@ enum Stops {
 /// What the view lacks that the Web SDK cannot do without. What the model needs as well is left to
 /// its decoders if it is [`Stops::OnceShown`].
 fn lack(view_type: &str, value: &Value) -> Option<(&'static str, Stops)> {
-    let no_picture = no_picture(view_type, value).map(|it| (it, Stops::Always));
-    no_picture
-        .or_else(|| nothing_to_build(view_type, value).map(|it| (it, Stops::OnceAround)))
+    nothing_to_build(view_type, value)
+        .map(|it| (it, Stops::OnceAround))
         .or_else(|| nothing_to_draw(view_type, value).map(|it| (it, Stops::OnceShown)))
 }
 
@@ -611,20 +618,7 @@ fn no_picture(view_type: &str, value: &Value) -> Option<&'static str> {
                 some_item(value, Value::is_null).then_some("an item is null")
             }
         }
-        "scroll_layout"
-        | "button_layout"
-        | "pager_controller"
-        | "form_controller"
-        | "nps_form_controller"
-        | "state_controller"
-        | "video_controller"
-        | "checkbox_controller"
-        | "radio_input_controller"
-        | "score_controller"
-        | "basic_toggle_layout"
-        | "checkbox_toggle_layout"
-        | "radio_input_toggle_layout"
-        | "score_toggle_layout" => {
+        _ if has_one_view(view_type) => {
             let is_odd = value.get("view").is_some() && !has_view(value);
             is_odd.then_some("it has no view")
         }
@@ -645,6 +639,45 @@ fn no_picture(view_type: &str, value: &Value) -> Option<&'static str> {
     }
 }
 
+/// The same for the views in this one. A view that cannot be read has no decoded ones that tell it.
+fn no_picture_inside(view_type: &str, value: &Value, depth: usize) -> Option<&'static str> {
+    if depth + 1 >= View::MAX_DEPTH {
+        return None;
+    }
+    let of = |view: &Value| {
+        let view_type = view.get("type")?.as_str()?;
+        no_picture(view_type, view).or_else(|| no_picture_inside(view_type, view, depth + 1))
+    };
+    match view_type {
+        "container" | "linear_layout" | "grid_layout" | "pager" => {
+            let items = value.get("items")?.as_array()?;
+            items.iter().find_map(|it| of(it.get("view")?))
+        }
+        _ if has_one_view(view_type) => of(value.get("view")?),
+        _ => None,
+    }
+}
+
+fn has_one_view(view_type: &str) -> bool {
+    matches!(
+        view_type,
+        "scroll_layout"
+            | "button_layout"
+            | "pager_controller"
+            | "form_controller"
+            | "nps_form_controller"
+            | "state_controller"
+            | "video_controller"
+            | "checkbox_controller"
+            | "radio_input_controller"
+            | "score_controller"
+            | "basic_toggle_layout"
+            | "checkbox_toggle_layout"
+            | "radio_input_toggle_layout"
+            | "score_toggle_layout"
+    )
+}
+
 /// What the Web SDK reads of a view before it asks whether the view is hidden.
 fn nothing_to_build(view_type: &str, value: &Value) -> Option<&'static str> {
     match view_type {
@@ -652,7 +685,7 @@ fn nothing_to_build(view_type: &str, value: &Value) -> Option<&'static str> {
             is_gone(value, "/style").then_some("it has no style")
         }
         "grid_layout" => {
-            let is_odd = |edge: &str| value.get(edge).is_some_and(|it| !has_view(it));
+            let is_odd = |edge: &str| value.get(edge).is_some_and(|it| is_gone(it, "/view"));
             if is_gone(value, "/config/columns") {
                 Some("it has no columns")
             } else if value.get("items").is_none() {
@@ -679,10 +712,7 @@ fn nothing_to_draw(view_type: &str, value: &Value) -> Option<&'static str> {
             let is_mute = is_gone(value, "/reporting_value");
             (is_mute, "it has no reporting value")
         }
-        "text_input" | "dropdown_input" => {
-            let is_plain = is_gone(value, "/text_appearance");
-            (is_plain, "it has no text appearance")
-        }
+        "text_input" | "dropdown_input" => (has_no_look(value), "it has no text appearance"),
         _ => return None,
     };
     is_bad.then_some(reason)
@@ -691,6 +721,12 @@ fn nothing_to_draw(view_type: &str, value: &Value) -> Option<&'static str> {
 fn some_item(value: &Value, is_bad: impl Fn(&Value) -> bool) -> bool {
     let items = value.get("items").and_then(Value::as_array);
     items.is_some_and(|it| it.iter().any(is_bad))
+}
+
+/// The Web SDK goes through the styles of a look, if it has any.
+pub(super) fn has_no_look(view: &Value) -> bool {
+    let look = &view["text_appearance"];
+    look.is_null() || look.get("styles").is_some_and(Value::is_null)
 }
 
 fn is_gone(value: &Value, at: &str) -> bool {

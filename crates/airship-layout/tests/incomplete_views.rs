@@ -382,6 +382,70 @@ fn a_hidden_view_stops_the_scene_only_if_its_picture_is_missing() {
     assert!(!stops(hidden(media())));
 }
 
+/// Its search for pictures goes through a view that it cannot build, too.
+#[test]
+fn a_missing_picture_stops_the_scene_inside_an_unreadable_view_as_well() {
+    let button = json!({ "type": "image_button", "identifier": "it" });
+    let size = json!({ "width": 10, "height": 10 });
+    let container =
+        |view: Value| json!({ "type": "container", "items": [{ "size": size, "view": view }] });
+    let toggle = |view: Value| json!({ "type": "radio_input_toggle_layout", "view": view });
+    let kinds: [&dyn Fn(Value) -> Value; 2] = [&container, &toggle];
+    for unreadable in kinds {
+        for harmless in [words(), media(), without(words(), "text")] {
+            assert!(stops(unreadable(harmless.clone())), "{harmless}");
+            assert!(!stops(hidden(unreadable(harmless.clone()))), "{harmless}");
+        }
+        for harmful in [button.clone(), without(media(), "url")] {
+            for inside in [harmful.clone(), column(vec![words(), harmful.clone()])] {
+                assert!(stops(hidden(unreadable(inside.clone()))), "{inside}");
+            }
+        }
+    }
+}
+
+/// Null is no list of styles, and the Web SDK goes through that list.
+#[test]
+fn a_look_with_null_for_its_styles_stops_the_scene() {
+    let dropdown = with(input(), "type", json!("dropdown_input"));
+    let dropdown = with(dropdown, "options", json!([]));
+    for view in [words(), input(), dropdown] {
+        let styled = |styles: Value| {
+            let look = with(view["text_appearance"].clone(), "styles", styles);
+            with(view.clone(), "text_appearance", look)
+        };
+        assert!(!stops(styled(json!([]))), "{view}");
+        assert!(stops(styled(json!(null))), "{view}");
+        assert!(!stops(hidden(styled(json!(null)))), "{view}");
+    }
+}
+
+/// The Web SDK looks only whether there is a view, and draws nothing for an odd one.
+#[test]
+fn a_grid_does_without_an_odd_header_or_footer() {
+    for edge in ["header", "footer"] {
+        let grid = |value: Value| {
+            json!({
+                "type": "grid_layout", "items": [], edge: value,
+                "config": { "columns": { "type": "fixed", "count": 2 } },
+            })
+        };
+        for odd in [json!(0), json!(5), json!(false), json!(""), json!("odd")] {
+            let layout = read(column(vec![words(), grid(json!({ "view": odd }))]));
+            assert!(layout.stopping_views().is_empty(), "{edge} {odd}");
+        }
+        for bad in [
+            json!(null),
+            json!(5),
+            json!("odd"),
+            json!({}),
+            json!({ "view": null }),
+        ] {
+            assert!(stops(grid(bad.clone())), "{edge} {bad}");
+        }
+    }
+}
+
 /// Only the picture itself counts, and not what else is wrong with its view.
 #[test]
 fn a_hidden_button_stops_the_scene_only_without_an_image() {

@@ -48,7 +48,7 @@ impl<'de> Deserialize<'de> for Dimension {
             }
 
             fn visit_str<E>(self, value: &str) -> Result<Dimension, E> {
-                let value = css_trim(value);
+                let value = length_trim(value);
                 let length = if let Some(percent) = value.strip_suffix('%') {
                     css_number(percent).map(|it| Dimension::Percent(it.limited()))
                 } else {
@@ -61,9 +61,18 @@ impl<'de> Deserialize<'de> for Dimension {
     }
 }
 
+const CSS_SPACES: [char; 5] = [' ', '\t', '\n', '\r', '\u{c}'];
+
 /// Takes off what CSS counts as space, which is less than Unicode does.
 pub(super) fn css_trim(text: &str) -> &str {
-    text.trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
+    text.trim_matches(CSS_SPACES)
+}
+
+/// After a length the Web SDK forgives what JavaScript counts as space, before it only what CSS does.
+fn length_trim(text: &str) -> &str {
+    let is_space = |it: char| it == '\u{feff}' || (it.is_whitespace() && it != '\u{85}');
+    text.trim_start_matches(CSS_SPACES)
+        .trim_end_matches(is_space)
 }
 
 /// The points of a length with an absolute unit. Only 0 can do without one.

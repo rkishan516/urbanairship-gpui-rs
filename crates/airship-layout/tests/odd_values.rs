@@ -827,6 +827,40 @@ fn a_length_without_measure_is_the_longest_one_of_edge() {
 }
 
 #[test]
+fn a_length_has_the_spaces_around_it_that_the_web_forgives() {
+    let width = |text: &str| {
+        let size = json!({ "width": text, "height": 10 });
+        let placement = json!({ "size": size });
+        match layout("modal", placement, label("Words", json!({}))).presentation {
+            Presentation::Modal(it) => it.placements.default.size.width,
+            _ => panic!(),
+        }
+    };
+    for after in [
+        " ", "\t", "\n", "\u{a0}", "\u{2003}", "\u{2028}", "\u{feff}",
+    ] {
+        assert_eq!(
+            width(&format!(" 50%{after}")),
+            Dimension::Percent(50.0),
+            "{after:?}"
+        );
+        assert_eq!(
+            width(&format!(" 40px{after}")),
+            Dimension::Points(40.0),
+            "{after:?}"
+        );
+    }
+    assert_eq!(width("40px\u{85}"), Dimension::Auto);
+    for before in ["\u{a0}", "\u{2003}", "\u{feff}"] {
+        assert_eq!(
+            width(&format!("{before}40px")),
+            Dimension::Auto,
+            "{before:?}"
+        );
+    }
+}
+
+#[test]
 fn a_page_leads_to_the_one_with_the_same_identifier_of_the_same_type() {
     let pager = |page_id: Option<Value>, identifier: Option<Value>| {
         let mut selector = json!({});
