@@ -49,6 +49,10 @@ WORD_ELSEWHERE = 0.17
 TEXT_ON_PICTURE = 0.38
 ICON_ON_PICTURE = 0.25
 OUTSIDE_ON_PICTURE = 0.15
+# A border or a line that both pictures have, where the ground beside it is even. Equal ones are at
+# most 0.02 pixels and 1 step of colour apart.
+LINE_THICKNESS = 0.25
+LINE_COLOUR = 4
 # The strongest pixels of a word are this close to the colour that the tree gives it.
 COLOUR_REACH = 64
 # The other kinds of node that may have a border. Its lines lie this close to the edge.
@@ -371,7 +375,7 @@ def compare_lines(places, reference, candidate):
                 })
             both = shapes.line_colours(areas[side], areas[other], lengths, without)
             for way, lines in zip(("across", "down"), both):
-                for bounds, *colours in lines:
+                for bounds, *colours, thick in lines:
                     line = line_box(box, bounds)
                     distance = apart(*colours)
                     if any(way == it["way"] and touches(line, it["line"]) for it in compared) or any(
@@ -383,6 +387,9 @@ def compare_lines(places, reference, candidate):
                     here.append({
                         **named, "way": way, "line": line, "reference": seen["reference"],
                         "candidate": seen["candidate"], "distance": distance,
+                        "thickness": thick and {
+                            it: round(value, 2) for it, value in zip((side, other), thick)
+                        },
                     })
         compared += here
     return {"missing": missing, "compared": compared}
@@ -404,19 +411,37 @@ def name_of(node):
     return f'{node["kind"]} "{text}"' if text else placed(node)
 
 
+def thickness_apart(line):
+    thick = line["thickness"]
+    return abs(thick["reference"] - thick["candidate"]) if thick else 0
+
+
+def worst_by_node(lines, badness):
+    """The worst line of each node, with the words for what it is a part of."""
+    by_node = {}
+    for line in lines:
+        by_node.setdefault(tuple(line[it] for it in ("kind", "x", "y", "w", "h")), []).append(line)
+    for found in by_node.values():
+        is_frame = len({line["way"] for line in found}) > 1
+        yield "a frame around" if is_frame else "a line in", max(found, key=badness)
+
+
 def faults_of_lines(lines, max_ink_distance):
     for node in lines["missing"]:
         what = "a frame around" if node["is_frame"] else "a line in"
         yield f'{what} {name_of(node)} is only in the {node["only_in"]}'
+    for what, worst in worst_by_node((
+        line for line in lines["compared"] if thickness_apart(line) > LINE_THICKNESS
+    ), thickness_apart):
+        yield (f'{what} {name_of(worst)} is {worst["thickness"]["reference"]:.3g} px thick in the '
+               f'reference and {worst["thickness"]["candidate"]:.3g} px in the candidate')
     if max_ink_distance is None:
         return
-    off = {}
-    for line in lines["compared"]:
-        if line["distance"] > max_ink_distance:
-            off.setdefault((line["kind"], line["x"], line["y"], line["w"], line["h"]), []).append(line)
-    for found in off.values():
-        what = "a frame around" if len({line["way"] for line in found}) > 1 else "a line in"
-        worst = max(found, key=lambda line: line["distance"])
+    for what, worst in worst_by_node((
+        line for line in lines["compared"]
+        if line["distance"] > (min(LINE_COLOUR, max_ink_distance) if line["thickness"]
+                               else max_ink_distance)
+    ), lambda line: line["distance"]):
         yield (f'the colour of {what} {name_of(worst)} is {worst["distance"]} off '
                f'({worst["reference"]}, {worst["candidate"]})')
 

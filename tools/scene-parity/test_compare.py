@@ -720,7 +720,8 @@ class Pictures(unittest.TestCase):
         for name, path in self.icon_trees().items():
             for colour, code, said in (
                 ((0xD0, 0, 0), 1, "is 214 off (#5b5bd6, #d00000)"),
-                ((0x5B, 0x7B, 0xD6), 0, None),
+                ((0x5B, 0x60, 0xD6), 1, "is 5 off (#5b5bd6, #5b60d6)"),
+                ((0x5B, 0x5F, 0xD6), 0, None),
             ):
                 with self.subTest(tree=name, colour=colour):
                     found, _report, err = self.compare(
@@ -757,10 +758,56 @@ class Pictures(unittest.TestCase):
                 self.assertIn("is 239 off (#101010, #1010ff)", err)
 
                 code, _report, err = self.compare(
-                    grey, bordered(place, (40, 16, 16), width),
+                    grey, bordered(place, (20, 16, 16), width),
                     "--reference-tree", shown, "--max-ink-distance", "32",
                 )
                 self.assertEqual(code, 0, err)
+
+    def test_a_border_of_another_thickness_is_above(self):
+        """In a scene drawn by both programs, equal borders were at most 0.02 pixels apart."""
+        def bordered(width, by=0.0, colour=(99, 101, 107), ground=None):
+            """A frame of any thickness: the pixels that it covers in part are in part its colour."""
+            shown = ground.copy() if ground else picture()
+            x, y, w, h = 30, 20, 80, 50
+            pixels = shown.load()
+            for row in range(shown.height):
+                for column in range(shown.width):
+                    def inside(edge):
+                        across = min(column + 1, x + by + w - edge) - max(column, x + by + edge)
+                        down = min(row + 1, y + by + h - edge) - max(row, y + by + edge)
+                        return max(min(across, 1), 0) * max(min(down, 1), 0)
+                    share = inside(0) - inside(width)
+                    if share:
+                        pixels[column, row] = tuple(
+                            round(ground + share * (its - ground))
+                            for ground, its in zip(pixels[column, row], colour))
+            return shown
+
+        photo = picture()
+        photo.putdata([((x * 37 + y * 11) % 160 + 90, (x * 5 + y * 71) % 160 + 90, 220)
+                       for y in range(photo.height) for x in range(photo.width)])
+        for kind in ("container", "button", "input"):
+            shown = self.save("tree.json", tree((kind, 30, 20, 80, 50, True)))
+            for name, one, other, said in (
+                ("twice", bordered(1), bordered(2), "is 1 px thick in the reference and 2 px"),
+                ("three times", bordered(1), bordered(3), "is 1 px thick in the reference and 3 px"),
+                ("thinner", bordered(2), bordered(1), "is 2 px thick in the reference and 1 px"),
+                ("thick ones", bordered(3), bordered(4), "is 3 px thick in the reference and 4 px"),
+                ("half a pixel", bordered(1), bordered(1.5), "is 1 px thick in the reference and 1.5"),
+                ("itself", bordered(1), bordered(1), None),
+                ("nearly", bordered(2), bordered(2.1), None),
+                ("between the pixels", bordered(2), bordered(2, by=0.4), None),
+                ("on a photo", bordered(1, ground=photo, colour=(0, 0, 0)),
+                 bordered(1, ground=photo, colour=(0, 0, 0)), None),
+            ):
+                with self.subTest(kind=kind, name=name):
+                    code, _report, err = self.compare(
+                        one, other, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(code, 1 if said else 0, err)
+                    if said:
+                        self.assertIn("a frame around", err)
+                        self.assertIn(said, err)
 
     def test_a_ring_of_two_colours_is_held_against_the_same_line_of_the_other(self):
         """The focus ring of a browser: a dark line between two light ones."""

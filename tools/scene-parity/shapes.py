@@ -39,6 +39,13 @@ SIDE_SHARE = 0.6
 # A line may be this far off in the other picture, and may have gaps there, as an underline has
 # at the letters that reach through it.
 LINE_PLAY = 2
+# Two neighbours that are at most so far apart are one ground, and no soft edge of a line. The
+# ground of a line is looked for so many pixels beyond it.
+FLAT = 6
+EDGE_REACH = 9
+# A line is measured where its ground is even along this share of it, or along so many pixels.
+EVEN_SHARE = 0.9
+EVEN_LENGTH = 48
 
 # A letter begins where it has this share of the strongest colour of its text.
 LETTER_EDGE = 0.35
@@ -369,8 +376,66 @@ def rows_of(marks, x, first, last):
             start = None
 
 
+def ground_beside(pixels, x, row, step, height):
+    """The rows from a line on one side of it up to its ground, and the colour of that ground.
+    None when there is no even ground."""
+    core, y, rows = pixels[x, row], row, []
+    for _ in range(EDGE_REACH):
+        y += step
+        if not 0 <= y + step < height:
+            return None
+        rows.append(y)
+        colour, beyond = pixels[x, y], pixels[x, y + step]
+        if apart(colour, core) <= FLAT:
+            continue
+        if apart(colour, beyond) <= FLAT or not is_between(colour, core, beyond):
+            return rows, colour
+    return None
+
+
+def thickness_of(sections):
+    """How thick the same line is in each picture, in pixels, and the grounds beside it. A section is the pixels of a column,
+    a row of the line in it and the height. The soft edges count with their share of the colour,
+    so a line that lies between two pixels is as thick as one that does not."""
+    sides, strongest, amounts = [], [0, 0], []
+    for pixels, x, row, height in sections:
+        beside = [ground_beside(pixels, x, row, step, height) for step in (-1, 1)]
+        if None in beside:
+            return None
+        sides.append((pixels, x, row, beside))
+        for at, (_rows, ground) in enumerate(beside):
+            strongest[at] = max(strongest[at], apart(pixels[x, row], ground))
+    for pixels, x, row, beside in sides:
+        shares = [apart(pixels[x, row], ground) / most
+                  for (_rows, ground), most in zip(beside, strongest)]
+        amounts.append(sum(shares) / 2 + sum(
+            apart(pixels[x, y], ground) / most
+            for (rows, ground), most in zip(beside, strongest) for y in rows
+        ))
+    return tuple(amounts), [ground for *_section, beside in sides for _rows, ground in beside]
+
+
+def even_stretch(found, length):
+    """The longest stretch of a line along which the ground beside it stays the same. None when that
+    is neither most of the line nor long, as on a photo, whose own lines and edges would count as a
+    part of the line."""
+    best, stretch = [], []
+    for section in found:
+        if stretch and not (section[2] and all(
+            apart(ground, its) <= FLAT for ground, its in zip(section[2][1], stretch[0][2][1])
+        )):
+            stretch = []
+        if section[2]:
+            stretch.append(section)
+        if len(stretch) > len(best):
+            best = list(stretch)
+    is_enough = len(best) >= min(EVEN_SHARE * len(found), EVEN_LENGTH)
+    return best if is_enough and len(best) >= GAP_SHARE * length else None
+
+
 def colours_across(area, other, length, without):
-    """The lines from left to right that both areas have, each as (box, colour, other colour)."""
+    """The lines from left to right that both areas have, each as (box, colour, other colour,
+    thicknesses). The thicknesses are None for a line on uneven ground."""
     contrast, other_contrast = LINE_CONTRASTS[0]
     lines = line_parts(area, LINE_REACHES, contrast)
     if without:
@@ -403,26 +468,36 @@ def colours_across(area, other, length, without):
                              high=min(piece["high"], top), low=max(piece["low"], bottom))
                 going.append(piece)
                 if near:
-                    piece["found"].append((colour, min(
+                    beside, its_colour = min(
                         near, key=lambda core: (apart(core[1], colour), abs(core[0] - row)),
-                    )[1]))
+                    )
+                    piece["found"].append((colour, its_colour, thickness_of(
+                        [(pixels, x, row, height), (others, x, beside, height)]
+                    )))
         open_pieces = going
-    return [
-        ((piece["left"], piece["high"], piece["right"], piece["low"]),
-         *(tuple(round(statistics.median(channel)) for channel in zip(*side))
-           for side in zip(*piece["found"])))
-        for piece in pieces if len(piece["found"]) >= GAP_SHARE * length
-    ]
+    told = []
+    for piece in pieces:
+        if len(piece["found"]) < GAP_SHARE * length:
+            continue
+        even = even_stretch(piece["found"], length)
+        *colours, thick = zip(*(even or piece["found"]))
+        told.append((
+            (piece["left"], piece["high"], piece["right"], piece["low"]),
+            *(tuple(round(statistics.median(channel)) for channel in zip(*side))
+              for side in colours),
+            even and tuple(statistics.median(side) for side in zip(*(it[0] for it in thick))),
+        ))
+    return told
 
 
 def line_colours(area, other, lengths, without=None):
     """The lines that both areas have, those from left to right and those from top to bottom, each
-    as (box, colour, other colour)."""
+    as (box, colour, other colour, thicknesses)."""
     turn = Image.Transpose.TRANSPOSE
     turned = without and (without[1], without[0], without[3], without[2])
     down = colours_across(area.transpose(turn), other.transpose(turn), lengths[1], turned)
     return colours_across(area, other, lengths[0], without), [
-        ((box[1], box[0], box[3], box[2]), *colours) for box, *colours in down
+        ((box[1], box[0], box[3], box[2]), *rest) for box, *rest in down
     ]
 
 
