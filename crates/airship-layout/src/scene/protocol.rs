@@ -16,7 +16,8 @@ use crate::report::{Cause, LayoutContext, Report, Resolution};
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneEvent {
     /// The scene is on screen. Send it again when an embedded scene that left
-    /// the screen comes back.
+    /// the screen comes back, and to a copy of a state. It asks anew for content that has not loaded
+    /// yet.
     Displayed,
     /// Time went by while the scene was on screen. Everything that waits, waits
     /// on this: automated actions, story progress, typing delays, retries,

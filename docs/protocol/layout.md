@@ -753,6 +753,8 @@ error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10
 `AsyncViewError::Client`, and also for an empty address, which stands for a `request` without a usable `url`.
 The content of a page is asked for as soon as the page is built, which is while the page before it still
 shows, as on web. Triggers in the content count in the order of the message like all others.
+When several contents arrive in the same instant and their triggers wait for the same state, the scene
+can end in another state than on web.
 Web stops waiting for an answer or for the next try when the view is hidden, and asks anew when it shows again.
 Here the request and the tries go on, and the content that shows in the end is the same.
 Content of an unknown type leaves the place empty. Content with a view that cannot be read takes the
