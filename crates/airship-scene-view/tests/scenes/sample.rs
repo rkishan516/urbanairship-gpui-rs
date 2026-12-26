@@ -157,3 +157,9 @@ pub fn embedded(size: Value, view: Value) -> Value {
         "view": view,
     })
 }
+
+/// An item of a container in its middle.
+pub fn centered(item: Value) -> Value {
+    let middle = json!({ "horizontal": "center", "vertical": "center" });
+    merged(item, json!({ "position": middle }))
+}

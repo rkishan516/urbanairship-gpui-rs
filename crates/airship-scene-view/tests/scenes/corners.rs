@@ -293,7 +293,7 @@ fn the_shadow_and_the_picture_of_a_very_round_box_have_its_corners(cx: &mut Test
         "url": "https://example.com/a.png",
     });
     let fill = sized(json!("100%"), json!("100%"), picture);
-    let view = json!({ "type": "container", "items": [fill], "shadow": shadow });
+    let view = json!({ "type": "container", "items": [centered(fill)], "shadow": shadow });
     let mut scene = Scene::settled(cx, odd([40, 40, 0, 0], view));
     let panel = scene.at("panel").origin;
     let at = |inset: f32| panel + point(px(inset), px(inset));
@@ -393,7 +393,8 @@ fn holding(content: Value) -> Value {
 }
 
 fn boxed(content: Value) -> Value {
-    json!({ "type": "container", "items": [sized(json!("100%"), json!("100%"), content)] })
+    let item = centered(sized(json!("100%"), json!("100%"), content));
+    json!({ "type": "container", "items": [item] })
 }
 
 fn red_check() -> Value {
