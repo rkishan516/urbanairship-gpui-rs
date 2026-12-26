@@ -230,8 +230,10 @@ impl SceneView {
             Some(description) => format!("{words}: {description}").into(),
             None => words.clone(),
         };
-        let button = Button::new(part_id(view.id, "way_out"));
-        let button = note_front_button(button, view.id, Under::Control, cx)
+        let node = view.id;
+        let keeps = Under::of(view) == Under::Elsewhere;
+        let button = Button::new(part_id(node, "way_out"));
+        let button = note_front_button(button, node, Under::Control, cx)
             .debug_selector(|| "way_out".into())
             .aria_label(name)
             .focus_ring(FocusRing::Auto)
@@ -246,8 +248,10 @@ impl SceneView {
             .font_weight(FontWeight::MEDIUM)
             .hover(|style| style.opacity(0.9))
             .on_press(cx.listener(Self::take_press))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(SceneViewEvent::OpenUrl(url.clone()));
+            .on_click(cx.listener(move |this, event, _, cx| {
+                if this.takes_click(node, event, keeps) {
+                    cx.emit(SceneViewEvent::OpenUrl(url.clone()));
+                }
             }))
             .child(words);
         let slot = filling(slot).with_corners(self.inner_corners(view, slot));

@@ -215,6 +215,28 @@ fn a_button_that_is_off_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContex
     }
 }
 
+/// A video is no page of the web, and leaves the click to what it is in as well.
+#[gpui::test]
+fn a_page_of_the_web_keeps_the_press_on_what_stands_for_it(cx: &mut TestAppContext) {
+    let url = "https://example.com/page";
+    let media = |kind: &str| json!({ "type": "media", "media_type": kind, "media_fit": "center_inside", "url": url });
+    let hosted = [
+        (json!({ "type": "web_view", "url": url }), true),
+        (media("youtube"), true),
+        (media("video"), false),
+    ];
+    for (view, keeps) in hosted {
+        for outer in OUTER {
+            let mut scene = Scene::settled(cx, full(nested(outer, view.clone())));
+            scene.click("way_out");
+            assert_eq!(ran(&mut scene), (!keeps, false), "{view} in {outer}");
+            assert_eq!(scene.urls(), [url], "{view} in {outer}");
+            scene.click("Around");
+            assert_eq!(ran(&mut scene), (true, false), "beside {view} in {outer}");
+        }
+    }
+}
+
 /// Without a tap of its own a field does nothing with the click, and still keeps it.
 #[gpui::test]
 fn a_field_keeps_the_press_too(cx: &mut TestAppContext) {

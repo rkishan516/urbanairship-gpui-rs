@@ -358,13 +358,20 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.takes_click(node, event, keeps) {
+            self.apply(effect, window, cx);
+        }
+    }
+
+    /// Whether `event` is a click on `node`, and not only on something in it that keeps it.
+    pub(crate) fn takes_click(&mut self, node: NodeId, event: &ClickEvent, keeps: bool) -> bool {
         if matches!(event, ClickEvent::Mouse(_)) {
             if self.is_click_kept || self.is_kept_inside(node) {
-                return;
+                return false;
             }
             self.is_click_kept = keeps;
         }
-        self.apply(effect, window, cx);
+        true
     }
 
     /// Whether the press and the release were both on the same view in `node` that keeps clicks
