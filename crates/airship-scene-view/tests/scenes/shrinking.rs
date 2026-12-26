@@ -517,6 +517,34 @@ fn label_buttons_in_a_nested_low_column_of_automatic_width_shrink(cx: &mut TestA
     }
 }
 
+/// The row gets the 30 that the box leaves of 70. The buttons in it are higher.
+#[gpui::test]
+fn items_too_high_for_a_low_row_go_past_the_edges_that_they_are_not_placed_at(
+    cx: &mut TestAppContext,
+) {
+    let items = ["top", "center", "bottom"].map(|place| {
+        let position = json!({ "position": { "horizontal": "center", "vertical": place } });
+        merged(
+            sized(json!(100), json!("auto"), button(place, json!({}))),
+            position,
+        )
+    });
+    let unplaced = sized(json!(100), json!("auto"), button("unplaced", json!({})));
+    let row = list("horizontal", [items.to_vec(), vec![unplaced]].concat());
+    let rest = sized(json!("100%"), json!(40), empty("#FF0000"));
+    let column = list("vertical", vec![rest, hugged(row)]);
+    let column = sized(json!(400), json!(70), column);
+    let mut scene = scene(cx, list("vertical", vec![column]));
+    let [top, center, bottom, unplaced] =
+        ["top", "center", "bottom", "unplaced"].map(|it| scene.at(it));
+    let row = top.top();
+    let middle = f32::from(center.center().y - row);
+    let end = f32::from(bottom.bottom() - row);
+    assert!((middle - 15.).abs() <= 1., "{middle}");
+    assert!((end - 30.).abs() <= 1., "{end}");
+    assert_eq!(unplaced.top(), row);
+}
+
 /// Without a spacing and with items of automatic size only, but as wide as its parent.
 #[gpui::test]
 fn label_buttons_of_automatic_width_in_a_nested_low_column_lie_over_each_other(

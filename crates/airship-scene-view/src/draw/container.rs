@@ -254,7 +254,11 @@ impl SceneView {
                 slot.align = item.position.map(across).map(align);
             } else {
                 let down = item.position.map(|it| align(style::down(it.vertical)));
-                if fits_height(slot, item.margin, inside) {
+                // In a row that gets less than its own height, only a stated place moves an item
+                // past the edges.
+                let is_placed_in_low =
+                    down.is_some() && !slot.height.is_known() && !inside.height.is_known();
+                if is_placed_in_low || fits_height(slot, item.margin, inside) {
                     slot.align = down;
                 } else {
                     cell = Some(high_cell(&mut slot, item.margin, down, shares_width));
