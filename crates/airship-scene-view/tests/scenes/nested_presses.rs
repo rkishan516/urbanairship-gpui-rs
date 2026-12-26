@@ -168,6 +168,43 @@ fn the_label_of_a_button_has_a_tap_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(ran(&mut scene), (true, false));
 }
 
+/// A button with round corners that is covered on its left half. Its label has a tap too.
+fn half_covered(cover: Value) -> Value {
+    let words = merged(label("Own"), tapped("inner"));
+    let round = json!({ "label": words, "border": { "radius": 40 } });
+    let below = view("label_button", "inner", round);
+    let place = |view: Value, width: Value| {
+        let place = json!({ "position": { "horizontal": "start", "vertical": "center" } });
+        merged(sized(width, json!("100%"), view), place)
+    };
+    let items = [place(below, json!("100%")), place(cover, json!("50%"))];
+    json!({ "type": "container", "items": items })
+}
+
+#[gpui::test]
+fn the_tap_of_a_label_is_only_where_its_button_is_pressed(cx: &mut TestAppContext) {
+    let yellow = json!({ "background_color": hex("#ffee00") });
+    let covers = [
+        merged(label("Cover"), yellow.clone()),
+        button("cover", yellow),
+    ];
+    for cover in covers {
+        let layout = nested("linear_layout", half_covered(cover.clone()));
+        let mut scene = Scene::settled(cx, full(layout));
+        let area = scene.at("inner");
+        let covered = area.center() - point(area.size.width / 4., px(0.));
+        let free = area.center() + point(area.size.width / 4., px(0.));
+        scene.click_at(covered);
+        assert!(!ran(&mut scene).1, "under {cover}");
+        scene.drag(covered, free - covered);
+        assert!(!ran(&mut scene).1, "from {cover}");
+        scene.click_at(area.top_right() + point(px(-4.), px(4.)));
+        assert!(!ran(&mut scene).1, "in a cut off corner");
+        scene.click_at(free);
+        assert!(ran(&mut scene).1, "beside {cover}");
+    }
+}
+
 #[gpui::test]
 fn a_button_that_is_off_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContext) {
     for outer in OUTER {

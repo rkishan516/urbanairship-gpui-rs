@@ -24,6 +24,8 @@ mod squares;
 
 pub(crate) use container::can_scroll;
 
+use std::cell::OnceCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use airship_layout::model::{
@@ -31,7 +33,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Button, DrawnText, FocusRing, round_clip};
+use airship_ui::{Button, DrawnText, FocusRing, Reach, round_clip};
 use gpui::{
     AnyElement, Context, ElementId, Hsla, IntoElement, Refineable, Role, SharedString,
     StyleRefinement, Toggled, Window, div, prelude::*,
@@ -73,6 +75,8 @@ struct Frame {
     is_bare: bool,
     /// The words with the links that a press can end on.
     words: Option<DrawnText>,
+    /// Learns where the button of the frame can be pressed.
+    reach: Option<Rc<OnceCell<Reach>>>,
     children: Vec<AnyElement>,
 }
 
@@ -100,6 +104,7 @@ impl Frame {
             ring: None,
             is_bare: false,
             words: None,
+            reach: None,
             children,
         }
     }
@@ -340,8 +345,11 @@ impl SceneView {
             Name::Else(name) => Some(self.description(view.id).unwrap_or(name)),
         };
         if self.state.is_tappable(view.id) || is_control(view) {
-            return self
-                .tappable(view, frame.role, cx)
+            let button = self.tappable(view, frame.role, cx);
+            if let Some(reach) = &frame.reach {
+                reach.set(button.reach()).ok();
+            }
+            return button
                 .when(is_required(view), require)
                 .debug_selector(|| selector)
                 .when_some(name, |button, name| button.aria_label(name))
