@@ -10,7 +10,7 @@ use std::sync::Arc;
 use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{
     AirshipLayout, BackgroundFill, ButtonContent, ButtonImage, LayoutColor, MediaFit, Rgba,
-    TextInputType, ToggleStyle, View, ViewKind,
+    TextAppearance, TextInputType, ToggleStyle, View, ViewKind,
 };
 use airship_layout::scene::{SceneEvent, SceneState};
 use serde_json::{Value, json};
@@ -463,6 +463,58 @@ fn a_label_can_get_what_it_lacks_from_an_override() {
                 assert!(!stops(hidden(view.clone())), "{view}");
             }
         }
+    }
+}
+
+#[test]
+fn the_overrides_of_a_label_are_read_like_its_own_values() {
+    let scene = |own: Value, key: &str, value: Value| {
+        let mut view = with(
+            words(),
+            "view_overrides",
+            json!({ key: [{ "value": value }] }),
+        );
+        view[key] = own;
+        SceneState::new(
+            Arc::new(read(column(vec![view]))),
+            Environment::default(),
+            "s",
+        )
+    };
+    let label = |scene: &SceneState| {
+        let mut content = None;
+        scene.layout().view.walk(&mut |view| {
+            if let ViewKind::Label(label) = &view.kind {
+                let it = scene.label(view.id, label);
+                content = Some((it.text.to_owned(), it.appearance.clone()));
+            }
+        });
+        content.unwrap()
+    };
+    for own in [json!(null), json!("Own")] {
+        for (value, text) in [(json!(["a", "b"]), "ab"), (json!([]), ""), (json!(""), "")] {
+            let scene = scene(own.clone(), "text", value);
+            assert!(!scene.is_broken());
+            assert_eq!(label(&scene).0, text);
+        }
+    }
+    let large = json!({ "font_size": 40 });
+    for own in [json!(null), large] {
+        for odd in [
+            json!(""),
+            json!(0),
+            json!(false),
+            json!(5),
+            json!([]),
+            json!({}),
+        ] {
+            let scene = scene(own.clone(), "text_appearance", odd.clone());
+            assert!(!scene.is_broken(), "{odd}");
+            assert_eq!(label(&scene).1, TextAppearance::default(), "{odd}");
+        }
+    }
+    for odd in [json!(5), json!(false), json!({})] {
+        assert!(scene(json!(null), "text", odd.clone()).is_broken(), "{odd}");
     }
 }
 
