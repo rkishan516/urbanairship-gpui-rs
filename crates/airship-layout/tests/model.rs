@@ -551,9 +551,28 @@ fn a_size_reads_as_in_css() {
         (json!(".5%"), percent(0.5)),
         (json!("1e2%"), percent(100.0)),
         (json!("150%"), percent(150.0)),
+        (json!("10PX"), points(10.0)),
+        (json!("10Px"), points(10.0)),
+        (json!("1in"), points(96.0)),
+        (json!("1IN"), points(96.0)),
+        (json!(" +1in"), points(96.0)),
+        (json!("0in"), points(0.0)),
+        (json!("2.54cm"), points(96.0)),
+        (json!("25.4MM"), points(96.0)),
+        (json!("72pt"), points(96.0)),
+        (json!("36Pt"), points(48.0)),
+        (json!("6pc"), points(96.0)),
+        (json!("101.6Q"), points(96.0)),
+        (json!("101.6q"), points(96.0)),
     ] {
         let read = serde_json::from_value::<Dimension>(size.clone()).unwrap();
-        assert_eq!(read, expected, "{size}");
+        let is_close = match (read, expected) {
+            (Dimension::Points(read), Dimension::Points(expected)) => {
+                (read - expected).abs() < 1e-9
+            }
+            _ => read == expected,
+        };
+        assert!(is_close, "{size} is {read:?}");
     }
     for size in [
         json!("auto"),
@@ -566,6 +585,13 @@ fn a_size_reads_as_in_css() {
         json!(-0.5),
         json!("-10%"),
         json!("-10px"),
+        json!("-1in"),
+        json!("10 pt"),
+        json!("1in2"),
+        json!("1inch"),
+        json!("in"),
+        json!("1e38in"),
+        json!("10\u{fc}"),
         json!("50 %"),
         json!("50.%"),
         json!("50%%"),
