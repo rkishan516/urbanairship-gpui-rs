@@ -461,6 +461,13 @@ fn within_reach(length: f64) -> f32 {
     style::points(length).into()
 }
 
+fn side(size: &Size, axis: Direction) -> Dimension {
+    match axis {
+        Direction::Horizontal => size.width,
+        Direction::Vertical => size.height,
+    }
+}
+
 fn length(size: Dimension) -> Length {
     match size {
         Dimension::Points(points) => Length::Points(within_reach(points)),
@@ -565,22 +572,40 @@ impl<'a> Builder<'a> {
         items.filter(|item| self.shown(&item.view)).collect()
     }
 
-    fn along(items: &[&LinearItem], axis: Direction) -> Along {
-        let sizes = items.iter().map(|item| match axis {
-            Direction::Horizontal => item.size.width,
-            Direction::Vertical => item.size.height,
-        });
+    fn along(&self, items: &[&LinearItem], axis: Direction) -> Along {
         let mut along = Along {
             parts: 0.,
             has_rest: false,
         };
-        for size in sizes {
-            match part(size) {
+        for item in items {
+            match part(side(&item.size, axis)) {
                 Some(part) => along.parts += part,
-                None => along.has_rest = true,
+                None => along.has_rest |= !self.is_of_parts(&item.size, &item.view, axis),
             }
         }
         along
+    }
+
+    /// Whether nothing in a view says how long it is, because all in it is a part of it.
+    fn is_of_parts(&self, size: &Size, view: &View, axis: Direction) -> bool {
+        match side(size, axis) {
+            Dimension::Points(_) => return false,
+            Dimension::Percent(_) => return true,
+            Dimension::Auto => {}
+        }
+        let are_parts = |items: &mut dyn Iterator<Item = (&Size, &View)>| {
+            let mut items = items.filter(|(_, view)| self.shown(view)).peekable();
+            items.peek().is_some() && items.all(|(size, view)| self.is_of_parts(size, view, axis))
+        };
+        match &view.kind {
+            ViewKind::Container(it) => {
+                are_parts(&mut it.items.iter().map(|item| (&item.size, &*item.view)))
+            }
+            ViewKind::LinearLayout(it) => {
+                are_parts(&mut it.items.iter().map(|item| (&item.size, &*item.view)))
+            }
+            _ => within(view).is_some_and(|content| self.is_of_parts(size, content, axis)),
+        }
     }
 
     /// Whether a linear layout of automatic length takes all of the room along its direction. Its
@@ -588,7 +613,7 @@ impl<'a> Builder<'a> {
     fn fills(&self, view: &'a View, axis: Direction) -> bool {
         match &view.kind {
             ViewKind::LinearLayout(it) if it.direction == axis => {
-                Self::along(&self.items_of(view, it), axis).is_full()
+                self.along(&self.items_of(view, it), axis).is_full()
             }
             ViewKind::ScrollLayout(it) if axis == Direction::Horizontal => {
                 self.fills(&it.view, axis)
@@ -974,8 +999,8 @@ impl<'a> Builder<'a> {
     fn linear(&mut self, view: &'a View, linear: &'a LinearLayout, told: Told) -> usize {
         let is_column = linear.direction == Direction::Vertical;
         let items = self.items_of(view, linear);
-        let widths = Self::along(&items, Direction::Horizontal);
-        let heights = Self::along(&items, Direction::Vertical);
+        let widths = self.along(&items, Direction::Horizontal);
+        let heights = self.along(&items, Direction::Vertical);
         let has_width = told.width != Dimension::Auto;
         let has_height = told.height != Dimension::Auto;
         let fills = told.stated_width == Dimension::Auto

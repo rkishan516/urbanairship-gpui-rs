@@ -369,3 +369,21 @@ fn a_low_column_keeps_a_button_and_the_room_after_it(cx: &mut TestAppContext) {
     let [_, blue] = seen(cx, sized(json!("auto"), json!(60), outer));
     assert_eq!(blue[0][1], 36.);
 }
+
+/// The column in the row has only a part in it, so it has no width of its own that the whole part
+/// next to it could leave room for. The row keeps its margin then and is 292 wide.
+#[gpui::test]
+fn a_box_of_parts_is_no_rest_of_a_row(cx: &mut TestAppContext) {
+    let words = label("A much longer line of words that surely has to wrap in here");
+    let part = list(
+        "horizontal",
+        vec![sized(json!("50%"), json!("auto"), label("Some words"))],
+    );
+    let whole = sized(json!("100%"), json!(24), container(vec![auto(words)]));
+    let row = list("horizontal", vec![auto(part), whole]);
+    let margin = json!({ "margin": { "end": 8 } });
+    let row = merged(auto(filled("#FF0000", row)), margin);
+    let column = list("vertical", vec![row]);
+    let [red, _] = seen(cx, sized(json!("100%"), json!("auto"), column));
+    assert_eq!((red[0][0], red[0][2]), (0., 292.));
+}
