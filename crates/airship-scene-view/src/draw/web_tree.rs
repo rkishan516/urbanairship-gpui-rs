@@ -488,7 +488,8 @@ impl Script {
                 // one over it.
                 let edges = tree.layout(*column).padding.down();
                 let room = places[*column].height.round() - edges;
-                let mut kept = gap * items.len().saturating_sub(1) as f32;
+                let gaps = gap * items.len().saturating_sub(1) as f32;
+                let mut kept = gaps;
                 let mut has_auto = false;
                 let mut leasts = Vec::new();
                 for item in items {
@@ -497,6 +498,12 @@ impl Script {
                     has_auto |= item.is_auto && least.is_some();
                     leasts.push(least);
                 }
+                // A least height in whole pixels makes nothing higher where there is room for all.
+                let wanted: f32 = items
+                    .iter()
+                    .map(|it| places[it.item].height + it.margin)
+                    .sum();
+                let has_room = wanted + gaps <= places[*column].height - edges + 0.01;
                 let is_full = if has_auto {
                     kept > room + 1.01
                 } else {
@@ -509,9 +516,14 @@ impl Script {
                             || own == ZERO
                                 && least
                                     .is_some_and(|it| it - places[item.item].height.round() == 1.));
+                    let is_near = least.is_some_and(|least| {
+                        let more = least - places[item.item].height;
+                        more > 0. && more < 1.
+                    });
                     let least = match least {
                         // One pixel under it is not too low for the Web SDK yet.
                         Some(_) if is_missed => Length::Auto,
+                        Some(least) if has_room && is_near => Length::Points(least - 1.),
                         Some(least) => Length::Points(least),
                         None if is_full => Length::Auto,
                         None => Length::Points(0.),

@@ -678,3 +678,18 @@ fn rows_without_room_still_make_a_label_wider(cx: &mut TestAppContext) {
     });
     assert_eq!(high, low);
 }
+
+#[gpui::test]
+fn a_least_height_in_whole_pixels_makes_no_column_higher(cx: &mut TestAppContext) {
+    // Two rows are 33.6 high.
+    let column = || {
+        let words = sized(json!(90), json!("auto"), label("Some more words here"));
+        list("vertical", vec![words, blue(json!(80), json!(18))])
+    };
+    let items = || vec![auto(column()), red(json!(90), json!(20))];
+    for (height, top) in [(json!("auto"), 51.5), (json!(100), 51.5), (json!(60), 52.)] {
+        let view = list("vertical", items());
+        let [red, _] = seen(cx, cell(json!(300), height.clone(), view));
+        assert_eq!(red[0][1], top, "{height}");
+    }
+}
