@@ -1030,7 +1030,7 @@ impl<'a> Builder<'a> {
         };
         self.margin(&mut layout, item.margin, across, height);
         let told = Told {
-            width: if is_whole && is_free {
+            width: if is_whole && (is_free || around.width == Dimension::Auto) {
                 Dimension::Auto
             } else {
                 set

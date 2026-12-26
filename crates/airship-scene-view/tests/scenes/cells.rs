@@ -218,6 +218,26 @@ fn a_part_beside_an_item_without_a_size_is_still_there(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_row_in_a_whole_stack_makes_room_for_its_parts(cx: &mut TestAppContext) {
+    let row = list(
+        "horizontal",
+        vec![blue(json!(40), json!(10)), red(json!("50%"), json!(10))],
+    );
+    let whole = stack(vec![centered(sized(json!("100%"), json!("auto"), row))]);
+    let row = list(
+        "horizontal",
+        vec![
+            sized(json!("100%"), json!("auto"), whole),
+            sized(json!(100), json!(10), empty("#00FF00")),
+        ],
+    );
+    let row = list("horizontal", vec![auto(row)]);
+    let [red, blue] = seen(cx, cell(json!("100%"), json!("auto"), row));
+    assert_eq!(blue, [[60., 0., 40., 10.]]);
+    assert_eq!(red, [[100., 0., 40., 10.]]);
+}
+
+#[gpui::test]
 fn a_pager_leaves_room_for_what_is_below_it(cx: &mut TestAppContext) {
     let page = json!({ "identifier": "one", "view": empty("#FF0000") });
     let pager = json!({ "type": "pager", "items": [page] });
