@@ -237,7 +237,7 @@ fn a_button_that_is_off_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContex
 
 /// The inputs of a form are off once it is submitted.
 #[gpui::test]
-fn an_input_that_is_off_keeps_the_press_unless_it_is_a_toggle_layout(cx: &mut TestAppContext) {
+fn which_inputs_that_are_off_keep_the_press(cx: &mut TestAppContext) {
     let look = || json!({ "style": box_style() });
     let answer = |extra: Value| merged(json!({ "reporting_value": "a" }), extra);
     let words = || json!({ "view": label("Inner") });
@@ -254,7 +254,7 @@ fn an_input_that_is_off_keeps_the_press_unless_it_is_a_toggle_layout(cx: &mut Te
         (radios(inner("radio_input", answer(look()))), "inner", true),
         (inner("score", json!({ "style": numbers })), "score-2", true),
         (text_input("inner", "text", json!({})), "inner", true),
-        (inner("dropdown_input", list), "inner", true),
+        (inner("dropdown_input", list), "inner", false),
         (inner("basic_toggle_layout", words()), "inner", false),
         (
             checks(inner("checkbox_toggle_layout", answer(words()))),

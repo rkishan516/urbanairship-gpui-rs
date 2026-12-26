@@ -343,8 +343,8 @@ A click on a control inside something else that takes taps runs only the control
 number of a score, a text field, a web view and a player of YouTube or Vimeo keep the click too, also
 without a tap of their own. A button that is off, a dropdown, a pager and its dots or bars, a video, and a
 label or a stack leave it to what they are in, which runs after their own tap if they have one. Once the
-form is submitted, a checkbox, radio button, toggle, dropdown, text field and the numbers of a score still
-keep the click, and a toggle layout leaves it. A press with the left mouse button is no click if another
+form is submitted, a checkbox, radio button, toggle, text field and the numbers of a score still keep the
+click, and a toggle layout and a dropdown leave it. A press with the left mouse button is no click if another
 mouse button goes up before it ends. A key and the action of a screen reader run only what has the focus. The
 one exception is a button that is off: the keyboard reaches it, and enter and space there run what a click
 on it would. Shift, ctrl and alt held with enter or space change nothing, on any control but a dropdown. A
