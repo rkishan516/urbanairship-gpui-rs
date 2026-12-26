@@ -424,8 +424,8 @@ impl Verdict {
                     format!("the custom view {} is not provided", it.name),
                     Some(format!("custom view {}", it.name)),
                 ),
-                ViewKind::WebView(it) if layout.legacy.is_some() => (
-                    format!("there is no web view to show {}", it.url),
+                ViewKind::WebView(_) if layout.legacy.is_some() => (
+                    "there is no web view to show its page".to_owned(),
                     Some("web view".to_owned()),
                 ),
                 _ => return,
@@ -885,12 +885,8 @@ mod tests {
         assert_eq!(message.presentation.as_deref(), Some("modal"));
         assert_eq!(message.can_display, Some(false));
         assert_eq!(message.needs_from_app, ["web view"]);
-        assert!(
-            message
-                .why_not
-                .unwrap()
-                .contains("https://example.com/page")
-        );
+        let why_not = message.why_not.unwrap();
+        assert_eq!(why_not, "there is no web view to show its page");
         assert_eq!(scene.can_display, Some(true));
     }
 
