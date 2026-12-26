@@ -561,6 +561,44 @@ def brief(node):
     return told
 
 
+def paints(one, other):
+    """Whether this node covers what is under it in both trees."""
+    if not (is_on_show(one) and is_on_show(other)):
+        return False
+    if one["kind"] == other["kind"] == "image":
+        return False not in (one.get("loaded"), other.get("loaded"))
+    return all((colour(node.get("background")) or (0,))[-1] > 0 for node in (one, other))
+
+
+def cover_each_other(one, other, room):
+    """Whether two rectangles have more in common than a rounded edge."""
+    return all(
+        min(one[at] + one[at + 2], other[at] + other[at + 2]) - max(one[at], other[at]) > room
+        for at in (0, 1)
+    )
+
+
+def covering_differently(pairs, shown_reference, shown_candidate, room):
+    """The pairs of painted nodes that overlap in both trees and lie the other way round in one.
+    Two boxes of one colour look the same in either order."""
+    painted = [(a, b) for a, b, _ in pairs if paints(shown_reference[a], shown_candidate[b])
+               and rect(shown_reference[a]) and rect(shown_candidate[b])]
+    found = []
+    for at, (a, b) in enumerate(painted):
+        for c, d in painted[at + 1:]:
+            if (a < c) == (b < d):
+                continue
+            sides = ((shown_reference[a], shown_reference[c]),
+                     (shown_candidate[b], shown_candidate[d]))
+            if (all(cover_each_other(rect(one), rect(other), room) for one, other in sides)
+                    and any("image" in (one["kind"], other["kind"])
+                            or colour(one.get("background")) != colour(other.get("background"))
+                            for one, other in sides)):
+                found.append({"reference": list(map(brief, sides[0])),
+                              "candidate": list(map(brief, sides[1][::-1]))})
+    return found
+
+
 def compare(reference_tree, candidate_tree, tolerance):
     reference = Side(reference_tree, candidate_tree)
     candidate = Side(candidate_tree, reference_tree)
@@ -590,6 +628,8 @@ def compare(reference_tree, candidate_tree, tolerance):
         seen = [is_on_show(node) for node in (one, other)]
         if seen[0] != seen[1] and not is_blank_edge(one if seen[0] else other):
             visible.append({**named, "reference": seen[0], "candidate": seen[1]})
+
+    covering = covering_differently(pairs, shown_reference, shown_candidate, tolerance["position"])
 
     of_rings = []
     for one, other in painted:
@@ -638,7 +678,8 @@ def compare(reference_tree, candidate_tree, tolerance):
         for tree in (reference_tree, candidate_tree)
     ]
     same_viewport = viewports[0] == viewports[1]
-    is_same = same_viewport and not (differing or only_reference or only_candidate or visible)
+    is_same = same_viewport and not (
+        differing or only_reference or only_candidate or visible or covering)
     nothing_on_show = [
         name for name, side in (("reference", reference), ("candidate", candidate))
         if not any(map(shows_the_scene, side.nodes))
@@ -671,6 +712,7 @@ def compare(reference_tree, candidate_tree, tolerance):
         "kinds_not_told": kinds_not_told,
         "not_compared": not_compared,
         "visible": visible,
+        "covering": covering,
         "out_of_order": out_of_order,
     }
 
@@ -765,7 +807,9 @@ def main(argv=None):
         f"treediff: {report['verdict']}: {len(report['differing'])} of "
         f"{report['nodes']['paired']} pairs differ, {len(report['only_reference'])} only in the "
         f"reference, {len(report['only_candidate'])} only in the candidate, "
-        f"{len(report['visible'])} visible in only one tree" + not_judged(report),
+        f"{len(report['visible'])} visible in only one tree"
+        + (f", {len(report['covering'])} overlap in the other order" if report["covering"] else "")
+        + not_judged(report),
         file=sys.stderr,
     )
     return 0 if report["verdict"] == "same" else 1
