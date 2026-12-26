@@ -668,8 +668,12 @@ impl Scene<'_> {
 }
 
 fn is_on_border(quad: &Quad, at: Point<ScaledPixels>) -> bool {
-    let inside = quad.bounds.extend(quad.border_widths.map(|width| -*width));
-    !inside.contains(&at)
+    let mut inside = quad.clone();
+    inside.bounds = quad.bounds.extend(quad.border_widths.map(|width| -*width));
+    inside.corner_radii = quad
+        .corner_radii
+        .map(|radius| *radius - quad.border_widths.top);
+    !is_inside(&inside, at)
 }
 
 impl Scene<'_> {

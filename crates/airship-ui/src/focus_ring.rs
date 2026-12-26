@@ -5,7 +5,7 @@ use gpui::{
 
 use crate::outline;
 use crate::round_box::paint_box;
-use crate::round_clip::{outlines, paint_inside};
+use crate::round_clip::{RoundedRect, outlines, paint_inside};
 
 /// What shows that a control has the keyboard focus, like `outline` in CSS.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -172,10 +172,13 @@ pub fn focus_ring_layer(
             if radii == Corners::default() {
                 return ring.paint(bounds, radii, has_border, 1., window);
             }
-            // The last outline is that of the box itself. What it would cut off here, nobody
-            // else paints.
+            let own = RoundedRect::new(bounds, radii);
             let mut around = outlines();
+            // The last outline is that of the box itself. The ring sticks out of it.
             around.pop();
+            if has_border {
+                around.push(own.inside(Edges::all(border)));
+            }
             let area = bounds.dilate(ring.reach());
             paint_inside(&around, area, window, &mut |window| {
                 ring.paint_whole(bounds, radii, has_border, 1., window);

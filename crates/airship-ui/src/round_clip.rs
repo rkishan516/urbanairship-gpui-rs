@@ -52,6 +52,27 @@ impl RoundedRect {
         Self { bounds, radii }
     }
 
+    /// The outline of what a border of these widths leaves.
+    pub fn inside(&self, border: Edges<Pixels>) -> Self {
+        let bounds = self.bounds.extend(border.map(|width| -*width));
+        Self::new(bounds, self.radii.map(|radius| *radius - border.max()))
+    }
+
+    /// What its round corners leave free of its bounds.
+    fn beside_corners(&self, scale: f32) -> impl Iterator<Item = Bounds<Pixels>> + use<> {
+        let bounds = self.bounds;
+        let rows = rows(bounds, self.radii, bounds, scale).into_iter();
+        let sides = rows.flat_map(move |row| {
+            let left = point(bounds.left(), row.top());
+            let right = point(bounds.right(), row.bottom());
+            [
+                Bounds::from_corners(left, row.bottom_left()),
+                Bounds::from_corners(row.top_right(), right),
+            ]
+        });
+        sides.filter(|side| !side.is_empty())
+    }
+
     fn contains(&self, point: Point<Pixels>) -> bool {
         let Bounds { origin, size } = self.bounds;
         let (left, top) = (point.x - origin.x, point.y - origin.y);
@@ -340,7 +361,8 @@ impl Reach {
 #[derive(Clone, Copy)]
 struct Ring {
     look: FocusRing,
-    /// Leaves out what is inside the border. A layer below the content has that part.
+    /// Leaves out what is inside the border, also at its round corners. A layer below the content
+    /// has that part.
     is_outside: bool,
 }
 
@@ -434,8 +456,17 @@ impl<E: Element + Styled> RoundClip<E> {
             if !is_outside {
                 return look.paint(bounds, radii, has_border, opacity, window);
             }
-            for strip in strips_around(inner, bounds.dilate(look.reach())) {
-                window.with_content_mask(Some(ContentMask { bounds: strip }), |window| {
+            let mut parts = strips_around(inner, bounds.dilate(look.reach())).to_vec();
+            if has_border {
+                let inside = RoundedRect::new(bounds, radii).inside(border);
+                parts.extend(inside.beside_corners(window.scale_factor()));
+            }
+            for part in parts {
+                // GPUI rounds the edges of a mask outwards, also the last digits of a whole pixel.
+                let mask = ContentMask {
+                    bounds: part.inset(px(0.01)),
+                };
+                window.with_content_mask(Some(mask), |window| {
                     look.paint(bounds, radii, has_border, opacity, window);
                 });
             }

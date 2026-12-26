@@ -162,6 +162,28 @@ fn a_dialog_without_anything_to_focus_has_the_ring_itself(cx: &mut TestAppContex
     assert!(scene.shows_line_at(edge), "the dialog does not cut it");
 }
 
+/// A focused dialog of 200 by 200 points with this border.
+fn focused_dialog(cx: &mut TestAppContext, border: serde_json::Value) -> Scene<'_> {
+    let placement = json!({ "size": { "width": 200, "height": 200 }, "border": border });
+    let view = column(vec![label("Hello")]);
+    let mut scene = Scene::settled(cx, layout(&modal(placement, json!({}), view)));
+    scene.press("a");
+    scene
+}
+
+/// From a corner of the box inwards, the ring ends after 13.4 points and the border after 13.8.
+#[gpui::test]
+fn the_ring_of_a_dialog_lies_over_its_round_border(cx: &mut TestAppContext) {
+    let border = json!({ "radius": 40, "stroke_width": 3, "stroke_color": hex("#336699") });
+    let mut scene = focused_dialog(cx, border);
+    let panel = scene.at("panel");
+    let shown = [12.6, 13.65].map(|inset| {
+        let inset = point(px(inset), px(inset));
+        [panel.origin + inset, panel.bottom_right() - inset].map(|at| scene.color_at(at))
+    });
+    assert_eq!(shown, [[0x101010; 2], [0x336699; 2]]);
+}
+
 #[gpui::test]
 fn a_dialog_with_a_stop_has_no_ring(cx: &mut TestAppContext) {
     let link = label("[Help](https://example.com)");
