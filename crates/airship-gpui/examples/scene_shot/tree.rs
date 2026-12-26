@@ -1286,7 +1286,9 @@ impl Tree {
                         .rect
                         .common(rect)
                         .is_some_and(|it| it.is_about(quad.rect));
-                if is_inside || quad.is_path && quad.rect.is_scaled_from(rect) {
+                // What is painted over the shape fades a control that is off.
+                let is_veil = is_found && !quad.bordered && quad.rect.is_about(rect);
+                if is_inside || is_veil || quad.is_path && quad.rect.is_scaled_from(rect) {
                     is_of_drawing[index] = true;
                     is_found = true;
                 }
@@ -2170,6 +2172,9 @@ mod tests {
         );
 
         dump.tell_picture_buttons(&["Like".into()]);
+        let veil = quad(AT, [255, 255, 255, 0x9e], 0.);
+        let tree = build(&dump, &[card.clone(), path.clone(), veil], &[]);
+        assert_eq!(loose(&tree), ["q0"], "the veil of a button that is off");
         for shape in [shape, path] {
             let tree = build(&dump, &[card.clone(), shape], &[]);
 
