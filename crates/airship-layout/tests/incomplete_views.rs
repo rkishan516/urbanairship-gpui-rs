@@ -12,10 +12,10 @@ use airship_layout::model::{
     AirshipLayout, BackgroundFill, ButtonContent, ButtonImage, LayoutColor, MediaFit, Rgba,
     TextInputType, ToggleStyle, View, ViewKind,
 };
-use airship_layout::scene::SceneState;
+use airship_layout::scene::{SceneEvent, SceneState};
 use serde_json::{Value, json};
 use support::form::checkbox;
-use support::stage::{black, button, column, label};
+use support::stage::{black, button, column, find, key_equals, label, setter, with_state};
 
 fn read(view: Value) -> AirshipLayout {
     AirshipLayout::from_value(json!({
@@ -552,4 +552,133 @@ fn the_window_decides_which_unreadable_views_stop_the_scene() {
     assert!(judged(of_window, "size", json!("medium")));
     assert!(!judged(json!(["$environment"]), "dark_mode", json!(true)));
     assert!(judged(json!(["$environment"]), "dark_mode", json!(false)));
+}
+
+fn shown_when(view: Value, key: &str) -> Value {
+    let when = key_equals(key, json!(true));
+    let visibility = json!({ "default": false, "invert_when_state_matches": when });
+    with(view, "visibility", visibility)
+}
+
+/// What each of these taps showed was measured with pages one to five, on one of which an
+/// unreadable view waits for "show".
+#[test]
+fn an_unreadable_view_stops_the_scene_on_every_page_that_is_built() {
+    let tour = |bad: usize| {
+        let pages = (0..5).map(|index| {
+            let late = shown_when(without(words(), "text_appearance"), "show");
+            let views = if index == bad {
+                vec![words(), late]
+            } else {
+                vec![words()]
+            };
+            json!({ "identifier": format!("page {index}"), "view": column(views) })
+        });
+        let pages: Vec<_> = pages.collect();
+        let pager = json!({ "type": "pager", "items": pages });
+        let when = key_equals("away", json!(true));
+        let visibility = json!({ "default": true, "invert_when_state_matches": when });
+        let step = json!({ "type": "pager_step_navigation", "direction": "next" });
+        let jump =
+            |to: &str| json!({ "outcomes": [{ "type": "pager_jump_navigation", "page": to }] });
+        with_state(column(vec![
+            setter("show", "show", json!(true)),
+            setter("take away", "away", json!(true)),
+            setter("bring back", "away", json!(false)),
+            json!({
+                "type": "pager_controller", "identifier": "tour", "visibility": visibility,
+                "view": column(vec![
+                    pager,
+                    button("next", json!({ "button_click": ["pager_next"] })),
+                    button("back", json!({ "button_click": ["pager_previous"] })),
+                    button("three on", json!({ "outcomes": [step, step, step] })),
+                    button("start", jump("start")),
+                    button("end", jump("end")),
+                ]),
+            }),
+        ]))
+    };
+    for (taps, built) in [
+        (&[][..], &[0, 1][..]),
+        (&["next"], &[0, 1, 2]),
+        (&["next", "next"], &[0, 1, 2, 3]),
+        (&["next", "next", "back", "back"], &[0, 1, 2, 3]),
+        (&["three on"], &[0, 1, 2, 3, 4]),
+        // Not page three, which the jump passes.
+        (&["end"], &[0, 1, 3, 4]),
+        // A pager that was away starts to build anew around its page.
+        (&["next", "next", "take away", "bring back"], &[1, 2, 3]),
+        (&["end", "take away", "bring back", "start"], &[0, 1, 3, 4]),
+    ] {
+        let stops = (0..5).filter(|&bad| {
+            let layout = Arc::new(read(tour(bad)));
+            let mut scene = SceneState::new(layout, Environment::default(), "");
+            scene.apply(SceneEvent::Displayed);
+            for name in taps.iter().chain(&["show"]) {
+                assert!(!scene.is_broken(), "{taps:?}, page {bad}, before {name}");
+                let button = find(&scene.layout().view, name).unwrap();
+                scene.apply(SceneEvent::Tapped(button));
+            }
+            scene.is_broken()
+        });
+        assert_eq!(stops.collect::<Vec<_>>(), built, "{taps:?}");
+    }
+}
+
+/// From page one the way leads to page two, or to page three once "shortcut" is tapped.
+#[test]
+fn a_page_that_is_not_on_the_way_any_more_does_not_stop_the_scene() {
+    let to = |page: &str| json!({ "page_id": page });
+    let shortcut = json!({
+        "page_id": "three", "when_state_matches": key_equals("shortcut", json!(true)),
+    });
+    let tour = |bad: usize| {
+        let ways = [
+            ("one", vec![shortcut.clone(), to("two")]),
+            ("two", vec![to("three")]),
+            ("three", vec![]),
+        ];
+        let pages = ways.into_iter().enumerate().map(|(index, (name, next))| {
+            let late = shown_when(without(words(), "text_appearance"), "show");
+            let views = if index == bad {
+                vec![words(), late]
+            } else {
+                vec![words()]
+            };
+            json!({
+                "identifier": name, "view": column(views),
+                "branching": { "next_page": { "selectors": next } },
+            })
+        });
+        let pages: Vec<_> = pages.collect();
+        with_state(json!({
+            "type": "pager_controller", "identifier": "tour",
+            "branching": { "pager_completions": [] },
+            "view": column(vec![
+                json!({ "type": "pager", "items": pages }),
+                setter("show", "show", json!(true)),
+                setter("shortcut", "shortcut", json!(true)),
+                button("next", json!({ "button_click": ["pager_next"] })),
+                button("back", json!({ "button_click": ["pager_previous"] })),
+            ]),
+        }))
+    };
+    for (taps, built) in [
+        (&[][..], &[0, 1][..]),
+        (&["shortcut"], &[0, 2]),
+        (&["next", "back"], &[0, 1, 2]),
+        (&["next", "back", "shortcut"], &[0, 2]),
+    ] {
+        let stops = (0..3).filter(|&bad| {
+            let layout = Arc::new(read(tour(bad)));
+            let mut scene = SceneState::new(layout, Environment::default(), "");
+            scene.apply(SceneEvent::Displayed);
+            for name in taps.iter().chain(&["show"]) {
+                let button = find(&scene.layout().view, name).unwrap();
+                scene.apply(SceneEvent::Tapped(button));
+            }
+            scene.is_broken()
+        });
+        assert_eq!(stops.collect::<Vec<_>>(), built, "{taps:?}");
+    }
 }

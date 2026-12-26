@@ -153,7 +153,7 @@ pub struct SceneView {
     cancels_schedule: bool,
     jobs: HashMap<u64, Task<()>>,
     next_job: u64,
-    _window_events: [Subscription; 4],
+    _window_events: [Subscription; 5],
     _others: [Subscription; 2],
 }
 
@@ -233,7 +233,7 @@ impl SceneView {
         focus: &FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> [Subscription; 4] {
+    ) -> [Subscription; 5] {
         [
             cx.observe_window_bounds(window, |this, window, cx| {
                 let environment = this.state.environment().clone();
@@ -249,6 +249,14 @@ impl SceneView {
             // Tells more than the loss does, but nothing in a window that is not active.
             cx.on_focus_out(focus, window, |this, _, window, cx| {
                 if this.is_shown() && !this.focus.is_rendered(window) {
+                    app_focus::restore(&this.focus, window, cx);
+                }
+            }),
+            // Nothing tells of a focus that is lost while the window is not active.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    app_focus::note(&this.focus, window, cx);
+                } else if app_focus::has_lost(&this.focus, window, cx) {
                     app_focus::restore(&this.focus, window, cx);
                 }
             }),

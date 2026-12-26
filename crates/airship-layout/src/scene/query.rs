@@ -66,6 +66,11 @@ impl SceneState {
         std::iter::successors(inmost, |it| self.nodes.get(&it.parent?)).map(|it| &it.view)
     }
 
+    /// All views in no order, those of loaded content included.
+    pub(crate) fn views(&self) -> impl Iterator<Item = &Arc<View>> {
+        self.nodes.values().map(|it| &it.view)
+    }
+
     /// Whether the view itself is switched on by its `visibility`. A renderer
     /// that walks down from the root needs only this.
     pub fn is_visible(&self, node: NodeId) -> bool {

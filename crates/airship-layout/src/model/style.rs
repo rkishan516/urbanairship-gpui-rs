@@ -54,16 +54,37 @@ impl<'de> Deserialize<'de> for Dimension {
                 let value = value.trim();
                 let length = if let Some(percent) = value.strip_suffix('%') {
                     css_number(percent).map(Dimension::Percent)
-                } else if let Some(pixels) = value.strip_suffix("px") {
-                    css_number(pixels).map(Dimension::Points)
                 } else {
-                    let zero = css_number(value).filter(|it| *it == 0.0);
-                    zero.map(Dimension::Points)
+                    css_length(value).map(Dimension::Points)
                 };
                 Ok(length.unwrap_or(Dimension::Auto))
             }
         }
         deserializer.deserialize_any(DimensionVisitor)
+    }
+}
+
+/// The points of a length with an absolute unit. Only 0 can do without one.
+fn css_length(text: &str) -> Option<f64> {
+    const UNITS: [(&str, f64); 7] = [
+        ("px", 1.0),
+        ("in", 96.0),
+        ("cm", 96.0 / 2.54),
+        ("mm", 96.0 / 25.4),
+        ("pt", 96.0 / 72.0),
+        ("pc", 16.0),
+        ("q", 96.0 / 101.6),
+    ];
+    let lower = text.to_ascii_lowercase();
+    let with_unit = UNITS
+        .iter()
+        .find_map(|(unit, points)| Some((lower.strip_suffix(unit)?, points)));
+    match with_unit {
+        Some((number, points)) => {
+            let length = css_number(number)? * points;
+            can_be_drawn(length).then_some(length)
+        }
+        None => css_number(text).filter(|it| *it == 0.0),
     }
 }
 

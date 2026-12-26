@@ -47,6 +47,7 @@ fn press_button(scene: &mut Scene<'_>, name: &str) {
     scene.press("enter");
 }
 
+/// Nobody hears of the end of such a hold, as in the Web SDK, but the story goes on.
 #[gpui::test]
 fn a_hold_ends_when_its_pager_goes(cx: &mut TestAppContext) {
     let mut scene = Scene::settled(cx, measured(with_switch(story())));
@@ -57,7 +58,7 @@ fn a_hold_ends_when_its_pager_goes(cx: &mut TestAppContext) {
 
     press_button(&mut scene, "hide label");
     assert!(!scene.has("pages"));
-    assert_eq!(reported(&mut scene), ["hide", "hold"]);
+    assert_eq!(reported(&mut scene), ["hide"]);
     scene.release(middle);
     assert_eq!(reported(&mut scene), [] as [&str; 0]);
 
@@ -99,7 +100,8 @@ fn a_hold_ends_when_the_page_around_its_pager_goes(cx: &mut TestAppContext) {
     scene.wait(1.);
     assert_eq!(reported(&mut scene), [] as [&str; 0]);
     scene.wait(1.);
-    assert_eq!(reported(&mut scene), ["hold"]);
+    assert!(scene.has("last text"));
+    assert_eq!(reported(&mut scene), [] as [&str; 0]);
     scene.release(middle);
     assert_eq!(reported(&mut scene), [] as [&str; 0]);
 }

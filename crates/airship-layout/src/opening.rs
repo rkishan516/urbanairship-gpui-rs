@@ -45,12 +45,9 @@ impl SceneState {
     /// Whether the scene has come to a view that cannot be read. The Web SDK takes the whole scene
     /// away then, at once and without a report of its end.
     pub fn is_broken(&self) -> bool {
-        let mut is_broken = false;
-        self.layout().view.walk(&mut |view| {
-            is_broken |=
-                unreadable(self, view).is_some_and(|it| it.is_known) && is_built(self, view);
-        });
-        is_broken
+        self.views().any(|view| {
+            unreadable(self, view).is_some_and(|it| it.is_known) && is_built(self, view)
+        })
     }
 }
 
@@ -79,17 +76,15 @@ fn is_given(scene: &SceneState, view: &View, label: &Label, lacking: &Lacking) -
     (!lacking.text || text.is_some()) && (!lacking.text_appearance || look.is_some())
 }
 
-/// Whether the Web SDK builds the view at the moment: everything that is switched on, on the page
-/// that shows and the one after it.
+/// Whether the Web SDK has built the view: everything that is switched on, on the pages around the
+/// one that shows and on those it has built before.
 fn is_built(scene: &SceneState, view: &View) -> bool {
     let line: Vec<&Arc<View>> = scene.with_parents(view.id).collect();
     let is_near = |child: &View, parent: &View| match &parent.kind {
-        ViewKind::Pager(pager) => scene.pager(parent.id).is_none_or(|position| {
-            let ahead = position.path.iter().skip(position.index).take(2);
-            ahead
-                .filter_map(|page| pager.items.get(*page))
-                .any(|page| page.view.id == child.id)
-        }),
+        ViewKind::Pager(pager) => {
+            let page = pager.items.iter().position(|it| it.view.id == child.id);
+            page.is_some_and(|it| scene.has_built_page(parent.id, it))
+        }
         ViewKind::AsyncViewController(_) => scene
             .async_content(parent.id)
             .is_some_and(|content| content.id == child.id),

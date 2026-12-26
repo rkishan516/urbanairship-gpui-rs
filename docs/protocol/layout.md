@@ -124,6 +124,7 @@ The Web SDK places an embedded scene by these rules, measured in 2.25.2:
   by height). Placements add `min_width`, `max_width`, `min_height`, `max_height`.
   Web hands a text on to CSS, so `"10px"` is 10 points, while `"10"` has no unit and counts as `"auto"`.
   So does each other text that is no length, and a length below 0. As a limit it sets none.
+  The units are `px`, `in`, `cm`, `mm`, `pt`, `pc` and `Q`, in capitals or not, with 96 points to the inch.
 - Position: `horizontal` is `start`, `center`, `end`; `vertical` is `top`, `center`, `bottom`.
 - Margin: `top`, `bottom`, `start`, `end`.
 - Colour: `{"default": {"type": "hex", "hex": "#112233", "alpha": 1}, "selectors": [{"dark_mode": true, "color": {..}}]}`,
@@ -318,6 +319,9 @@ Old documents say what an interaction does with `button_click` (or `behaviors`),
 | `form` | `command` (`validate`, `submit`) | `form_validate`, `form_submit` |
 | `state_action` | `action` | `state_actions` |
 | `async_view` | | `async_view_retry` |
+
+A button does its `state_actions` only as part of a handler in its `event_handlers`, as on web. Directly
+on the button they do nothing.
 
 The old lists run state actions first, then behaviours by rank (form, pager, playback, dismissal) and
 not in list order, then actions. In `actions`, `platform_action_overrides.web` replaces entries and a
@@ -566,6 +570,8 @@ layout. `auth` is `app`, `channel` or `contact`. Web waits 60 s, and tries again
 error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10 s, unless
 `retry` says otherwise. When the host cannot supply the credentials, answer
 `AsyncViewError::Client`, and also for an empty address, which stands for a `request` without a usable `url`.
+Content of an unknown type leaves the place empty. Content with a view that cannot be read takes the
+scene away when that view would show, as on web.
 
 ## Label markdown
 

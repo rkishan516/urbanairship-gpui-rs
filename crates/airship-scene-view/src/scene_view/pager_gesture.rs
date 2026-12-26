@@ -128,13 +128,18 @@ enum Hold {
     No,
     /// It will if it goes on. The pager has a gesture for that.
     Waits,
-    /// The scene knows of it.
-    Runs { has_paused: bool },
+    /// The scene knows of it. Before that the pager stood still if it `was_paused`.
+    Runs { was_paused: bool },
 }
 
 impl PagerPress {
     fn waits_for_hold(&self) -> bool {
         matches!(self.hold, Hold::Waits)
+    }
+
+    /// Whether the pager stands still because of the hold.
+    fn has_paused(&self, state: &SceneState) -> bool {
+        matches!(self.hold, Hold::Runs { was_paused: false }) && is_paused(state, self.pager)
     }
 
     /// A tap on the page, if the press was one and came up on nothing but the page.
@@ -149,6 +154,10 @@ impl PagerPress {
             y: f64::from(at.y / self.area.size.height),
         })
     }
+}
+
+fn is_paused(state: &SceneState, pager: NodeId) -> bool {
+    state.pager(pager).is_some_and(|it| it.is_paused)
 }
 
 /// What the end of `hold` is to the scene.
@@ -307,38 +316,18 @@ impl SceneView {
     }
 
     fn start_holds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut held = Vec::new();
+        let mut events = Vec::new();
         for press in &mut self.pager_presses {
             if press.waits_for_hold() {
-                press.hold = Hold::Runs { has_paused: false };
-                held.push(press.pager);
+                let was_paused = is_paused(&self.state, press.pager);
+                press.hold = Hold::Runs { was_paused };
+                events.push(SceneEvent::PagerHeld {
+                    pager: press.pager,
+                    is_pressed: true,
+                });
             }
         }
-        let is_paused = |this: &Self| {
-            held.iter()
-                .map(|it| this.is_paused(*it))
-                .collect::<Vec<_>>()
-        };
-        let before = is_paused(self);
-        let events = held.iter().map(|&pager| SceneEvent::PagerHeld {
-            pager,
-            is_pressed: true,
-        });
-        self.apply_together(events.collect(), window, cx);
-        let after = is_paused(self);
-        for (pager, (was_paused, is_paused)) in held.into_iter().zip(before.into_iter().zip(after))
-        {
-            // The press is over if a hold has closed the scene.
-            if let Some(press) = self.press_on(pager) {
-                press.hold = Hold::Runs {
-                    has_paused: is_paused && !was_paused,
-                };
-            }
-        }
-    }
-
-    fn is_paused(&self, node: NodeId) -> bool {
-        self.state.pager(node).is_some_and(|it| it.is_paused)
+        self.apply_together(events, window, cx);
     }
 
     fn press_on(&mut self, node: NodeId) -> Option<&mut PagerPress> {
@@ -488,29 +477,24 @@ impl SceneView {
 
     /// Ends the presses, because their release does not come here.
     pub(super) fn end_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.end_presses_on(|_, _| true, window, cx);
-    }
-
-    /// Ends the presses on pagers that do not show any more.
-    pub(super) fn end_lost_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.end_presses_on(|state, pager| !state.is_shown(pager), window, cx);
-    }
-
-    fn end_presses_on(
-        &mut self,
-        ends: impl Fn(&SceneState, NodeId) -> bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mut ended = mem::take(&mut self.pager_presses);
-        self.pager_presses = ended
-            .extract_if(.., |it| !ends(&self.state, it.pager))
-            .collect();
-        if !ended.is_empty() {
-            let events = ended.iter().filter_map(|it| released(it.pager, &it.hold));
-            self.apply_together(events.collect(), window, cx);
+        if !self.pager_presses.is_empty() {
+            let events = self.drop_presses().collect();
+            self.apply_together(events, window, cx);
             cx.notify();
         }
+    }
+
+    /// Ends the presses on pagers that do not show any more. As in the Web SDK no hold is released
+    /// by that, but a page that it has paused goes on.
+    pub(super) fn end_lost_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &self.state;
+        let is_lost = |it: &mut PagerPress| !state.is_shown(it.pager);
+        let lost: Vec<_> = self.pager_presses.extract_if(.., is_lost).collect();
+        let paused = lost.iter().filter(|it| it.has_paused(state));
+        let events = paused
+            .map(|it| SceneEvent::PagerResumed(it.pager))
+            .collect();
+        self.apply_together(events, window, cx);
     }
 
     pub(crate) fn is_dragging_pages(&self) -> bool {
@@ -522,10 +506,8 @@ impl SceneView {
     /// the hold has paused still for ever. Here it goes on if the release would let it.
     pub(crate) fn give_up_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for press in mem::take(&mut self.pager_presses) {
-            let pager = press.pager;
-            let has_paused = matches!(press.hold, Hold::Runs { has_paused: true });
-            if has_paused && self.resumes_on_release(pager) {
-                self.apply(SceneEvent::PagerResumed(pager), window, cx);
+            if press.has_paused(&self.state) && self.resumes_on_release(press.pager) {
+                self.apply(SceneEvent::PagerResumed(press.pager), window, cx);
             }
         }
     }

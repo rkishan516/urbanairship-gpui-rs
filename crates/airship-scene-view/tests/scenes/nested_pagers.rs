@@ -131,6 +131,59 @@ fn every_pager_under_the_pointer_judges_the_press(cx: &mut TestAppContext) {
     }
 }
 
+/// The outer hold turns the page, or does nothing.
+#[gpui::test]
+fn a_hold_that_loses_its_page_is_not_released(cx: &mut TestAppContext) {
+    let hold = |name: &str, press: &[&str], release: &[&str]| {
+        json!({ "gestures": [{
+            "type": "hold", "identifier": name,
+            "press_behavior": { "behaviors": press },
+            "release_behavior": { "behaviors": release },
+        }] })
+    };
+    for (press, page, reports, closes) in [
+        (&["pager_next"][..], "two text", &["o-hold"][..], false),
+        (&[], "in1 text", &["i-hold", "o-hold"], true),
+    ] {
+        let mut cx = cx.clone();
+        let inner = hold("i-hold", &["pager_pause"], &["dismiss"]);
+        let inner = tour(inner, pages(&["in1", "in2"]), vec![]);
+        let scene = measured(around(hold("o-hold", press, &[]), inner));
+        let mut scene = Scene::settled(&mut cx, scene);
+        scene.take_events();
+        let at = blank(&mut scene);
+        scene.pull(at, &[(0., 0., 500)]);
+        scene.wait(0.6);
+        assert_eq!(in_view(&mut scene), [page]);
+        scene.release(at);
+        assert_eq!(reported(&mut scene), reports, "{press:?}");
+        scene.wait(1.);
+        assert_eq!(scene.is_dismissed(), closes, "{press:?}");
+    }
+}
+
+/// The story around it turns the page after 2 s, which the inner one is held from 0.4 s on.
+#[gpui::test]
+fn a_story_goes_on_when_a_hold_loses_its_page(cx: &mut TestAppContext) {
+    let gestures = json!({ "gestures": [{
+        "type": "hold", "identifier": "i-hold",
+        "press_behavior": { "behaviors": ["pager_pause"] }, "release_behavior": {},
+    }] });
+    let stories = vec![page("in1", lasts(1.5)), page("in2", json!({}))];
+    let inner = tour(gestures, stories, vec![]);
+    let first = merged(json!({ "identifier": "inner", "view": inner }), lasts(2.));
+    let outer = tour(json!({}), vec![first, page("two", json!({}))], vec![]);
+    let mut scene = Scene::settled(cx, measured(outer));
+    let at = blank(&mut scene);
+    scene.pull(at, &[(0., 0., 500)]);
+    scene.wait(2.2);
+    assert_eq!(in_view(&mut scene), ["two text"]);
+    scene.release(at);
+    drag(&mut scene, RIGHT);
+    scene.wait(1.);
+    assert_eq!(in_view(&mut scene), ["in2 text"]);
+}
+
 #[gpui::test]
 fn a_carousel_leaves_the_story_around_it_its_gestures(cx: &mut TestAppContext) {
     let gestures = json!([

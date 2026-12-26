@@ -135,7 +135,7 @@ fn gesture_outcomes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Outcom
     Ok(outcomes_without(&unread, behavior).unwrap_or_default())
 }
 
-fn outcomes_without<'de, D: Deserializer<'de>>(
+pub(super) fn outcomes_without<'de, D: Deserializer<'de>>(
     unread: &[&str],
     deserializer: D,
 ) -> Result<Outcomes, D::Error> {

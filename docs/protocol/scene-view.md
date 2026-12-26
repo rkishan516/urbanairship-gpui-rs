@@ -131,7 +131,7 @@ A press on a pager can also be a gesture that the scene waits for:
 
 - A tap ends within 0.4 s and at most 30 px from where it began. The area where it ends is the one that was tapped.
 - From 0.4 s on a press holds the page, until the button comes up, wherever that is, or until the pager does not show
-  any more.
+  any more. In the last case the hold is neither reported nor released, and a page that it has paused goes on.
 - A swipe up or down goes 250 px or more and leans to a side by 15 degrees at most. It can take any time. It also
   counts where `disable_swipe` keeps the pages from being dragged.
 - A tap and a swipe have to end on the pager.
@@ -286,9 +286,12 @@ Gradients and images that let the page through are not named.
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |
-| Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. |
+| Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. If the scene goes while the window is inactive, the app has the focus when the window is active again. |
+| A pager on a page out of view | Its clock stands still until the user is back on that page. On the web it runs on, and turns pages that nobody sees. |
 | Limits | a font has at most 500 px, an icon a scale of at most 100, and a score at most 500 numbers. The Web SDK draws all numbers of a score. |
 | Views of an unknown type | The place stays empty, as on the web. `can_display` refuses a scene of nothing else, for which the web opens an empty dialog. |
-| Unknown words | A gesture, a way in (`transition.in`) or a label directive (`labels`) of an unknown `type` is left out, and so is a `visibility` whose predicate cannot be read. The web shows nothing of such a scene. An unknown icon name only leaves out its icon, as on the web. |
-| Views that cannot be read | They stop the scene if they show when it opens. One that is hidden then, or on a later page, takes the whole scene away when it would show, as on the web: at once, with `Dismissed` and without a report of the end. The web reports the tap or the page action that led there twice, here it comes once. |
+| Sizes in other units | Such as `em`, `vw` and `calc()`, they count as `auto`. The web hands them on to CSS. A percentage below 0 is `auto` too, on the web only in a `linear_layout`, and 0 in a `container` and for the scene itself. |
+| Unknown words | A gesture, a way in (`transition.in`) or a label directive (`labels`) of an unknown `type` is left out, and so is a `visibility` whose predicate cannot be read. The web shows nothing of such a scene. A `visibility` that is a list is left out too, on the web it hides the view. An unknown icon name only leaves out its icon, as on the web. |
+| Views that cannot be read | They stop the scene if they show when it opens. One that is hidden then, on a later page or in content that loads later takes the whole scene away when it would show, as on the web: at once, with `Dismissed` and without a report of the end. In a pager that is when the page is the current one, or beside it, or was so before. The web reports the tap or the page action that led there twice, here it comes once. A tap that cancels the message and breaks the scene does not cancel it: it can show again, as on the web. The web loads the content of the page beside the current one, and breaks on it, before the user gets there. Here it loads when it shows. |
+| After a scene that breaks | The next message shows, and the display counts. The web shows no further message until the page loads anew. |
 | Unnamed image buttons | have no name for assistive technology if the layout gives none |
