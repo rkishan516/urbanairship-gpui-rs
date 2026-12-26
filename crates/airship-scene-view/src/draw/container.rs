@@ -159,6 +159,7 @@ impl SceneView {
                 this.press_bar(node, *press, window, cx);
             }))
             .wheel_before_fields(true)
+            .is_too_long(self.scrolls(axis))
             .when_some(child, ScrollArea::child);
         let handle = state.handle().clone();
         let travel = Travel {

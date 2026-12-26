@@ -8,12 +8,15 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::{LabelContent, SceneEvent};
-use airship_ui::{DrawnText, FocusRing, RichText, SpanStyle, TextSpan, font_features};
+use airship_ui::{
+    DrawnText, FocusRing, RichText, SpanStyle, TextSpan, font_features, text_baseline,
+};
 use gpui::{
     AnyElement, Context, Div, FontFeatures, FontWeight, Hsla, Pixels, Role, SharedString,
-    StyleRefinement, div, font, prelude::*, px, relative, rgb,
+    StyleRefinement, Window, div, font, prelude::*, px, relative, rgb,
 };
 
+use super::placed::FirstRow;
 use super::{Frame, Name, graphic, hugs, part_id};
 use crate::fonts::{self, NamedFont, System};
 use crate::scene_view::SceneView;
@@ -64,6 +67,36 @@ pub(super) enum WordsOf {
 }
 
 impl SceneView {
+    /// Where the words of a label or label button stand.
+    pub(super) fn row_of_label(
+        &self,
+        node: NodeId,
+        label: &Label,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> FirstRow {
+        let appearance = self.state.label(node, label).appearance.clone();
+        let style = self.text_style(&appearance, cx);
+        let mut text = window.text_style();
+        text.refine(&style.text);
+        let size = style::points(self.font_size(&appearance));
+        let row = style::points(self.row_height(&appearance));
+        let base = text_baseline(&text.font(), size, row, window);
+        FirstRow {
+            height: None,
+            base: (base - style::points(self.raised(&appearance))).into(),
+        }
+    }
+
+    /// How far words are above the middle of their rows. What a layout adds to the height of a row
+    /// goes below them.
+    fn raised(&self, appearance: &TextAppearance) -> f64 {
+        match appearance.line_height_multiplier {
+            Some(_) => (line_height(appearance) - 1.).max(0.) / 2. * self.font_size(appearance),
+            None => 0.,
+        }
+    }
+
     pub(super) fn draw_label(
         &mut self,
         view: &View,
@@ -219,15 +252,13 @@ impl SceneView {
                 let _ = view.update(cx, |this, cx| this.tap_by_key(node, key, window, cx));
             });
         }
-        let size = self.font_size(content.appearance);
-        // What a layout adds to the height of a row goes below the words.
-        let raised = (line_height(content.appearance) - 1.) / 2. * size;
-        if content.appearance.line_height_multiplier.is_some() && raised > 0. {
+        let raised = self.raised(content.appearance);
+        if raised > 0. {
             words = words.raised(style::points(raised));
         }
         let is_alone = content.icon_start.is_none() && content.icon_end.is_none();
         // The box of the rows together cuts letters that are wider or higher than it.
-        let is_low = raised < 0.;
+        let is_low = line_height(content.appearance) < 1.;
         let clipped = |area: Div| {
             let mut area = area.min_w_0();
             area.style()
@@ -251,6 +282,7 @@ impl SceneView {
                 area.child(rows).into_any_element()
             }
         };
+        let size = self.font_size(content.appearance);
         let icon = |part, icon: Option<&FloatingIcon>, is_first: bool| {
             let icon = icon?;
             let glyph = graphic::floating(&icon.icon, &self.state);

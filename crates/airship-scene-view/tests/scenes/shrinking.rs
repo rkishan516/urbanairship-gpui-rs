@@ -710,3 +710,15 @@ fn a_button_below_long_content_of_automatic_height_stays_in_the_window(cx: &mut 
     let first = |scene: &mut Scene| scene.boxes("panel", 0x00FF00)[0];
     assert_eq!(first(&mut scene)[1], 0.);
 }
+
+/// The Web SDK does not see a button as too low yet where one pixel is missing at its padding.
+#[gpui::test]
+fn a_label_button_one_pixel_under_its_padding_shows_in_full(cx: &mut TestAppContext) {
+    for (height, apart) in [(72., 24.), (69., 40.8), (66., 24.)] {
+        let items = ["one", "two", "three"].map(|it| hugged(button(it, json!({}))));
+        let column = sized(json!(200), json!(height), list("vertical", items.to_vec()));
+        let mut scene = scene(cx, list("vertical", vec![column]));
+        let [one, two] = ["one", "two"].map(|it| f32::from(scene.at(it).top()));
+        assert!((two - one - apart).abs() <= 1., "in {height}: {one} {two}");
+    }
+}

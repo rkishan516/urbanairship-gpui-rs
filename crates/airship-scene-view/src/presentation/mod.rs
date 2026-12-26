@@ -23,7 +23,7 @@ use gpui::{
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::ease;
 
-use crate::draw::can_scroll;
+use crate::draw::{SceneWidth, can_scroll};
 use crate::scene_view::{Phase, PressOn, SceneView};
 use crate::style::{self, Extent, Shrink, Slot};
 
@@ -109,6 +109,16 @@ impl Side {
             other => other,
         }
     }
+
+    /// `length`, unless `least` or `most` says otherwise.
+    fn within(self, length: f32, least: Option<Dimension>, most: Option<Dimension>) -> f32 {
+        let limit = |it: Option<Dimension>| match self.extent(Extent::new(it?, true)) {
+            Extent::Points(limit) => Some(limit),
+            Extent::Part(_) | Extent::Hug => None,
+        };
+        let length = length.min(limit(most).unwrap_or(length));
+        length.max(limit(least).unwrap_or(length))
+    }
 }
 
 impl SceneView {
@@ -166,18 +176,27 @@ impl SceneView {
             slot.width = room.across().extent(slot.width);
             slot.height = room.down().extent(slot.height);
         }
+        self.grid_widths.begin(match (slot.width, panel.room) {
+            (width, Some(room)) => {
+                let across = room.across();
+                let free = f32::from(across.free());
+                let width = match width {
+                    Extent::Points(width) => width.min(free),
+                    Extent::Part(_) | Extent::Hug => free,
+                };
+                let width = across.within(width, size.min_width, size.max_width);
+                let border = 2. * panel.border.stroke_width.unwrap_or(0.).max(0.) as f32;
+                SceneWidth::Known((width - border).max(0.))
+            }
+            (_, None) => SceneWidth::OfHost(window.viewport_size().width.into()),
+        });
         let corners = panel.border.corners();
         let border_width = panel.border.stroke_width.unwrap_or(0.).max(0.);
         let mut inside = slot
             .within_wrapper()
             .with_corners(style::inside_border(corners, border_width));
         if let (Extent::Points(height), Some(room)) = (slot.height, panel.room) {
-            let limit = |it: Option<Dimension>| match room.down().extent(Extent::new(it?, true)) {
-                Extent::Points(limit) => Some(limit),
-                Extent::Part(_) | Extent::Hug => None,
-            };
-            let height = height.min(limit(size.max_height).unwrap_or(height));
-            let height = height.max(limit(size.min_height).unwrap_or(height));
+            let height = (room.down()).within(height, size.min_height, size.max_height);
             inside.points_high = Some(height);
             inside = inside.less_high(2. * border_width);
         }

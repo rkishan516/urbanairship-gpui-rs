@@ -446,8 +446,14 @@ fn request_words(
         let (content, height) = if fills_height {
             let area = size(room, known.height);
             let content = layout.size_in(area, window);
+            // Rows for which there is no height count in a width that nothing limits.
+            let is_free = known.width.is_none() && !matches!(across, AvailableSpace::Definite(_));
+            let width = match is_free {
+                true => content.width.max(layout.at(room, window).width),
+                false => content.width,
+            };
             // GPUI rounds up, and a sum of many fractions of a pixel is a little too large.
-            (content.width, (content.height - px(0.01)).max(px(0.)))
+            (width, (content.height - px(0.01)).max(px(0.)))
         } else {
             let (whole, _) = layout.height(room, window);
             (layout.at(room, window).width, device_pixels(whole, window))

@@ -11,7 +11,7 @@ use airship_layout::scene::SceneState;
 
 use crate::style;
 
-use super::css::{Align, Kind, Layout, Length, Measure, Place, Sides, Tree};
+use super::css::{Align, Kind, Layout, Length, Measure, Place, Sides, Tree, Wish};
 
 /// The room of a label button around its words, where a side follows from them.
 const PADDING: f32 = 12.;
@@ -29,6 +29,8 @@ pub struct Ways {
     pub is_rtl: bool,
     /// How wide a scroll bar is.
     pub bar: f32,
+    /// How many pixels of the screen are one of the layout.
+    pub scale: f32,
 }
 
 /// What a view is told about its size.
@@ -52,10 +54,12 @@ pub struct Told {
     pub is_linear_item: bool,
     /// Whether there is a linear layout anywhere around it.
     pub is_in_linear: bool,
-    /// Whether it lies in a row that fills the width although it is to follow its content.
-    pub is_in_filled: bool,
     /// Whether it follows others in a column that is no flex box, where no row of words is held.
     pub is_in_block: bool,
+    /// Whether it is a part of a row of automatic width that has items of other widths too.
+    pub is_scripted_part: bool,
+    /// Whether it is an item of a container, however many buttons are between them.
+    pub is_container_item: bool,
 }
 
 impl Told {
@@ -72,8 +76,9 @@ impl Told {
             is_scroll_content: false,
             is_linear_item: false,
             is_in_linear: false,
-            is_in_filled: false,
             is_in_block: false,
+            is_scripted_part: false,
+            is_container_item: false,
         }
     }
 }
@@ -89,11 +94,11 @@ enum Script {
         items: Vec<(usize, Option<f32>)>,
         gap: f32,
     },
-    /// This part of the width that a column has.
-    PartOfColumn {
-        item: usize,
+    /// These parts of the width that a column has from the rest of its items.
+    PartsOfColumn {
         column: usize,
-        part: f32,
+        parts: Vec<(usize, f32)>,
+        rest: Vec<usize>,
     },
     /// As wide as what is in this box.
     WidthOf { grid: usize, around: usize },
@@ -153,7 +158,7 @@ enum Least {
 }
 
 impl Least {
-    fn height(&self, tree: &Tree, places: &[Place], measure: &mut dyn Measure) -> Option<f32> {
+    fn height(&self, tree: &mut Tree, places: &[Place], measure: &mut dyn Measure) -> Option<f32> {
         match self {
             Self::Any => None,
             Self::Points(height) => Some(*height),
@@ -198,6 +203,8 @@ pub struct Leaf {
     pub drawing: Option<f32>,
     /// A browser lets a field that is as wide as the box around it shrink to nothing.
     pub is_field: bool,
+    /// Words are as high in a wider room as in one that they just fit.
+    pub is_words: bool,
 }
 
 #[derive(Default)]
@@ -211,6 +218,8 @@ pub struct WebTree {
     pub leaves: HashMap<usize, Leaf>,
     /// The box around each button with words.
     pub outers: HashMap<usize, usize>,
+    /// Whether a view is in a line, so that it counts where the letters in it stand.
+    pub has_lines: bool,
     scripts: Vec<Script>,
 }
 
@@ -255,6 +264,7 @@ impl WebTree {
             web: Self::default(),
             columns: Vec::new(),
             grids: Vec::new(),
+            is_across: false,
         };
         let content = content(&mut builder);
         let layout = Layout {
@@ -271,6 +281,18 @@ impl WebTree {
         builder.web
     }
 
+    /// How wide the content wants to be.
+    pub fn width(&mut self, measure: &mut dyn Measure) -> f32 {
+        self.start(measure);
+        self.tree.wish(self.root, Wish::Most, measure)
+    }
+
+    fn start(&mut self, measure: &mut dyn Measure) {
+        for script in &self.scripts {
+            script.start(&mut self.tree, measure);
+        }
+    }
+
     /// Where the boxes are in a room of this size, which starts `top` below the edge of a window
     /// that is `window` high.
     pub fn solve(
@@ -279,10 +301,8 @@ impl WebTree {
         (top, window): (f32, f32),
         measure: &mut dyn Measure,
     ) -> Vec<Place> {
-        let is_part = |script: &&Script| matches!(script, Script::PartOfColumn { .. });
-        for script in self.scripts.iter().filter(is_part) {
-            script.start(&mut self.tree);
-        }
+        let is_part = |script: &&Script| matches!(script, Script::PartsOfColumn { .. });
+        self.start(measure);
         let mut places = self.tree.solve(self.root, width, height, measure);
         // The other scripts must not measure what is in a part before it has its width.
         for _ in 0..PASSES {
@@ -325,17 +345,27 @@ fn set(length: &mut Length, new: Length) -> bool {
 }
 
 impl Script {
-    /// Whether it changed something.
     /// The web starts with wide parts and makes them narrower until the column rests. From
-    /// nothing, they come to the same width at once.
-    fn start(&self, tree: &mut Tree) {
-        if let Self::PartOfColumn { item, part, .. } = self
-            && *part < 1.
-        {
-            tree.layout_mut(*item).width = ZERO;
+    /// nothing, they come to the same width at once. Where the rest has no width, it takes them
+    /// for something that it has not measured, and they stay parts for the browser.
+    fn start(&self, tree: &mut Tree, measure: &mut dyn Measure) {
+        let Self::PartsOfColumn { parts, rest, .. } = self else {
+            return;
+        };
+        let has_rest = rest
+            .iter()
+            .any(|item| tree.wish(*item, Wish::Most, measure) > 0.);
+        for (item, part) in parts {
+            let width = match has_rest {
+                true if *part < 1. => ZERO,
+                true => Length::Auto,
+                false => Length::Part(*part),
+            };
+            tree.change(*item, |own| own.width = width);
         }
     }
 
+    /// Whether it changed something.
     fn run(
         &self,
         tree: &mut Tree,
@@ -370,31 +400,57 @@ impl Script {
                         rest += places[*item].height.round() + margin.down();
                     }
                 }
+                // The web takes a width of nothing for one that it has not measured.
+                if rest <= 0. {
+                    return false;
+                }
                 let whole = rest / (1. - parts);
-                let own = tree.layout_mut(*around);
-                own.shrink = 0.;
-                let side = if is_row {
-                    &mut own.width
-                } else {
-                    &mut own.height
-                };
-                has_changed |= set(side, Length::Points(whole + edges));
+                tree.change(*around, |own| {
+                    own.shrink = 0.;
+                    let side = match is_row {
+                        true => &mut own.width,
+                        false => &mut own.height,
+                    };
+                    has_changed |= set(side, Length::Points(whole + edges));
+                });
                 for (item, part) in items {
                     if let Some(part) = part {
-                        let own = tree.layout_mut(*item);
-                        own.shrink = 0.;
-                        has_changed |= set(&mut own.basis, Length::Points(part * whole));
+                        tree.change(*item, |own| {
+                            own.shrink = 0.;
+                            has_changed |= set(&mut own.basis, Length::Points(part * whole));
+                        });
                     }
                 }
             }
-            Self::PartOfColumn { item, column, part } => {
-                let inside = places[*column].width - tree.layout(*column).padding.across();
-                let width = Length::Points(inside * part);
-                has_changed |= set(&mut tree.layout_mut(*item).width, width);
+            Self::PartsOfColumn {
+                column,
+                parts,
+                rest,
+            } => {
+                let own = tree.layout(*column);
+                let inside = places[*column].width - own.padding.across();
+                // An item keeps its width in a column that is squeezed, and the web still takes
+                // parts of that width. Not so if a row has set the width of the column.
+                let is_set = own.shrink == 0. && matches!(own.basis, Length::Points(_));
+                let widest = rest
+                    .iter()
+                    .filter(|_| !is_set)
+                    .map(|item| places[*item].width + tree.layout(*item).margin.across())
+                    .fold(inside, f32::max);
+                for (item, part) in parts {
+                    if matches!(tree.layout(*item).width, Length::Part(_)) {
+                        continue;
+                    }
+                    has_changed |= tree.change(*item, |own| {
+                        set(&mut own.width, Length::Points((widest * part).min(inside)));
+                    });
+                }
             }
             Self::WidthOf { grid, around } => {
                 let inside = places[*around].width - tree.layout(*around).padding.across();
-                has_changed |= set(&mut tree.layout_mut(*grid).width, Length::Points(inside));
+                has_changed |= tree.change(*grid, |own| {
+                    set(&mut own.width, Length::Points(inside));
+                });
             }
             Self::Cells { grid, count, items } => {
                 let own = tree.layout(*grid);
@@ -402,13 +458,14 @@ impl Script {
                 let inside = places[*grid].width - own.padding.across();
                 let column = (inside - gaps) / *count as f32;
                 for (item, width) in items {
-                    let own = tree.layout_mut(*item);
-                    // The web takes a grid without any width for one that it has not measured.
-                    let most = match inside > 0. {
-                        true => (column - own.margin.across()).max(0.),
-                        false => f32::INFINITY,
-                    };
-                    has_changed |= set(&mut own.width, Length::Points(width.min(most)));
+                    has_changed |= tree.change(*item, |own| {
+                        // The web takes a grid without any width for one that it has not measured.
+                        let most = match inside > 0. {
+                            true => (column - own.margin.across()).max(0.),
+                            false => f32::INFINITY,
+                        };
+                        set(&mut own.width, Length::Points(width.min(most)));
+                    });
                 }
             }
             Self::Window { scroll, below } => {
@@ -422,17 +479,17 @@ impl Script {
                         free -= places[*next].height + tree.layout(*next).margin.down() + own.gap;
                     }
                 }
-                has_changed |= set(
-                    &mut tree.layout_mut(*scroll).max_height,
-                    Length::Points(free.max(0.).round()),
-                );
+                has_changed |= tree.change(*scroll, |own| {
+                    set(&mut own.max_height, Length::Points(free.max(0.).round()));
+                });
             }
             Self::Least { column, items, gap } => {
                 // The Web SDK asks for the height in whole pixels, and lets what is not stated go
                 // one over it.
                 let edges = tree.layout(*column).padding.down();
                 let room = places[*column].height.round() - edges;
-                let mut kept = gap * items.len().saturating_sub(1) as f32;
+                let gaps = gap * items.len().saturating_sub(1) as f32;
+                let mut kept = gaps;
                 let mut has_auto = false;
                 let mut leasts = Vec::new();
                 for item in items {
@@ -441,18 +498,39 @@ impl Script {
                     has_auto |= item.is_auto && least.is_some();
                     leasts.push(least);
                 }
+                // A least height in whole pixels makes nothing higher where there is room for all.
+                let wanted: f32 = items
+                    .iter()
+                    .map(|it| places[it.item].height + it.margin)
+                    .sum();
+                let has_room = wanted + gaps <= places[*column].height - edges + 0.01;
                 let is_full = if has_auto {
                     kept > room + 1.01
                 } else {
                     kept > room - 0.01
                 };
                 for (item, least) in items.iter().zip(leasts).filter(|(it, _)| it.is_auto) {
+                    let own = tree.layout(item.item).min_height;
+                    let is_missed = is_full
+                        && (own == Length::Auto
+                            || own == ZERO
+                                && least
+                                    .is_some_and(|it| it - places[item.item].height.round() == 1.));
+                    let is_near = least.is_some_and(|least| {
+                        let more = least - places[item.item].height;
+                        more > 0. && more < 1.
+                    });
                     let least = match least {
+                        // One pixel under it is not too low for the Web SDK yet.
+                        Some(_) if is_missed => Length::Auto,
+                        Some(least) if has_room && is_near => Length::Points(least - 1.),
                         Some(least) => Length::Points(least),
                         None if is_full => Length::Auto,
                         None => Length::Points(0.),
                     };
-                    has_changed |= set(&mut tree.layout_mut(item.item).min_height, least);
+                    has_changed |= tree.change(item.item, |own| {
+                        set(&mut own.min_height, least);
+                    });
                 }
             }
         }
@@ -468,6 +546,8 @@ struct Builder<'a> {
     columns: Vec<Pending>,
     /// Grids of automatic width that are not in a box of known width yet.
     grids: Vec<usize>,
+    /// Whether nothing between the view and a scroll layout to the side around it has a width.
+    is_across: bool,
 }
 
 /// A scroll layout of automatic height whose boxes around are not all there yet.
@@ -529,6 +609,21 @@ fn within(view: &View) -> Option<&View> {
     }
 }
 
+/// Whether the web makes a button of a view, which has a width of its own.
+fn is_button(view: &View) -> bool {
+    matches!(view.kind, ViewKind::Button(_) | ViewKind::ToggleLayout(_))
+}
+
+/// Whether a view is a grid, or says nothing about the layout of one. A button has a width of its
+/// own, which its margins do not make smaller.
+fn holds_grid(view: &View) -> bool {
+    match view.kind {
+        ViewKind::Grid(_) => true,
+        _ if is_button(view) => false,
+        _ => within(view).is_some_and(holds_grid),
+    }
+}
+
 /// An item of a container, a linear layout or a grid.
 #[derive(Clone, Copy)]
 struct Item<'a> {
@@ -570,6 +665,15 @@ impl Along {
 }
 
 impl<'a> Builder<'a> {
+    /// The width that an item says for itself. A grid is as wide as its columns where nothing
+    /// around it has a width, even if it is a part of that.
+    fn width_of(&self, size: Size, view: &View) -> Dimension {
+        match size.width {
+            Dimension::Percent(_) if self.is_across && holds_grid(view) => Dimension::Auto,
+            width => width,
+        }
+    }
+
     fn add(&mut self, layout: Layout, children: Vec<usize>) -> usize {
         self.web.tree.add(layout, children)
     }
@@ -583,7 +687,12 @@ impl<'a> Builder<'a> {
 
     fn border(&self, view: &View) -> f32 {
         let border = self.state.border(view.id);
-        within_reach(border.and_then(|it| it.stroke_width).unwrap_or(0.).max(0.))
+        let width = within_reach(border.and_then(|it| it.stroke_width).unwrap_or(0.));
+        if width <= 0. {
+            return 0.;
+        }
+        // A browser draws whole pixels of the screen, and at least one.
+        (width * self.ways.scale).floor().max(1.) / self.ways.scale
     }
 
     fn edges(&self, view: &View) -> Sides {
@@ -677,6 +786,14 @@ impl<'a> Builder<'a> {
     }
 
     fn view(&mut self, view: &'a View, told: Told) -> usize {
+        let is_across = self.is_across;
+        self.is_across &= told.width == Dimension::Auto;
+        let id = self.view_in(view, told);
+        self.is_across = is_across;
+        id
+    }
+
+    fn view_in(&mut self, view: &'a View, told: Told) -> usize {
         match &view.kind {
             ViewKind::Container(it) => self.container(view, it, told),
             ViewKind::LinearLayout(it) => self.linear(view, it, told),
@@ -687,13 +804,16 @@ impl<'a> Builder<'a> {
             ViewKind::ScrollLayout(it) => self.scroll_across(view, it, told),
             _ => match within(view) {
                 Some(content) if self.shown(content) => {
-                    let is_button = matches!(view.kind, ViewKind::Button(_));
+                    let is_button = is_button(view);
                     let inside = Told {
                         is_width_around_known: told.is_width_around_known
                             && !(is_button && told.width == Dimension::Auto),
                         ..told
                     };
                     let inside = self.view(content, inside);
+                    if !matches!(view.kind, ViewKind::StateController(_)) {
+                        self.put_in_line(content, inside);
+                    }
                     let layout = Layout {
                         width: FULL,
                         height: FULL,
@@ -706,6 +826,20 @@ impl<'a> Builder<'a> {
                 }
                 _ => self.leaf(view, told),
             },
+        }
+    }
+
+    /// Puts a button around a layout in a line of the block that it is alone in. The web makes no
+    /// box of a controller of states.
+    fn put_in_line(&mut self, view: &View, id: usize) {
+        let Some(content) = within(view) else { return };
+        if matches!(view.kind, ViewKind::StateController(_)) {
+            if let Some(&inside) = self.web.tree.children(id).first() {
+                self.put_in_line(content, inside);
+            }
+        } else if is_button(view) {
+            self.web.tree.change(id, |own| own.is_in_line = true);
+            self.web.has_lines = true;
         }
     }
 
@@ -736,6 +870,9 @@ impl<'a> Builder<'a> {
             height: FULL,
             min_width: ZERO,
             padding: self.edges(view),
+            is_unheard: is_label
+                && told.is_container_item
+                && matches!(told.height, Dimension::Percent(part) if part != 100.),
             ..Layout::default()
         };
         if is_picture(view) && told.height == Dimension::Auto {
@@ -760,6 +897,7 @@ impl<'a> Builder<'a> {
                 told,
                 drawing,
                 is_field: matches!(view.kind, ViewKind::TextInput(_) | ViewKind::Dropdown(_)),
+                is_words: is_label || is_words,
             },
         );
         let id = match is_words {
@@ -792,9 +930,13 @@ impl<'a> Builder<'a> {
                 is_scrolled: true,
                 is_scroll_content: true,
                 is_linear_item: false,
+                is_scripted_part: false,
+                is_container_item: false,
                 ..told
             };
-            self.view(&scroll.view, inside)
+            let id = self.view(&scroll.view, inside);
+            self.put_in_line(&scroll.view, id);
+            id
         });
         self.columns = outer;
         let content = self.add(Layout::default(), content.into_iter().collect());
@@ -828,19 +970,26 @@ impl<'a> Builder<'a> {
 
     fn scroll_across(&mut self, view: &'a View, scroll: &'a ScrollLayout, told: Told) -> usize {
         let has_height = told.height != Dimension::Auto;
+        let is_across = std::mem::replace(&mut self.is_across, true);
         let content = self.shown(&scroll.view).then(|| match &scroll.view.kind {
             ViewKind::LinearLayout(it) if it.direction == Direction::Horizontal => {
                 self.strip(&scroll.view, it, told)
             }
             _ => {
+                // The box around it is as wide as its content.
                 let inside = Told {
+                    width: Dimension::Auto,
+                    stated_width: Dimension::Auto,
                     is_scroll_content: true,
                     is_linear_item: false,
+                    is_scripted_part: false,
+                    is_container_item: false,
                     ..told
                 };
                 self.view(&scroll.view, inside)
             }
         });
+        self.is_across = is_across;
         let layout = Layout {
             kind: Kind::Row,
             height: FULL,
@@ -872,9 +1021,16 @@ impl<'a> Builder<'a> {
 
     /// A row that is as long as its items, to be scrolled along.
     fn strip(&mut self, view: &'a View, linear: &'a LinearLayout, told: Told) -> usize {
+        let items = self.items_of(view, linear);
+        let widths = self.along(&items, Direction::Horizontal);
+        let gap = within_reach(linear.spacing.max(0.));
         let mut boxes = Vec::new();
-        for item in self.items_of(view, linear) {
-            let Size { width, height, .. } = item.size;
+        for item in &items {
+            let height = item.size.height;
+            let width = match item.size.width {
+                Dimension::Percent(100.) => self.width_of(item.size, &item.view),
+                width => width,
+            };
             let mut layout = Layout {
                 kind: Kind::Column,
                 width: length(width),
@@ -902,8 +1058,9 @@ impl<'a> Builder<'a> {
                 is_scroll_content: false,
                 is_linear_item: true,
                 is_in_linear: true,
-                is_in_filled: false,
                 is_in_block: false,
+                is_scripted_part: false,
+                is_container_item: false,
             };
             let content = self.view(&item.view, inside);
             boxes.push(self.add(layout, vec![content]));
@@ -916,11 +1073,21 @@ impl<'a> Builder<'a> {
             min_height: ZERO,
             max_height: FULL,
             align_self: Some(Align::Center),
-            gap: within_reach(linear.spacing.max(0.)),
+            gap,
             padding: self.edges(view),
             ..Layout::default()
         };
+        let parts = items.iter().map(|item| part(item.size.width));
+        let parts = boxes.iter().copied().zip(parts).collect();
         let id = self.add(layout, boxes);
+        if widths.is_open() {
+            self.web.scripts.push(Script::Parts {
+                around: id,
+                axis: Direction::Horizontal,
+                items: parts,
+                gap,
+            });
+        }
         self.web.boxes.insert(view.id, id);
         id
     }
@@ -937,12 +1104,27 @@ impl<'a> Builder<'a> {
                 view: &item.view,
             })
             .collect();
-        // Nothing says how wide a container is whose items are all parts of it.
-        let has_width = !items
-            .iter()
-            .all(|item| matches!(item.size.width, Dimension::Percent(part) if part != 100.));
+        // Nothing says how wide or high a container is whose items are all parts of it.
+        let is_long = |axis| {
+            items.iter().any(|item| match side(&item.size, axis) {
+                Dimension::Percent(part) => part == 100.,
+                _ => !self.is_of_parts(&item.size, item.view, axis),
+            })
+        };
+        let has_width = is_long(Direction::Horizontal);
+        let has_height = told.height != Dimension::Auto || is_long(Direction::Vertical);
         let first_grid = self.grids.len();
-        let cells = items.iter().map(|item| self.cell(*item, told, has_width));
+        let around = Told {
+            is_container_item: true,
+            ..told
+        };
+        let cells = items.iter().map(|item| {
+            let mut item = *item;
+            if is_part(item.size.height) && !has_height {
+                item.size.height = Dimension::Auto;
+            }
+            self.cell(item, around, has_width)
+        });
         let cells = cells.collect();
         let layout = Layout {
             padding: self.edges(view),
@@ -958,11 +1140,13 @@ impl<'a> Builder<'a> {
 
     /// The box around an item of a container, or of a grid.
     fn cell(&mut self, item: Item<'a>, around: Told, has_width: bool) -> usize {
-        let Size { width, height, .. } = item.size;
+        let height = item.size.height;
+        let width = self.width_of(item.size, item.view);
         let is_free = around.stated_width == Dimension::Auto;
         let is_whole = matches!(width, Dimension::Percent(part) if part == 100.);
-        let is_grid = width == Dimension::Auto && matches!(item.view.kind, ViewKind::Grid(_));
-        let set = if is_part(width) && is_free && !has_width {
+        let is_grid = width == Dimension::Auto && !self.is_across && holds_grid(item.view);
+        let is_unknown = is_free || around.width == Dimension::Auto;
+        let set = if is_part(width) && is_unknown && !has_width {
             Dimension::Auto
         } else {
             width
@@ -1007,7 +1191,7 @@ impl<'a> Builder<'a> {
         };
         self.margin(&mut layout, item.margin, across, height);
         let told = Told {
-            width: if is_whole && is_free {
+            width: if is_whole && (is_free || around.width == Dimension::Auto) {
                 Dimension::Auto
             } else {
                 set
@@ -1026,8 +1210,9 @@ impl<'a> Builder<'a> {
             is_scroll_content: false,
             is_linear_item: false,
             is_in_linear: around.is_in_linear,
-            is_in_filled: false,
             is_in_block: false,
+            is_scripted_part: false,
+            is_container_item: around.is_container_item,
         };
         let content = self.view(item.view, told);
         self.add(layout, vec![content])
@@ -1044,17 +1229,17 @@ impl<'a> Builder<'a> {
             && told.has_wide_parent
             && !is_column
             && widths.is_full();
-        let is_scripted =
-            !has_width && !is_column && !fills && !told.is_in_filled && widths.is_open();
+        let is_scripted = !has_width && !is_column && !fills && widths.is_open();
         let is_high_scripted = !has_height && is_column && heights.is_open();
         let gap = within_reach(linear.spacing.max(0.));
-        // A column without lengths of its own is no flex box, so that nothing in it shrinks.
+        // A column without lengths of its own is no flex box, so that nothing in it shrinks. The
+        // items that do not show count as well.
         let is_block = is_column
             && !has_width
             && !has_height
             && told.is_in_linear
             && gap == 0.
-            && items.iter().all(|item| item.size.width == Dimension::Auto);
+            && (linear.items.iter()).all(|item| item.size.width == Dimension::Auto);
         let mut layout = Layout {
             kind: match (is_block, is_column) {
                 (true, _) => Kind::Block,
@@ -1081,19 +1266,16 @@ impl<'a> Builder<'a> {
         }
         let around = Around {
             is_column,
-            told: Told {
-                is_in_filled: fills,
-                ..told
-            },
+            told,
             is_wide: has_width || fills,
             is_full: (has_width || fills) && widths.is_full(),
             is_high_full: has_height && heights.is_full(),
             is_scripted,
             is_high_scripted,
             is_block,
-            is_all_free: items.iter().all(|item| {
-                item.size.width == Dimension::Auto && !matches!(item.view.kind, ViewKind::Grid(_))
-            }),
+            is_all_free: items
+                .iter()
+                .all(|item| item.size.width == Dimension::Auto && !holds_grid(&item.view)),
         };
         let mut boxes = Vec::new();
         let first_grid = self.grids.len();
@@ -1149,14 +1331,21 @@ impl<'a> Builder<'a> {
             });
         }
         if is_column && !around.is_wide && widths.has_rest {
+            let mut parts = Vec::new();
+            let mut rest = Vec::new();
             for (item, own) in items.iter().zip(&boxes) {
-                if let Some(part) = part(item.size.width).filter(|part| *part != 1.) {
-                    self.web.scripts.push(Script::PartOfColumn {
-                        item: *own,
-                        column: id,
-                        part,
-                    });
+                match part(item.size.width) {
+                    Some(1.) => {}
+                    Some(part) => parts.push((*own, part)),
+                    None => rest.push(*own),
                 }
+            }
+            if !parts.is_empty() {
+                self.web.scripts.push(Script::PartsOfColumn {
+                    column: id,
+                    parts,
+                    rest,
+                });
             }
         }
         if is_column && !told.is_scrolled && !is_block {
@@ -1179,11 +1368,12 @@ impl<'a> Builder<'a> {
     }
 
     fn linear_item(&mut self, item: &'a LinearItem, around: &Around) -> usize {
-        let Size { width, height, .. } = item.size;
+        let height = item.size.height;
+        let width = self.width_of(item.size, &item.view);
         let is_free = width == Dimension::Auto;
         let has_wide_parent = around.told.stated_width != Dimension::Auto;
         let is_filled = is_free && has_wide_parent && self.fills(&item.view, Direction::Horizontal);
-        let is_grid = is_free && matches!(item.view.kind, ViewKind::Grid(_));
+        let is_grid = is_free && !self.is_across && holds_grid(&item.view);
         let position = item.position.unwrap_or(CENTER);
         let has_high_parent = around.told.height != Dimension::Auto;
         let is_high = height == Dimension::Auto
@@ -1335,8 +1525,9 @@ impl<'a> Builder<'a> {
             is_scroll_content: false,
             is_linear_item: true,
             is_in_linear: true,
-            is_in_filled: around.told.is_in_filled,
             is_in_block: around.is_block,
+            is_scripted_part: around.is_scripted && is_part(width),
+            is_container_item: false,
         };
         let content = self.view(&item.view, told);
         self.add(layout, vec![content])
@@ -1355,18 +1546,28 @@ impl<'a> Builder<'a> {
         let items: Vec<_> = items.filter(|item| self.shown(&item.view)).collect();
         let inside = Told {
             stated_width: Dimension::Percent(100.),
-            width: Dimension::Percent(100.),
+            width: match self.is_across {
+                true => Dimension::Auto,
+                false => Dimension::Percent(100.),
+            },
             height: Dimension::Percent(100.),
             stated_height: Dimension::Percent(100.),
             is_scroll_content: false,
             is_linear_item: false,
+            is_scripted_part: false,
+            is_container_item: false,
             ..told
         };
         let grids = std::mem::take(&mut self.grids);
         let mut cells = Vec::new();
         let mut stated = Vec::new();
         for item in items {
-            let own = self.cell(Item::of(item), inside, true);
+            let mut own = Item::of(item);
+            let is_whole = own.size.width == Dimension::Percent(100.);
+            if self.is_across && is_part(own.size.width) && !is_whole {
+                own.size.width = Dimension::Auto;
+            }
+            let own = self.cell(own, inside, true);
             if let Dimension::Points(width) = item.size.width {
                 stated.push((own, within_reach(width)));
             }
@@ -1381,9 +1582,13 @@ impl<'a> Builder<'a> {
             self.web.cells.insert(item.view.id, cell);
             cells.push(cell);
         }
+        let (kind, width) = match self.is_across {
+            true => (Kind::Columns(count), Length::MaxContent),
+            false => (Kind::Grid(count), FULL),
+        };
         let layout = Layout {
-            kind: Kind::Grid(count),
-            width: FULL,
+            kind,
+            width,
             height: if told.height == Dimension::Auto {
                 Length::Auto
             } else {
@@ -1396,12 +1601,15 @@ impl<'a> Builder<'a> {
         };
         let id = self.add(layout, cells);
         self.web.boxes.insert(view.id, id);
+        self.grids = grids;
+        if self.is_across {
+            return id;
+        }
         self.web.scripts.push(Script::Cells {
             grid: id,
             count,
             items: stated,
         });
-        self.grids = grids;
         let is_free = matches!(
             told.stated_width,
             Dimension::Auto | Dimension::Percent(100.)
@@ -1461,7 +1669,7 @@ impl<'a> Builder<'a> {
             }
             _ => match within(view) {
                 Some(content) => {
-                    let is_button = matches!(view.kind, ViewKind::Button(_));
+                    let is_button = is_button(view);
                     self.least(content, is_free && !is_button)
                 }
                 None => Least::Any,

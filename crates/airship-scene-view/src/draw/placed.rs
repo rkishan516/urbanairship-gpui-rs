@@ -16,12 +16,13 @@ use airship_layout::model::{
 };
 use airship_ui::{Layer, ScrollbarWidth};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Display, Edges, Element,
+    AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, Context, Display, Edges, Element,
     ElementId, GlobalElementId, Hitbox, InspectorElementId, IntoElement, LayoutId, Length, Pixels,
     Point, Position, Size, Style, WeakEntity, Window, point, px, relative, size,
 };
 
-use super::css::{Measure, Place, Sides, Wish};
+use super::choice::line_of_page;
+use super::css::{Measure, Place, Sides, Wish, is_too_long};
 use super::rows::mask_of;
 use super::web_tree::{Leaf, Told, Ways, WebTree};
 use crate::scene_view::SceneView;
@@ -31,10 +32,48 @@ use crate::style::{Extent, Fill, Slot};
 #[derive(Default)]
 pub(crate) struct GridWidths {
     /// How wide each grid was drawn last.
-    widths: HashMap<NodeId, f32>,
+    grids: HashMap<NodeId, Drawn>,
     /// The same for each view with a layout of its own.
-    rooms: HashMap<NodeId, f32>,
+    rooms: HashMap<NodeId, Drawn>,
+    scene: SceneWidth,
     current: Option<Current>,
+}
+
+/// How wide a scene is before GPUI lays it out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SceneWidth {
+    /// This wide, or as wide as its content if that is less.
+    Known(f32),
+    /// As wide as its host makes it, in a window of this width.
+    OfHost(f32),
+}
+
+impl Default for SceneWidth {
+    fn default() -> Self {
+        Self::OfHost(0.)
+    }
+}
+
+impl SceneWidth {
+    fn points(self) -> f32 {
+        match self {
+            Self::Known(width) | Self::OfHost(width) => width,
+        }
+    }
+}
+
+/// How wide a view became, and how wide the scene was then.
+#[derive(Clone, Copy, PartialEq)]
+struct Drawn {
+    width: f32,
+    scene: f32,
+}
+
+impl Drawn {
+    /// Most views end at a fixed distance from the edge of the scene.
+    fn width_in(self, scene: SceneWidth) -> f32 {
+        (self.width + scene.points() - self.scene).max(0.)
+    }
 }
 
 /// The layout that views are drawn for.
@@ -50,12 +89,39 @@ impl GridWidths {
         Self::default()
     }
 
+    pub fn begin(&mut self, scene: SceneWidth) {
+        self.scene = scene;
+    }
+
     pub fn get(&self, node: NodeId) -> Option<f32> {
-        self.widths.get(&node).copied()
+        Some(self.grids.get(&node)?.width_in(self.scene))
+    }
+
+    /// Whether the grid was drawn this wide in a scene of this width.
+    pub fn is_drawn(&self, node: NodeId, width: f32) -> bool {
+        self.grids.get(&node).is_some_and(|drawn| {
+            drawn.scene == self.scene.points() && (drawn.width - width).abs() < 0.5
+        })
     }
 
     pub fn insert(&mut self, node: NodeId, width: f32) {
-        self.widths.insert(node, width);
+        let scene = self.scene.points();
+        self.grids.insert(node, Drawn { width, scene });
+    }
+
+    fn room(&self, node: NodeId) -> f32 {
+        match (self.scene, self.rooms.get(&node)) {
+            (SceneWidth::Known(width), _) if self.current.is_none() => width,
+            (scene, Some(drawn)) => drawn.width_in(scene),
+            (scene, None) => scene.points(),
+        }
+    }
+
+    /// Whether the view was not known to be this wide.
+    fn insert_room(&mut self, node: NodeId, width: f32) -> bool {
+        let scene = self.scene.points();
+        let drawn = Drawn { width, scene };
+        self.rooms.insert(node, drawn) != Some(drawn)
     }
 }
 
@@ -93,6 +159,16 @@ fn request_measured(content: LayoutId, window: &mut Window, cx: &mut App) -> Mea
     Measured { id, size: known }
 }
 
+/// The first row of the words in a view.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FirstRow {
+    /// How high the rows are together, which are in the middle of the view. Absent is as high as
+    /// the view wants to be.
+    pub height: Option<f32>,
+    /// How far below the top of the row its letters stand.
+    pub base: f32,
+}
+
 /// Where the views of one layout go.
 struct Plan {
     web: RefCell<WebTree>,
@@ -107,9 +183,16 @@ struct Plan {
     paddings: HashMap<usize, Sides>,
     measured: RefCell<HashMap<NodeId, Rc<Measured>>>,
     /// What GPUI said about the leaves in this frame.
-    wishes: RefCell<HashMap<usize, Wish>>,
+    leasts: RefCell<HashMap<usize, f32>>,
+    /// The sizes of the leaves whose rows do not break.
+    mosts: RefCell<HashMap<usize, Size<f32>>>,
     heights: RefCell<HashMap<(usize, u32), f32>>,
     in_one_row: RefCell<HashSet<NodeId>>,
+    has_lines: bool,
+    /// Where the letters of the leaves stand, if that counts.
+    rows: RefCell<HashMap<NodeId, FirstRow>>,
+    /// The room above and below what the letters of the page stand on.
+    line: Cell<(f32, f32)>,
     places: RefCell<Vec<Place>>,
     /// Where the boxes are in the window.
     origins: RefCell<HashMap<usize, Point<Pixels>>>,
@@ -130,11 +213,15 @@ impl Plan {
             leaves: std::mem::take(&mut web.leaves),
             outers: std::mem::take(&mut web.outers),
             outer_heights: RefCell::default(),
-            web: RefCell::new(web),
             measured: RefCell::default(),
-            wishes: RefCell::default(),
+            leasts: RefCell::default(),
+            mosts: RefCell::default(),
             heights: RefCell::default(),
             in_one_row: RefCell::default(),
+            has_lines: web.has_lines,
+            web: RefCell::new(web),
+            rows: RefCell::default(),
+            line: Cell::default(),
             places: RefCell::default(),
             origins: RefCell::default(),
             room: Cell::default(),
@@ -171,6 +258,17 @@ impl Plan {
         self.places.borrow().get(id).copied().unwrap_or_default()
     }
 
+    /// Whether the content of a scroll layout is longer than the layout.
+    fn scrolls(&self, id: usize, axis: Axis) -> Option<bool> {
+        let web = self.web.borrow();
+        let content = self.place(*web.tree.children(id).first()?);
+        let (area, padding) = (self.place(id), web.tree.layout(id).padding);
+        Some(match axis {
+            Axis::Horizontal => is_too_long(content.width, area.width - padding.across()),
+            Axis::Vertical => is_too_long(content.height, area.height - padding.down()),
+        })
+    }
+
     /// The bounds of a box in the window, from where the one around it is.
     fn bounds(&self, id: usize, around: usize) -> Bounds<Pixels> {
         let (place, outer) = (self.place(id), self.place(around));
@@ -196,55 +294,75 @@ struct Gauge<'a> {
 
 impl Gauge<'_> {
     fn measure(&mut self, leaf: usize, width: AvailableSpace) -> Size<f32> {
-        let Some(Leaf { node, told, .. }) = self.plan.leaves.get(&leaf) else {
-            return Size::default();
-        };
-        let Some(measured) = self.plan.measured.borrow().get(node).cloned() else {
-            return Size::default();
-        };
+        let told = self.plan.leaves.get(&leaf).map(|it| it.told);
         // What draws itself can be wider the higher it is, as the dots of a pager.
-        let height = match told.height {
-            Dimension::Points(height) if !told.is_in_block => {
-                AvailableSpace::Definite(px(height as f32))
-            }
+        let height = match told {
+            Some(Told {
+                height: Dimension::Points(height),
+                is_in_block: false,
+                ..
+            }) => AvailableSpace::Definite(px(height as f32)),
             _ => AvailableSpace::MaxContent,
         };
-        let room = size(width, height);
+        self.measure_in(leaf, size(width, height))
+    }
+
+    fn measure_in(&mut self, leaf: usize, room: Size<AvailableSpace>) -> Size<f32> {
+        let node = self.plan.leaves.get(&leaf).map(|it| it.node);
+        let measured = node.and_then(|it| self.plan.measured.borrow().get(&it).cloned());
+        let Some(measured) = measured else {
+            return Size::default();
+        };
         self.window.compute_layout(measured.id, room, self.cx);
         measured.size.get()
     }
 }
 
-impl Measure for Gauge<'_> {
-    fn wish(&mut self, leaf: usize) -> Wish {
-        if let Some(known) = self.plan.wishes.borrow().get(&leaf) {
+impl Gauge<'_> {
+    /// How large a leaf is without its padding when nothing breaks its rows.
+    fn most(&mut self, leaf: usize) -> Size<f32> {
+        if let Some(known) = self.plan.mosts.borrow().get(&leaf) {
             return *known;
         }
-        if self
-            .plan
-            .leaves
-            .get(&leaf)
-            .is_some_and(|it| it.drawing.is_some())
-        {
-            return Wish {
-                least: 0.,
-                most: DRAWING,
+        let padding = self.plan.paddings[&leaf];
+        let whole = self.measure(leaf, AvailableSpace::MaxContent);
+        let most = size(
+            (whole.width - padding.across()).max(0.),
+            (whole.height - padding.down()).max(0.),
+        );
+        self.plan.mosts.borrow_mut().insert(leaf, most);
+        most
+    }
+}
+
+impl Measure for Gauge<'_> {
+    fn wish(&mut self, leaf: usize, wish: Wish) -> f32 {
+        let known = self.plan.leaves.get(&leaf);
+        if known.is_some_and(|it| it.drawing.is_some()) {
+            return match wish {
+                Wish::Least => 0.,
+                Wish::Most => DRAWING,
             };
         }
-        let edges = self.plan.paddings[&leaf].across();
-        let known = self.plan.leaves.get(&leaf);
+        if wish == Wish::Most {
+            return self.most(leaf).width;
+        }
+        if let Some(least) = self.plan.leasts.borrow().get(&leaf) {
+            return *least;
+        }
         let is_field = known.is_some_and(|it| it.is_field);
         let has_one_row = known.is_some_and(|it| self.plan.in_one_row.borrow().contains(&it.node));
-        let mut width = |room| (self.measure(leaf, room).width - edges).max(0.);
-        let most = width(AvailableSpace::MaxContent);
         let least = match (is_field, has_one_row) {
             (true, _) => 0.,
-            (_, true) => most,
-            _ => width(AvailableSpace::MinContent).min(most),
+            (_, true) => self.most(leaf).width,
+            _ => {
+                let width = self.measure(leaf, AvailableSpace::MinContent).width;
+                let edges = self.plan.paddings[&leaf].across();
+                (width - edges).max(0.).min(self.most(leaf).width)
+            }
         };
-        let wish = Wish { least, most };
-        self.plan.wishes.borrow_mut().insert(leaf, wish);
-        wish
+        self.plan.leasts.borrow_mut().insert(leaf, least);
+        least
     }
 
     fn height(&mut self, leaf: usize, width: f32) -> f32 {
@@ -257,10 +375,30 @@ impl Measure for Gauge<'_> {
         }
         let padding = self.plan.paddings[&leaf];
         let room = AvailableSpace::Definite(px(width + padding.across()));
-        let height = self.measure(leaf, room).height - padding.down();
-        let height = height.max(0.);
+        let is_words = self.plan.leaves.get(&leaf).is_some_and(|it| it.is_words);
+        let most = self.plan.mosts.borrow().get(&leaf).copied();
+        let height = match most.filter(|most| is_words && most.width <= width) {
+            Some(most) => most.height,
+            None => (self.measure(leaf, room).height - padding.down()).max(0.),
+        };
         self.plan.heights.borrow_mut().insert(key, height);
         height
+    }
+
+    fn baseline(&mut self, leaf: usize, width: f32, height: f32) -> Option<f32> {
+        let node = self.plan.leaves.get(&leaf)?.node;
+        let row = *self.plan.rows.borrow().get(&node)?;
+        let rows = row.height.unwrap_or_else(|| {
+            let padding = self.plan.paddings[&leaf];
+            let width = AvailableSpace::Definite(px(width + padding.across()));
+            let room = size(width, AvailableSpace::MaxContent);
+            self.measure_in(leaf, room).height - padding.down()
+        });
+        Some((height - rows) / 2. + row.base)
+    }
+
+    fn line(&mut self) -> (f32, f32) {
+        self.plan.line.get()
     }
 }
 
@@ -287,10 +425,16 @@ impl SceneView {
         let Some((id, Current { plan, around })) = place else {
             return self.draw_laid_out(view, slot, window, cx);
         };
-        let told = plan.leaves.values().find(|leaf| leaf.node == view.id);
+        let told = plan.leaves.get(&id).filter(|leaf| leaf.node == view.id);
         let slot = placed(view, slot, told.map(|leaf| leaf.told));
         if told.is_some_and(|leaf| self.has_one_row(view, slot, leaf.told)) {
             plan.in_one_row.borrow_mut().insert(view.id);
+        }
+        if plan.has_lines
+            && told.is_some()
+            && let Some(row) = self.first_row(view, window, cx)
+        {
+            plan.rows.borrow_mut().insert(view.id, row);
         }
         self.lie_in(id);
         let content = self.draw_kind(view, slot, window, cx);
@@ -298,7 +442,7 @@ impl SceneView {
         if told.is_some()
             && let Some(shape) = self.shape_of_picture(view, cx)
         {
-            plan.web.borrow_mut().tree.layout_mut(id).width_of_height = Some(shape);
+            (plan.web.borrow_mut().tree).change(id, |own| own.width_of_height = Some(shape));
         }
         let mut content = content?;
         // A controller is the same box as its view.
@@ -319,6 +463,21 @@ impl SceneView {
             }
             .into_any_element(),
         )
+    }
+
+    fn first_row(&self, view: &View, window: &Window, cx: &mut Context<Self>) -> Option<FirstRow> {
+        match &view.kind {
+            ViewKind::Label(label) => Some(self.row_of_label(view.id, label, window, cx)),
+            ViewKind::Button(it) => match &it.content {
+                ButtonContent::Label { label } => match &label.kind {
+                    ViewKind::Label(words) => Some(self.row_of_label(label.id, words, window, cx)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            ViewKind::TextInput(input) => self.row_of_field(input, window),
+            _ => None,
+        }
     }
 
     /// How wide the image of `view` is for each pixel of its height, once it is there.
@@ -349,7 +508,8 @@ impl SceneView {
             },
             _ => return false,
         };
-        if told.is_in_block || told.height == Dimension::Auto {
+        // The Web SDK works out the width of a part beside others while its words still break.
+        if told.is_in_block || told.is_scripted_part || told.height == Dimension::Auto {
             return false;
         }
         let content = self.state.label(node, label);
@@ -367,14 +527,21 @@ impl SceneView {
             .clone()
     }
 
+    /// Says whether the scroll layout that is drawn now has too much content, once it has its place.
+    pub(super) fn scrolls(&self, axis: Axis) -> impl Fn() -> Option<bool> + 'static {
+        let current = self.grid_widths.current.clone();
+        move || (current.as_ref()).and_then(|it| it.plan.scrolls(it.around, axis))
+    }
+
     fn lie_in(&mut self, around: usize) {
         if let Some(current) = &mut self.grid_widths.current {
             current.around = around;
         }
     }
 
-    fn ways(&self) -> Ways {
+    fn ways(&self, window: &Window) -> Ways {
         Ways {
+            scale: window.scale_factor(),
             is_rtl: self.is_rtl(),
             bar: match self.host_style.scrollbar_width {
                 ScrollbarWidth::Auto => 15.,
@@ -392,7 +559,7 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let told = Told::root(dimension(slot.width), dimension(slot.height));
-        let web = WebTree::new(&self.state, view, told, self.ways());
+        let web = WebTree::new(&self.state, view, told, self.ways(window));
         self.draw_tree(web, view, (slot, slot), Self::draw_placed, window, cx)
     }
 
@@ -405,7 +572,7 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let web = WebTree::of_cell(&self.state, item, width, self.ways());
+        let web = WebTree::of_cell(&self.state, item, width, self.ways(window));
         let room = Slot {
             width: Extent::Points(width),
             height: match slot.height {
@@ -449,6 +616,9 @@ impl SceneView {
     ) -> Option<AnyElement> {
         let around = web.root;
         let plan = Rc::new(Plan::new(web));
+        if plan.has_lines {
+            plan.line.set(line_of_page(window));
+        }
         let current = Current {
             plan: plan.clone(),
             around,
@@ -456,15 +626,15 @@ impl SceneView {
         let outer = self.grid_widths.current.replace(current);
         let content = draw(self, view, slot, window, cx);
         self.grid_widths.current = outer;
-        let last = self.grid_widths.rooms.get(&view.id).copied();
         let width = match room.width {
             Extent::Points(width) => width,
-            _ => last.unwrap_or(window.viewport_size().width.into()),
+            _ => self.grid_widths.room(view.id),
         };
         let mut content = content?;
         content.downcast_mut::<At>()?.outermost = Some(Box::new(Outermost {
             slot: room,
             width,
+            content_width: None,
             node: view.id,
             scene: cx.weak_entity(),
         }));
@@ -486,7 +656,7 @@ impl SceneView {
         self.lie_in(sheet);
         let mut content = self.draw(view, slot, window, cx);
         self.lie_in(around);
-        content.as_mut()?.downcast_mut::<At>()?.sheet = Some(sheet);
+        content.as_mut()?.downcast_mut::<At>()?.sheet = Some(Sheet { area, id: sheet });
         content
     }
 }
@@ -522,7 +692,7 @@ fn placed(view: &View, mut slot: Slot, told: Option<Told>) -> Slot {
     } else {
         (
             told.width == Dimension::Auto,
-            told.height == Dimension::Auto,
+            told.height == Dimension::Auto && !matches!(told.stated_height, Dimension::Percent(_)),
         )
     };
     let side = |hugs, extent: Extent| match extent {
@@ -598,11 +768,18 @@ struct At {
     /// The view, if GPUI says how large it wants to be.
     measured: Option<NodeId>,
     /// The box around it, if that is what a scroll layout moves.
-    sheet: Option<usize>,
+    sheet: Option<Sheet>,
     /// What the outermost view of a layout knows besides.
     outermost: Option<Box<Outermost>>,
     layer: Option<Layer>,
     content: AnyElement,
+}
+
+/// What a scroll layout moves.
+#[derive(Clone, Copy)]
+struct Sheet {
+    area: usize,
+    id: usize,
 }
 
 /// Where a layer is. In a box, as the stack holds it for each view around the one that is drawn.
@@ -623,7 +800,7 @@ impl At {
         }
         let id = match (&mut self.outermost, self.sheet) {
             (Some(outermost), _) => outermost.request_room(&self.plan, window, cx),
-            (None, Some(sheet)) => request_box(&self.plan, sheet, Position::Relative, window),
+            (None, Some(sheet)) => request_box(&self.plan, sheet.id, Position::Relative, window),
             (None, None) => request_box(&self.plan, self.id, Position::Absolute, window),
         };
         (id, content)
@@ -640,7 +817,11 @@ impl At {
             outermost.lay_out(&self.plan, place, window, cx);
         }
         if let Some(sheet) = self.sheet {
-            (self.plan.origins.borrow_mut()).insert(sheet, place.origin);
+            // GPUI counts from the whole pixel at which the scroll layout is drawn.
+            let mut origins = self.plan.origins.borrow_mut();
+            let area = origins.get(&sheet.area).copied().unwrap_or_default();
+            let cut = area - snap(Bounds::new(area, Size::default()), window).origin;
+            origins.insert(sheet.id, place.origin + cut);
         }
         let bounds = self.plan.bounds(self.id, self.around);
         (self.plan.origins.borrow_mut()).insert(self.id, bounds.origin);
@@ -781,6 +962,8 @@ struct Outermost {
     slot: Slot,
     /// How wide it probably gets, for the height that follows from it.
     width: f32,
+    /// How wide its content is, if that says how wide it gets.
+    content_width: Option<f32>,
     node: NodeId,
     scene: WeakEntity<SceneView>,
 }
@@ -794,8 +977,9 @@ impl Outermost {
         let mut wish = Size::default();
         if !self.slot.width.is_known() {
             let mut gauge = plan.gauge(window, cx);
-            let most = plan.web.borrow().tree.wish(plan.root, &mut gauge).most;
+            let most = plan.web.borrow_mut().width(&mut gauge);
             self.width = self.width.min(most);
+            self.content_width = Some(most);
             wish.width = px(most);
         }
         // A part of a height that nothing says is as high as the content.
@@ -806,16 +990,42 @@ impl Outermost {
         let mut element = self.slot.apply(gpui::div());
         let mut style = Style::default();
         gpui::Refineable::refine(&mut style, gpui::Styled::style(&mut element));
-        let content = window.request_measured_layout(Style::default(), move |known, room, _, _| {
+        // GPUI rounds lengths up to whole pixels, but not one that follows from another.
+        let scale = window.scale_factor();
+        let pixel = px(1. / scale);
+        let count = (wish.width.as_f32() * scale + 0.01).floor();
+        let rest = wish.width.as_f32() * scale - count;
+        let whole = px((count - 0.5).max(0.) / scale);
+        let mut words = Style {
+            flex_grow: 1.,
+            ..Style::default()
+        };
+        words.min_size.width = px(0.).into();
+        let content = window.request_measured_layout(words, move |known, room, _, _| {
             let width = match room.width {
-                AvailableSpace::Definite(most) => wish.width.min(most),
+                AvailableSpace::Definite(most) => whole.min(most),
                 AvailableSpace::MinContent => px(0.),
-                AvailableSpace::MaxContent => wish.width,
+                AvailableSpace::MaxContent => whole,
             };
             size(known.width.unwrap_or(width), px(0.))
         });
-        // GPUI rounds lengths up to whole pixels, but not a height that follows from a width.
-        let pixel = px(1. / window.scale_factor());
+        let mut parts = vec![content];
+        if rest > 0.01 {
+            let mut part = Style {
+                aspect_ratio: Some(rest),
+                align_self: Some(gpui::AlignSelf::Start),
+                flex_shrink: 0.,
+                ..Style::default()
+            };
+            part.size.height = pixel.into();
+            part.margin.bottom = (-pixel).into();
+            parts.push(window.request_layout(part, [], cx));
+        }
+        let row = Style {
+            display: Display::Flex,
+            ..Style::default()
+        };
+        let content = window.request_layout(row, parts, cx);
         let mut strut = Style::default();
         if wish.height > px(0.) {
             strut.size.width = pixel.into();
@@ -826,17 +1036,23 @@ impl Outermost {
     }
 
     fn lay_out(&self, plan: &Rc<Plan>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let (width, height) = (bounds.size.width.into(), bounds.size.height.into());
+        let (mut width, height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+        // The bounds are in whole pixels, in which the last word may not fit.
+        let pixel = 1. / window.scale_factor();
+        if let Some(exact) = self.content_width.filter(|it| (it - width).abs() < pixel) {
+            width = exact;
+        }
         if self.hugs_height() {
             plan.solve((width, None), None, window, cx);
             if plan.place(plan.root).height > height + 0.5 {
                 plan.solve((width, None), Some(height), window, cx);
             }
-            if (width - self.width).abs() > 0.5 {
-                self.draw_again(width, window, cx);
-            }
         } else {
             plan.solve((width, Some(height)), None, window, cx);
+        }
+        let follows_width = !matches!(self.slot.height, Extent::Points(_));
+        if follows_width && (width - self.width).abs() > 0.5 {
+            self.draw_again(width, window, cx);
         }
         let root = plan.root;
         plan.origins.borrow_mut().insert(root, bounds.origin);
@@ -848,8 +1064,9 @@ impl Outermost {
         window.defer(cx, move |_, cx| {
             scene
                 .update(cx, |scene, cx| {
-                    scene.grid_widths.rooms.insert(node, width);
-                    cx.notify();
+                    if scene.grid_widths.insert_room(node, width) {
+                        cx.notify();
+                    }
                 })
                 .ok();
         });

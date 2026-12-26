@@ -209,12 +209,7 @@ impl SceneView {
         slot: Slot,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let side = graphic::DEFAULT_SIDE;
-        let mut stack = filling(slot)
-            .apply(div())
-            .relative()
-            .when(hugs(slot.width), |stack| stack.min_w(side))
-            .when(hugs(slot.height), |stack| stack.min_h(side));
+        let mut stack = filling(slot).apply(div()).relative();
         let mut layers = Vec::new();
         for (index, item) in items.iter().enumerate() {
             match item {

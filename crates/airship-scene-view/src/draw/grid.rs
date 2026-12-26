@@ -284,11 +284,11 @@ impl SceneView {
     /// An element without height that tells the scene how wide the grid is.
     fn measure_grid(&self, node: NodeId, cx: &mut Context<Self>) -> AnyElement {
         let scene = cx.weak_entity();
-        let known = self.grid_widths.get(node);
         canvas(
             move |bounds, window, cx| {
                 let width = f32::from(bounds.size.width);
-                if known.is_some_and(|known| (known - width).abs() < 0.5) {
+                let is_drawn = |scene: &SceneView| scene.grid_widths.is_drawn(node, width);
+                if scene.upgrade().is_none_or(|scene| is_drawn(scene.read(cx))) {
                     return;
                 }
                 window.defer(cx, move |window, cx| {

@@ -142,7 +142,7 @@ impl SceneServices for Host {
 /// The app around the scene: a button, and the slot that holds the scene.
 pub struct Page {
     scene: Option<Entity<SceneView>>,
-    slot: Size<Length>,
+    pub slot: Size<Length>,
     pub clicks: usize,
     /// How often the wheel turned over it.
     pub wheels: usize,

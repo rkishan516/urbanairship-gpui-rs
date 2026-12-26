@@ -48,6 +48,8 @@ pub enum Kind {
     Stack,
     /// In cells of this many columns, row by row.
     Grid(usize),
+    /// The same, but each column is as wide as what is in it.
+    Columns(usize),
     /// Something that measures itself.
     Leaf,
 }
@@ -102,8 +104,12 @@ pub struct Layout {
     pub align_self: Option<Align>,
     /// Across, in a stack.
     pub justify_self: Align,
+    /// Whether a block has the box in a line of its own, as a browser does with a button.
+    pub is_in_line: bool,
     /// Whether what does not fit is cut, so that the box can be smaller than its content.
     pub is_cut: bool,
+    /// Whether the content does not say how high the box around becomes.
+    pub is_unheard: bool,
     /// How wide the content is for each pixel of its height, when that is known.
     pub width_of_height: Option<f32>,
     /// The room that a bar at the side takes when the content is too high.
@@ -133,7 +139,9 @@ impl Default for Layout {
             justify: Align::Start,
             align_self: None,
             justify_self: Align::Stretch,
+            is_in_line: false,
             is_cut: false,
+            is_unheard: false,
             width_of_height: None,
             bar_beside: 0.,
             bar_below: 0.,
@@ -141,32 +149,28 @@ impl Default for Layout {
     }
 }
 
-/// The widths of a content that breaks wherever it can, and nowhere.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Wish {
-    pub least: f32,
-    pub most: f32,
-}
-
-impl Wish {
-    fn map(self, change: impl Fn(f32) -> f32) -> Self {
-        Self {
-            least: change(self.least),
-            most: change(self.most),
-        }
-    }
-    fn max(self, other: Self) -> Self {
-        Self {
-            least: self.least.max(other.least),
-            most: self.most.max(other.most),
-        }
-    }
+/// How a content breaks that is asked for its width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Wish {
+    /// Wherever it can.
+    Least,
+    /// Nowhere.
+    Most,
 }
 
 /// What measures the leaves of a tree.
 pub trait Measure {
-    fn wish(&mut self, leaf: usize) -> Wish;
+    fn wish(&mut self, leaf: usize, wish: Wish) -> f32;
     fn height(&mut self, leaf: usize, width: f32) -> f32;
+    /// How far below its top a leaf of this size has the first line that its letters stand on.
+    fn baseline(&mut self, _leaf: usize, _width: f32, _height: f32) -> Option<f32> {
+        None
+    }
+    /// The room that a line of a block keeps above and below what its letters stand on, even
+    /// without a letter.
+    fn line(&mut self) -> (f32, f32) {
+        (0., 0.)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -196,10 +200,14 @@ struct Flow {
     children: Vec<(usize, f32, f32, f32, Room)>,
 }
 
+/// What is known of a box. It follows from the box and from what is in it, and from nothing else.
 #[derive(Default)]
 struct Known {
-    wish: Option<Wish>,
+    least: Option<f32>,
+    most: Option<f32>,
     flows: Vec<(Room, Rc<Flow>)>,
+    /// Whether the bar at the side shows.
+    has_bar: bool,
 }
 
 struct Node {
@@ -207,10 +215,49 @@ struct Node {
     children: Vec<usize>,
 }
 
+#[derive(Default)]
+struct Memo {
+    known: Vec<Known>,
+    /// The box around each.
+    around: Vec<Option<usize>>,
+    /// The boxes with a bar that nothing has counted with yet.
+    new_bars: Vec<usize>,
+}
+
+impl Memo {
+    /// Forgets what follows from the box.
+    fn forget(&mut self, id: usize) {
+        let mut next = Some(id);
+        while let Some(id) = next {
+            let known = &mut self.known[id];
+            (known.least, known.most) = (None, None);
+            known.flows.clear();
+            next = self.around[id];
+        }
+    }
+
+    /// Takes all bars away.
+    fn begin(&mut self) {
+        self.new_bars.clear();
+        for id in 0..self.known.len() {
+            if std::mem::take(&mut self.known[id].has_bar) {
+                self.forget(id);
+            }
+        }
+    }
+}
+
+/// Whether a browser gives content of this length a scroll bar in an area of this length. Both
+/// count in whole pixels there.
+pub fn is_too_long(content: f32, area: f32) -> bool {
+    content > area + 0.01 && content.round() > area.round()
+}
+
 /// Boxes in boxes.
 #[derive(Default)]
 pub struct Tree {
     boxes: Vec<Node>,
+    memo: Memo,
     /// Whether lines start at the right. Boxes are laid out as if they did not, and mirrored in
     /// the box around them.
     pub is_rtl: bool,
@@ -219,8 +266,14 @@ pub struct Tree {
 impl Tree {
     /// Adds a box around `children`, which the tree has already.
     pub fn add(&mut self, layout: Layout, children: Vec<usize>) -> usize {
+        let id = self.boxes.len();
+        for &child in &children {
+            self.memo.around[child] = Some(id);
+        }
+        self.memo.known.push(Known::default());
+        self.memo.around.push(None);
         self.boxes.push(Node { layout, children });
-        self.boxes.len() - 1
+        id
     }
 
     pub fn layout(&self, id: usize) -> &Layout {
@@ -231,13 +284,21 @@ impl Tree {
         &self.boxes[id].children
     }
 
-    pub fn layout_mut(&mut self, id: usize) -> &mut Layout {
-        &mut self.boxes[id].layout
+    /// Changes a layout, and says whether that made a difference.
+    pub fn change(&mut self, id: usize, change: impl FnOnce(&mut Layout)) -> bool {
+        let layout = &mut self.boxes[id].layout;
+        let old = *layout;
+        change(layout);
+        let is_new = *layout != old;
+        if is_new {
+            self.memo.forget(id);
+        }
+        is_new
     }
 
     /// Where each box is when `root` is as large as this. Boxes that are not in `root` are at 0.
     pub fn solve(
-        &self,
+        &mut self,
         root: usize,
         width: f32,
         height: Option<f32>,
@@ -250,19 +311,18 @@ impl Tree {
             least: 0.,
             most: f32::INFINITY,
         };
+        let mut places = vec![Place::default(); self.boxes.len()];
         let mut solver = Solver::new(self, measure);
         // A bar that shows makes its box wider, which is known only after a first try.
         let height = loop {
             let height = solver.flow(root, room).height;
-            if !std::mem::take(&mut solver.has_new_bar) {
+            if solver.memo.new_bars.is_empty() {
                 break height;
             }
-            solver
-                .known
-                .iter_mut()
-                .for_each(|known| *known = Known::default());
+            for id in std::mem::take(&mut solver.memo.new_bars) {
+                solver.memo.forget(id);
+            }
         };
-        let mut places = vec![Place::default(); self.boxes.len()];
         places[root] = Place {
             x: 0.,
             y: 0.,
@@ -274,7 +334,7 @@ impl Tree {
     }
 
     /// How high `id` is at this width if nothing limits it.
-    pub fn height(&self, id: usize, width: f32, measure: &mut dyn Measure) -> f32 {
+    pub fn height(&mut self, id: usize, width: f32, measure: &mut dyn Measure) -> f32 {
         let room = Room {
             width,
             height: None,
@@ -285,17 +345,16 @@ impl Tree {
         Solver::new(self, measure).flow(id, room).height
     }
 
-    /// How wide the content of `root` wants to be.
-    pub fn wish(&self, root: usize, measure: &mut dyn Measure) -> Wish {
-        Solver::new(self, measure).wish(root)
+    /// How wide `id` wants to be, with its margins.
+    pub fn wish(&mut self, id: usize, wish: Wish, measure: &mut dyn Measure) -> f32 {
+        Solver::new(self, measure).wish_outside(id, wish)
     }
 }
 
 struct Solver<'a> {
-    tree: &'a Tree,
-    known: Vec<Known>,
-    has_bar: Vec<bool>,
-    has_new_bar: bool,
+    boxes: &'a [Node],
+    is_rtl: bool,
+    memo: &'a mut Memo,
     measure: &'a mut dyn Measure,
 }
 
@@ -369,33 +428,34 @@ fn share(items: &mut [Item], room: f32) {
                 continue;
             }
             item.length = limited;
-            item.is_done = off.abs() < 1e-3
-                || (off > 0. && limited > length)
-                || (off < 0. && limited < length);
+            // Written so that lengths that are no numbers come to an end as well.
+            let is_off = off.abs() >= 1e-3;
+            item.is_done =
+                !is_off || (off > 0. && limited > length) || (off < 0. && limited < length);
         }
     }
 }
 
 impl<'a> Solver<'a> {
-    fn new(tree: &'a Tree, measure: &'a mut dyn Measure) -> Self {
+    fn new(tree: &'a mut Tree, measure: &'a mut dyn Measure) -> Self {
+        tree.memo.begin();
         Self {
-            tree,
-            known: tree.boxes.iter().map(|_| Known::default()).collect(),
-            has_bar: vec![false; tree.boxes.len()],
-            has_new_bar: false,
+            boxes: &tree.boxes,
+            is_rtl: tree.is_rtl,
+            memo: &mut tree.memo,
             measure,
         }
     }
 
     fn layout(&self, id: usize) -> &Layout {
-        &self.tree.boxes[id].layout
+        &self.boxes[id].layout
     }
 
     fn place(&mut self, id: usize, room: Room, places: &mut [Place]) {
         let flow = self.flow(id, room);
         let around = places[id];
         for &(child, x, y, height, room) in &flow.children {
-            let x = match self.tree.is_rtl {
+            let x = match self.is_rtl {
                 true => around.width - x - room.width,
                 false => x,
             };
@@ -410,7 +470,7 @@ impl<'a> Solver<'a> {
     }
 
     fn width_of_height(&self, id: usize) -> Option<f32> {
-        let only = match self.tree.boxes[id].children[..] {
+        let only = match self.boxes[id].children[..] {
             [child] if self.layout(child).height == Length::Part(1.) => Some(child),
             _ => None,
         };
@@ -418,98 +478,105 @@ impl<'a> Solver<'a> {
         own.or_else(|| self.width_of_height(only?))
     }
 
-    /// The widths that `id` wants for its content, with its padding.
-    fn wish(&mut self, id: usize) -> Wish {
-        if let Some(wish) = self.known[id].wish {
-            return wish;
+    /// The width that `id` wants for its content, with its padding.
+    fn wish(&mut self, id: usize, wish: Wish) -> f32 {
+        let known = &self.memo.known[id];
+        let known = match wish {
+            Wish::Least => known.least,
+            Wish::Most => known.most,
+        };
+        if let Some(width) = known {
+            return width;
         }
-        let layout = *self.layout(id);
+        let width = self.wish_of_content(id, wish);
+        let known = &mut self.memo.known[id];
+        match wish {
+            Wish::Least => known.least = Some(width),
+            Wish::Most => known.most = Some(width),
+        }
+        width
+    }
+
+    fn wish_of_content(&mut self, id: usize, wish: Wish) -> f32 {
+        let boxes = self.boxes;
+        let Node { layout, children } = &boxes[id];
         if let Length::Points(height) = layout.height
             && let Some(part) = self.width_of_height(id)
         {
-            let width = part * height;
-            return Wish {
-                least: width,
-                most: width,
-            };
+            return part * height;
         }
-        let children = self.tree.boxes[id].children.as_slice();
-        let wish = match layout.kind {
-            Kind::Leaf => self.measure.wish(id),
+        let width = match layout.kind {
+            Kind::Leaf => self.measure.wish(id, wish),
             Kind::Row => {
-                let gaps = layout.gap * children.len().saturating_sub(1) as f32;
-                let mut sum = Wish {
-                    least: gaps,
-                    most: gaps,
-                };
+                let mut sum = layout.gap * children.len().saturating_sub(1) as f32;
                 for child in children {
-                    let more = self.wish_in_row(*child);
-                    sum.least += more.least;
-                    sum.most += more.most;
+                    sum += self.wish_in_row(*child, wish);
                 }
                 sum
             }
+            Kind::Grid(columns) if wish == Wish::Least => layout.gap * (2 * columns - 1) as f32,
             Kind::Grid(columns) => {
                 let mut widest = 0f32;
                 for child in children {
-                    widest = widest.max(self.wish_outside(*child).most);
+                    widest = widest.max(self.wish_outside(*child, wish));
                 }
-                Wish {
-                    least: layout.gap * (2 * columns - 1) as f32,
-                    most: (widest + layout.gap) * columns as f32 - layout.gap,
-                }
+                (widest + layout.gap) * columns as f32 - layout.gap
+            }
+            Kind::Columns(columns) => {
+                let gaps = layout.gap * columns.saturating_sub(1) as f32;
+                self.columns_of(id, columns).iter().sum::<f32>() + gaps
             }
             Kind::Block | Kind::Column | Kind::Stack => {
-                let mut widest = Wish::default();
+                let mut widest = 0f32;
                 for child in children {
-                    let mut wish = self.wish_outside(*child);
-                    if layout.kind == Kind::Stack {
-                        wish.least = self.least_in_stack(*child);
-                    }
-                    widest = widest.max(wish);
+                    widest = widest.max(match (layout.kind, wish) {
+                        (Kind::Stack, Wish::Least) => self.least_in_stack(*child),
+                        _ => self.wish_outside(*child, wish),
+                    });
                 }
                 widest
             }
         };
-        let bar = if self.has_bar[id] {
-            layout.bar_beside
-        } else {
-            0.
+        let bar = match self.memo.known[id].has_bar {
+            true => layout.bar_beside,
+            false => 0.,
         };
-        let wish = wish.map(|width| width + layout.padding.across() + bar);
-        self.known[id].wish = Some(wish);
-        wish
+        width + layout.padding.across() + bar
     }
 
-    /// What `id` adds to the widths of the box around it. A part of that box is no width there.
-    fn wish_outside(&mut self, id: usize) -> Wish {
-        let layout = *self.layout(id);
-        let wish = match layout.width {
-            Length::Points(width) => Wish {
-                least: width,
-                most: width,
-            },
-            Length::MaxContent => self.wish(id).map_most(),
-            Length::Auto | Length::Part(_) => self.wish(id),
+    /// What `id` adds to the width of the box around it. A part of that box is no width there.
+    fn wish_outside(&mut self, id: usize, wish: Wish) -> f32 {
+        let boxes = self.boxes;
+        let layout = &boxes[id].layout;
+        let width = match layout.width {
+            Length::Points(width) => width,
+            Length::MaxContent => self.wish(id, Wish::Most),
+            Length::Auto | Length::Part(_) => self.wish(id, wish),
         };
-        let content = wish.most;
         let least = match layout.min_width {
             Length::Points(width) => width,
-            Length::MaxContent => content,
+            Length::MaxContent => match layout.width {
+                Length::Points(width) => width,
+                _ => self.wish(id, Wish::Most),
+            },
             _ => 0.,
         };
         let most = match layout.max_width {
             Length::Points(width) => width,
             _ => f32::INFINITY,
         };
-        wish.map(|width| width.min(most).max(least) + layout.margin.across())
+        let least = least.max(layout.padding.across());
+        width.min(most).max(least) + layout.margin.across()
     }
 
     /// The width that `id` needs in a stack. Its content is not asked if it may be 0 wide.
     fn least_in_stack(&mut self, id: usize) -> f32 {
-        let layout = *self.layout(id);
+        let boxes = self.boxes;
+        let layout = &boxes[id].layout;
         let least = match (layout.width, layout.min_width) {
-            (Length::Points(_), _) | (_, Length::Auto) => return self.wish_outside(id).least,
+            (Length::Points(_), _) | (_, Length::Auto) => {
+                return self.wish_outside(id, Wish::Least);
+            }
             (_, Length::Points(least)) => least,
             _ => 0.,
         };
@@ -517,15 +584,11 @@ impl<'a> Solver<'a> {
     }
 
     /// The same in a row, where the basis is the width if it is in points.
-    fn wish_in_row(&mut self, id: usize) -> Wish {
-        let layout = *self.layout(id);
-        let Length::Points(basis) = layout.basis else {
-            return self.wish_outside(id);
-        };
-        let width = basis.max(layout.padding.across()) + layout.margin.across();
-        Wish {
-            least: width,
-            most: width,
+    fn wish_in_row(&mut self, id: usize, wish: Wish) -> f32 {
+        let layout = self.layout(id);
+        match layout.basis {
+            Length::Points(basis) => basis.max(layout.padding.across()) + layout.margin.across(),
+            _ => self.wish_outside(id, wish),
         }
     }
 
@@ -534,7 +597,7 @@ impl<'a> Solver<'a> {
             Length::Auto => None,
             Length::Points(width) => Some(width),
             Length::Part(part) => Some(part * whole),
-            Length::MaxContent => Some(self.wish(id).most),
+            Length::MaxContent => Some(self.wish(id, Wish::Most)),
         }
     }
 
@@ -546,8 +609,11 @@ impl<'a> Solver<'a> {
             Some(width) => width,
             None if fills => room,
             None => {
-                let wish = self.wish(id);
-                room.max(wish.least).min(wish.most)
+                let most = self.wish(id, Wish::Most);
+                match room < most {
+                    true => room.max(self.wish(id, Wish::Least)).min(most),
+                    false => most,
+                }
             }
         };
         let most = self
@@ -582,7 +648,7 @@ impl<'a> Solver<'a> {
     }
 
     fn flow(&mut self, id: usize, room: Room) -> Rc<Flow> {
-        let known = self.known[id]
+        let known = self.memo.known[id]
             .flows
             .iter()
             .find(|(known, _)| *known == room);
@@ -596,13 +662,16 @@ impl<'a> Solver<'a> {
                 .iter()
                 .map(|it| it.2 + it.3)
                 .fold(0., f32::max);
-            if bottom > flow.height + 0.01 {
+            let padding = self.layout(id).padding;
+            if is_too_long(bottom - padding.top, flow.height - padding.down()) {
                 flow = self.flow_beside(id, room, self.layout(id).bar_beside);
-                self.has_new_bar |= !std::mem::replace(&mut self.has_bar[id], true);
+                if !std::mem::replace(&mut self.memo.known[id].has_bar, true) {
+                    self.memo.new_bars.push(id);
+                }
             }
         }
         let flow = Rc::new(flow);
-        self.known[id].flows.push((room, flow.clone()));
+        self.memo.known[id].flows.push((room, flow.clone()));
         flow
     }
 
@@ -617,7 +686,9 @@ impl<'a> Solver<'a> {
             most: (room.most - layout.padding.down()).max(0.),
             ..room
         };
-        let is_too_wide = layout.bar_below > 0. && self.wish(id).least > room.width + 0.01;
+        let edges = layout.padding.across();
+        let is_too_wide = layout.bar_below > 0.
+            && is_too_long(self.wish(id, Wish::Least) - edges, room.width - edges);
         let below = if is_too_wide { layout.bar_below } else { 0. };
         let inside = Room {
             height: inside.height.map(|height| (height - below).max(0.)),
@@ -627,9 +698,10 @@ impl<'a> Solver<'a> {
         };
         let mut flow = match layout.kind {
             Kind::Leaf => {
-                let height = inside
-                    .height
-                    .unwrap_or_else(|| self.measure.height(id, inside.width));
+                let height = inside.height.unwrap_or_else(|| match layout.is_unheard {
+                    true => 0.,
+                    false => self.measure.height(id, inside.width),
+                });
                 Flow {
                     height,
                     children: Vec::new(),
@@ -639,7 +711,16 @@ impl<'a> Solver<'a> {
             Kind::Row => self.row(id, &layout, inside),
             Kind::Column => self.column(id, &layout, inside),
             Kind::Stack => self.stack(id, inside),
-            Kind::Grid(columns) => self.grid(id, columns, &layout, inside),
+            Kind::Grid(columns) => {
+                // On the web a cell is two columns with a gap between them.
+                let gaps = layout.gap * (2 * columns - 1) as f32;
+                let width = (inside.width - gaps).max(0.) / columns as f32 + layout.gap;
+                self.grid(id, &vec![width; columns], &layout)
+            }
+            Kind::Columns(columns) => {
+                let columns = self.columns_of(id, columns);
+                self.grid(id, &columns, &layout)
+            }
         };
         // Content without a height is nothing to scroll to.
         let below = if flow.height > 0. { below } else { 0. };
@@ -658,23 +739,52 @@ impl<'a> Solver<'a> {
     fn block(&mut self, id: usize, room: Room) -> Flow {
         let mut flow = Flow::default();
         let mut below = 0.;
-        for &child in &self.tree.boxes[id].children {
+        for &child in &self.boxes[id].children {
             let margin = self.layout(child).margin;
             let width = self.width_in(child, room.width, true);
             let inside = self.room_in(child, width, room.height.filter(|_| room.is_sure));
             let height = self.flow(child, inside).height;
             flow.height += met(below, margin.top);
+            let (above, line) = match self.layout(child).is_in_line {
+                true => {
+                    let base = self.baseline(child, inside).unwrap_or(height);
+                    let (above, below) = self.measure.line();
+                    let above = above.max(base);
+                    (above - base, above + below.max(height - base))
+                }
+                false => (0., height),
+            };
             flow.children
-                .push((child, margin.left, flow.height, height, inside));
-            flow.height += height;
+                .push((child, margin.left, flow.height + above, height, inside));
+            flow.height += line;
             below = margin.bottom;
         }
         flow.height += below;
         flow
     }
 
+    /// How far below the top of a box its first letters stand. A box without any has none.
+    fn baseline(&mut self, id: usize, room: Room) -> Option<f32> {
+        let layout = *self.layout(id);
+        let flow = self.flow(id, room);
+        if layout.kind == Kind::Leaf {
+            let width = room.width - layout.padding.across();
+            let height = flow.height - layout.padding.down();
+            let base = self.measure.baseline(id, width, height)?;
+            return Some(layout.padding.top + base);
+        }
+        flow.children
+            .iter()
+            .find_map(|&(child, _, y, height, room)| {
+                let base = self.baseline(child, room);
+                // In a block only letters count, and a button. Else it is the first item, whatever it is.
+                let is_line = layout.kind != Kind::Block || self.layout(child).is_in_line;
+                Some(y + base.or_else(|| is_line.then_some(height))?)
+            })
+    }
+
     fn stack(&mut self, id: usize, room: Room) -> Flow {
-        let children = self.tree.boxes[id].children.as_slice();
+        let children = self.boxes[id].children.as_slice();
         let mut wide = room.width;
         for &child in children {
             wide = wide.max(self.least_in_stack(child));
@@ -725,27 +835,37 @@ impl<'a> Solver<'a> {
         flow
     }
 
-    fn grid(&mut self, id: usize, columns: usize, layout: &Layout, room: Room) -> Flow {
-        // On the web a cell is two columns with a gap between them.
-        let gaps = layout.gap * (2 * columns - 1) as f32;
-        let width = (room.width - gaps).max(0.) / columns as f32 + layout.gap;
+    /// How wide the columns of a grid are for what is in them. The gap in a cell is always there.
+    fn columns_of(&mut self, id: usize, columns: usize) -> Vec<f32> {
+        let boxes = self.boxes;
+        let mut widths = vec![boxes[id].layout.gap; columns];
+        for (index, child) in boxes[id].children.iter().enumerate() {
+            let width = self.wish_outside(*child, Wish::Most);
+            let widest = &mut widths[index % columns];
+            *widest = widest.max(width);
+        }
+        widths
+    }
+
+    fn grid(&mut self, id: usize, columns: &[f32], layout: &Layout) -> Flow {
         let mut flow = Flow::default();
-        for (index, row) in self.tree.boxes[id].children.chunks(columns).enumerate() {
+        for (index, row) in self.boxes[id].children.chunks(columns.len()).enumerate() {
             if index > 0 {
                 flow.height += layout.row_gap;
             }
             let mut high = 0f32;
-            for &child in row {
+            for (&child, &width) in row.iter().zip(columns) {
                 let inside = self.room_in(child, width, None);
                 high = high.max(self.flow(child, inside).height);
             }
-            for (column, &child) in row.iter().enumerate() {
+            let mut x = 0.;
+            for (&child, &width) in row.iter().zip(columns) {
                 let mut inside = self.room_in(child, width, None);
                 inside.height = Some(high);
                 inside.is_sure = true;
                 self.flow(child, inside);
-                let x = column as f32 * (width + layout.gap);
                 flow.children.push((child, x, flow.height, high, inside));
+                x += width + layout.gap;
             }
             flow.height += high;
         }
@@ -753,10 +873,11 @@ impl<'a> Solver<'a> {
     }
 
     fn row(&mut self, id: usize, layout: &Layout, room: Room) -> Flow {
-        let children = self.tree.boxes[id].children.as_slice();
+        let children = self.boxes[id].children.as_slice();
         let whole = room.height.filter(|_| room.is_sure);
         let gaps = layout.gap * children.len().saturating_sub(1) as f32;
         let mut items = Vec::new();
+        let mut asks_words = false;
         for &child in children {
             let own = *self.layout(child);
             let said = self.width(child, own.width, room.width);
@@ -765,20 +886,16 @@ impl<'a> Solver<'a> {
                 basis => self.width(child, basis, room.width),
             };
             let basis = basis
-                .unwrap_or_else(|| self.wish(child).most)
+                .unwrap_or_else(|| self.wish(child, Wish::Most))
                 .max(own.padding.across());
             let most = self
                 .width(child, own.max_width, room.width)
                 .unwrap_or(f32::INFINITY);
-            let least = match self.width(child, own.min_width, room.width) {
-                Some(least) => least,
-                None if own.is_cut => 0.,
-                None => self
-                    .wish(child)
-                    .least
-                    .min(said.unwrap_or(f32::INFINITY))
-                    .min(most),
-            };
+            let least = self.width(child, own.min_width, room.width);
+            // Words are asked only where it counts, as that means to break them.
+            asks_words |= least.is_none() && !own.is_cut && own.basis != Length::Auto;
+            asks_words |= basis > most;
+            let least = least.unwrap_or(0.);
             items.push(Item {
                 id: child,
                 margin: own.margin.across(),
@@ -791,6 +908,20 @@ impl<'a> Solver<'a> {
                 length: basis.min(most).max(least),
                 is_done: false,
             });
+        }
+        let taken: f32 = items.iter().map(|it| it.length + it.margin).sum();
+        if asks_words || taken > room.width - gaps + 1e-3 {
+            for item in &mut items {
+                let own = *self.layout(item.id);
+                if own.min_width != Length::Auto || own.is_cut {
+                    continue;
+                }
+                let said = self.width(item.id, own.width, room.width);
+                item.least = (self.wish(item.id, Wish::Least))
+                    .min(said.unwrap_or(f32::INFINITY))
+                    .min(item.most);
+                item.length = item.length.max(item.least);
+            }
         }
         share(&mut items, room.width - gaps);
         let mut high = 0f32;
@@ -829,7 +960,7 @@ impl<'a> Solver<'a> {
     }
 
     fn column(&mut self, id: usize, layout: &Layout, room: Room) -> Flow {
-        let children = self.tree.boxes[id].children.as_slice();
+        let children = self.boxes[id].children.as_slice();
         let whole = room.height.filter(|_| room.is_sure);
         let gaps = layout.gap * children.len().saturating_sub(1) as f32;
         let mut items = Vec::new();
@@ -919,15 +1050,6 @@ impl<'a> Solver<'a> {
     }
 }
 
-impl Wish {
-    fn map_most(self) -> Self {
-        Self {
-            least: self.most,
-            most: self.most,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -936,11 +1058,10 @@ mod tests {
     struct Words(Vec<usize>);
 
     impl Measure for Words {
-        fn wish(&mut self, leaf: usize) -> Wish {
-            let count = self.0[leaf] as f32;
-            Wish {
-                least: 40.,
-                most: 40. * count,
+        fn wish(&mut self, leaf: usize, wish: Wish) -> f32 {
+            match wish {
+                Wish::Least => 40.,
+                Wish::Most => 40. * self.0[leaf] as f32,
             }
         }
         fn height(&mut self, leaf: usize, width: f32) -> f32 {
@@ -966,7 +1087,7 @@ mod tests {
             self.tree.add(layout, children)
         }
         /// The place of each box as x, y, width and height.
-        fn solve(self, width: f32, height: Option<f32>) -> Vec<[f32; 4]> {
+        fn solve(mut self, width: f32, height: Option<f32>) -> Vec<[f32; 4]> {
             let root = self.words.len() - 1;
             let places = self
                 .tree

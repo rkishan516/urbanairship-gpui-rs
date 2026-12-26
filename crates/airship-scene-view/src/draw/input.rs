@@ -7,7 +7,7 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{
     InputColors, ScrollbarColors, ScrollbarWidth, Select, SelectColors, SelectEvent, SelectOption,
-    TextInput, TextInputEvent, font_features, is_covered,
+    TextInput, TextInputEvent, font_features, is_covered, text_baseline,
 };
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable, Role,
@@ -17,6 +17,7 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::container::inner_ring;
+use super::placed::FirstRow;
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
 use crate::fonts;
 use crate::scene_view::{BEHIND, BEHIND_OPACITY, PressOn, SceneView};
@@ -169,6 +170,22 @@ fn flag(country_code: &str) -> String {
 }
 
 impl SceneView {
+    /// Where the words of a field for one line stand.
+    pub(super) fn row_of_field(&self, input: &TextInputModel, window: &Window) -> Option<FirstRow> {
+        if input.input_type == TextInputType::TextMultiline {
+            return None;
+        }
+        let size = window.text_style().font_size.to_pixels(window.rem_size());
+        let size = size * self.text_scale() as f32;
+        let style = self.text_look(&input.text_appearance).text_size(size);
+        let height = only_row(&style, window);
+        let font = text_style(&style, window).font();
+        Some(FirstRow {
+            height: Some(height.into()),
+            base: text_baseline(&font, size, height, window).into(),
+        })
+    }
+
     pub(super) fn draw_text_input(
         &mut self,
         view: &View,

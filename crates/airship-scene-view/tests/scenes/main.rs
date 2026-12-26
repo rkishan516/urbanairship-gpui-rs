@@ -7,6 +7,7 @@ mod app_focus;
 mod backdrops;
 mod banner;
 mod boxes;
+mod cells;
 mod clock;
 mod controls;
 mod corners;

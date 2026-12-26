@@ -65,14 +65,13 @@ fn a_text_deep_in_boxes_of_automatic_width_is_no_wider_than_the_first(cx: &mut T
     let down = |view| json!({ "type": "scroll_layout", "direction": "vertical", "view": view });
     let words = || red(label(LONG));
     let long_button = merged(button("go", json!({})), json!({ "label": label(LONG) }));
-    // The browser leaves room for a scroll bar of 15 beside a text that is wider than its room.
     let nested = [
         (column(column(column(words()))), 480., 33.6),
         (row(column(words())), 480., 33.6),
         (stack(vec![hugging(column(words()))]), 480., 33.6),
         (column(stack(vec![hugging(words())])), 480., 33.6),
         (column(tap(words())), 480., 33.6),
-        (column(down(column(words()))), 465., 33.6),
+        (column(down(column(words()))), 480., 33.6),
         (column(red(long_button)), 480., 57.6),
     ];
     for (view, wide, high) in nested {
