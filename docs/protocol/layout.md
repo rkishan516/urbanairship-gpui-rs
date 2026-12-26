@@ -326,8 +326,8 @@ Beside its own keys, a predicate sees:
 | `$ai.current.text_input_inference` | absent until the host sends `TextInferenceChanged`, as on web. Then whether the app's model can be used. |
 | `$environment` | `platform`, `dark_mode`, `text_scale`, `layout_direction`, `locale`, `window {size, orientation}`, `conditions` |
 
-State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`, `{"type":
-"set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A value that is set again loses its lifetime here.
+State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
+`{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A value that is set again loses its lifetime here.
 On web a new value without one still went when the old lifetime ended. A trigger runs `on_trigger` each time the state
 comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never fires, and
 after that it fires at the next change also if the state matched all along. What one tap sets and changes again does
