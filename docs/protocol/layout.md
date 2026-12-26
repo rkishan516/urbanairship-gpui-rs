@@ -314,8 +314,8 @@ number of a score, a text field, a web view and a player of YouTube or Vimeo kee
 without a tap of their own. A button that is off, a dropdown, a pager and its dots or bars, a video, and a
 label or a stack leave it to what they are in, which runs after their own tap if they have one. Once the
 form is submitted, a checkbox, radio button, toggle, dropdown, text field and the numbers of a score still
-keep the click, and a toggle layout leaves it. A key and the action of a screen reader run only what has
-the focus.
+keep the click, and a toggle layout leaves it. A press with the left mouse button is no click if another
+mouse button goes up before it ends. A key and the action of a screen reader run only what has the focus.
 
 ## Pagers
 

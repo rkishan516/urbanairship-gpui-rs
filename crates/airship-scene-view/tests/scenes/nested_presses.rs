@@ -1,6 +1,6 @@
 //! What a press does on a control that is inside something that can be tapped.
 
-use gpui::{TestAppContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -284,6 +284,25 @@ fn a_page_of_the_web_keeps_the_press_on_what_stands_for_it(cx: &mut TestAppConte
             scene.click("Around");
             assert_eq!(ran(&mut scene), (true, false), "beside {view} in {outer}");
         }
+    }
+}
+
+/// The other button ends the click of the left one.
+#[gpui::test]
+fn another_mouse_button_does_not_click(cx: &mut TestAppContext) {
+    for other in [MouseButton::Right, MouseButton::Middle] {
+        let layout = nested("label_button", inner_button(json!({})));
+        let mut scene = Scene::settled(cx, full(layout));
+        let none = Modifiers::none();
+        let at = scene.at("inner").center();
+        scene.cx.simulate_mouse_down(at, MouseButton::Left, none);
+        scene.cx.simulate_mouse_down(at, other, none);
+        scene.cx.simulate_mouse_up(at, other, none);
+        assert_eq!(ran(&mut scene), (false, false), "{other:?}");
+        scene.release(at);
+        assert_eq!(ran(&mut scene), (false, false), "{other:?}");
+        scene.click("inner");
+        assert_eq!(ran(&mut scene), (false, true), "{other:?}");
     }
 }
 

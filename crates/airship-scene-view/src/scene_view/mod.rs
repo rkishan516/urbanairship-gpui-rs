@@ -22,7 +22,7 @@ use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
 use gpui::{
     AnyElement, AnyWindowHandle, App, BackgroundExecutor, ClickEvent, Context, FocusHandle,
-    Focusable, IntoElement, MouseDownEvent, Render, Subscription, Task, Window, div,
+    Focusable, IntoElement, MouseButton, MouseDownEvent, Render, Subscription, Task, Window, div,
 };
 
 use clock::Clock;
@@ -366,8 +366,10 @@ impl SceneView {
 
     /// Whether `event` is a click on `node`, and not only on something in it that keeps it.
     pub(crate) fn takes_click(&mut self, node: NodeId, event: &ClickEvent, keeps: bool) -> bool {
-        if matches!(event, ClickEvent::Mouse(_)) {
-            if self.is_click_kept || self.is_kept_inside(node) {
+        if let ClickEvent::Mouse(click) = event {
+            // GPUI also ends the press at the release of another button.
+            let is_left = click.up.button == MouseButton::Left;
+            if !is_left || self.is_click_kept || self.is_kept_inside(node) {
                 return false;
             }
             self.is_click_kept = keeps;
