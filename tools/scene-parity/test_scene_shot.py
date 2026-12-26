@@ -7,6 +7,8 @@ window does not take the keyboard and the pointer is not moved. SCENE_SHOT_BIN n
 scene_shot to use. Without it the example is built with cargo first, into CARGO_TARGET_DIR.
 """
 
+import contextlib
+import ctypes
 import http.server
 import io
 import json
@@ -89,11 +91,11 @@ def colours(picture):
     return {colour for _count, colour in picture.convert("RGB").getcolors(maxcolors=1 << 24)}
 
 
-def serve_slowly(body, seconds):
-    """A server on a free local port that answers every GET with `body` after `seconds`."""
+def serve_slowly(body, hold):
+    """A server on a free local port that answers every GET with `body` when `hold` returns."""
     class Slow(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            time.sleep(seconds)
+            hold()
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(body)))
@@ -147,6 +149,41 @@ def layout(presentation, placement):
         "version": 1, "presentation": {"type": presentation, "default_placement": placement},
         "view": {"type": "container", "items": []},
     }
+
+
+def until(holds, seconds=75):
+    deadline = time.monotonic() + seconds
+    while not holds():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"it did not happen within {seconds} s")
+        time.sleep(0.05)
+
+
+def windows_of(process):
+    """The handles of the visible windows of a program, from the top down."""
+    user32, found = ctypes.windll.user32, []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def each(window, _unused):
+        owner = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(window), ctypes.byref(owner))
+        if owner.value == process.pid and user32.IsWindowVisible(ctypes.c_void_p(window)):
+            found.append(window)
+        return True
+
+    user32.EnumWindows(each, None)
+    return found
+
+
+@contextlib.contextmanager
+def suspended(process):
+    """The program stands still, and its window answers nothing."""
+    ntdll, handle = ctypes.windll.ntdll, ctypes.c_void_p(int(process._handle))
+    ntdll.NtSuspendProcess(handle)
+    try:
+        yield
+    finally:
+        ntdll.NtResumeProcess(handle)
 
 
 class SceneShot(unittest.TestCase):
@@ -251,6 +288,39 @@ class SceneShot(unittest.TestCase):
 
         self.assertEqual(code, 0, err + json.dumps(self.result(self.out / "run")["steps"]))
 
+    @unittest.skipUnless(sys.platform == "win32", "the script is for Windows")
+    def test_another_window_that_does_not_answer_does_not_hold_up_the_tree(self):
+        photo = io.BytesIO()
+        Image.new("RGB", (64, 64), (255, 0, 0)).save(photo, "PNG")
+        other_hangs = threading.Event()
+        server = serve_slowly(photo.getvalue(), lambda: other_hangs.wait(90))
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(other_hangs.set)
+        scene = self.out / "slow-image.json"
+        address = f"http://127.0.0.1:{server.server_port}/red.png"
+        scene.write_text(json.dumps(modal_with_image(address)), encoding="utf-8")
+        flow = self.flow({"op": "wait_for", "what": "scene", "required": True},
+                         {"op": "wait_for", "what": "idle", "timeout_ms": 90000},
+                         {"op": "shot", "name": "open"})
+        waits = self.flow({"op": "wait", "ms": 600000}, name="waits.json")
+
+        process = start("--scene", scene, "--flow", flow, "--out", self.out / "run")
+        self.addCleanup(process.kill)
+        until(lambda: windows_of(process))
+        # Windows puts the later window above the first, so a search from the top meets it first.
+        other = start("--scene", MODAL, "--flow", waits, "--out", self.out / "other")
+        self.addCleanup(other.communicate)
+        self.addCleanup(other.kill)
+        until(lambda: windows_of(other))
+        with suspended(other):
+            other_hangs.set()
+            code, _out, err = finish(process)
+
+        steps = self.result(self.out / "run")["steps"]
+        self.assertEqual(code, 0, err + json.dumps(steps))
+        self.assertLess(steps[-1]["ms"], 8000, steps[-1])
+
     def test_a_tree_of_a_later_moment_than_its_picture_says_so(self):
         flow = self.flow(
             {"op": "wait", "ms": 700},
@@ -274,7 +344,7 @@ class SceneShot(unittest.TestCase):
     def test_the_picture_waits_for_the_images_of_the_scene(self):
         red = io.BytesIO()
         Image.new("RGB", (64, 64), (255, 0, 0)).save(red, "PNG")
-        server = serve_slowly(red.getvalue(), seconds=3)
+        server = serve_slowly(red.getvalue(), lambda: time.sleep(3))
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         scene = self.out / "slow-image.json"

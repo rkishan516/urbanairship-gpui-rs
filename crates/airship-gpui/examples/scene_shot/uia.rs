@@ -27,8 +27,8 @@ struct Limits {
 
 const LIMITS: Limits = Limits {
     start: Duration::from_secs(75),
-    ready: Duration::from_secs(5),
-    answer: Duration::from_secs(25),
+    ready: Duration::from_secs(20),
+    answer: Duration::from_secs(60),
 };
 /// The one that comes with Windows, then PowerShell 7. Windows starts a program from its store, as
 /// PowerShell 7 often is, outside of the job of the program that asks for it. It would outlive a
