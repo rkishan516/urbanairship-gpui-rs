@@ -27,7 +27,8 @@ unicode-bidi = "0.3.18"
 unicode-segmentation = "1.10"
 
 [dev-dependencies]
-gpui = { workspace = true, features = ["test-support"] }
+# `bench-support` lets the tests read the letters that a window painted.
+gpui = { workspace = true, features = ["bench-support", "test-support"] }
 gpui_platform.workspace = true
 tracing-subscriber = "0.3"
 

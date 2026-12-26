@@ -501,7 +501,8 @@ impl TextLayout {
     /// What shows of the row in `area`, as a line of its own. Its glyphs have their places in the
     /// whole text.
     fn line_of(&self, row: &Row, area: Bounds<Pixels>) -> LineLayout {
-        let reach = self.font_size * 4.;
+        // Letters and their marks stand out of their place in the line.
+        let reach = self.font_size * 2.;
         let shown = area.left() - reach..area.right() + reach;
         let to_row = row.indent - row.unwrapped_x;
         let Line { start, part, .. } = &self.lines[row.line];
@@ -515,8 +516,15 @@ impl TextLayout {
             } else {
                 run.glyphs.len()
             };
-            let glyphs = run.glyphs[from..to].iter();
-            let glyphs = glyphs.filter(|glyph| shown.contains(&(glyph.position.x + to_row)));
+            let mut after = line.runs[ix + 1..].iter().flat_map(|run| &run.glyphs);
+            let end = after.next().map_or(line.width, |glyph| glyph.position.x);
+            let shows = |(at, glyph): &(usize, &ShapedGlyph)| {
+                let next = run.glyphs.get(at + 1);
+                let end = next.map_or(end, |glyph| glyph.position.x);
+                glyph.position.x + to_row < shown.end && end + to_row > shown.start
+            };
+            let glyphs = run.glyphs.iter().enumerate().take(to).skip(from);
+            let glyphs = glyphs.filter(shows).map(|(_, glyph)| glyph);
             let glyphs = glyphs.map(|glyph| ShapedGlyph {
                 position: glyph.position - point(row.unwrapped_x, px(0.)),
                 index: start + glyph.index,

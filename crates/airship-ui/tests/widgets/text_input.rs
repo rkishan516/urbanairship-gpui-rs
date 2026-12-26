@@ -966,6 +966,48 @@ fn wrapped_text_from_right_to_left_keeps_its_order_and_takes_clicks() {
     }
 }
 
+/// The ink of the sign is wider than four letters at 20 px.
+#[cfg(windows)]
+#[test]
+fn a_wide_letter_shows_until_its_end_has_left_the_field() {
+    let sign = "\u{1242b}";
+    let mut cx = crate::kerning::directwrite();
+    let (_, input, cx) = form(&mut cx, false);
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.font_family("Segoe UI").text_size(px(20.)), cx);
+        input.set_text(&format!("{sign}{}", "a".repeat(40)), cx);
+    });
+    cx.simulate_keystrokes("home");
+    let ink = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let scene = window.rendered_scene();
+            let letters = scene.monochrome_sprites.iter().map(|it| it.bounds);
+            let mut letters = letters.chain(scene.subpixel_sprites.iter().map(|it| it.bounds));
+            let scale = window.scale_factor();
+            let sign = letters.find(|it| it.size.width.0 > 60. * scale)?;
+            Some([sign.left().0 / scale, sign.right().0 / scale])
+        })
+    };
+    let start = boundary(&input, 0, cx).x.as_f32();
+    let [left, right] = ink(cx).expect("the sign shows at first");
+    assert!(right - left > 85., "{left} to {right}");
+    let mut furthest = 0f32;
+    for _ in 0..40 {
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        let gone = start - boundary(&input, 0, cx).x.as_f32();
+        if right - gone > 1. {
+            furthest = furthest.max(gone);
+            assert!(
+                ink(cx).is_some(),
+                "{gone} px on, its end is {}",
+                right - gone
+            );
+        }
+    }
+    assert!(furthest > 80., "{furthest}");
+}
+
 #[gpui::test]
 fn the_bar_scrolls_the_text_and_leaves_the_caret(cx: &mut TestAppContext) {
     let (input, cx) = full(cx);
