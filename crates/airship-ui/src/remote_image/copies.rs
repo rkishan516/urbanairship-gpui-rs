@@ -4,7 +4,7 @@ use gpui::{Bounds, ContentMask, Pixels, RenderImage, Size, Window, point, px};
 use image::{Frame, Rgba, RgbaImage};
 
 use super::decode::MAX_DECODED_BYTES;
-use crate::round_clip::RoundedRect;
+use crate::round_clip::{RoundedRect, paint_parts};
 
 /// A picture in several sizes, the largest first. Each has half the pixels of the
 /// one before in both directions, as in browsers.
@@ -41,17 +41,17 @@ impl Copies {
         &self.0[best.unwrap_or(0)..]
     }
 
-    /// Paints what is in `shown` of the picture, which takes `placed` as a whole.
+    /// Paints what is in `outline` of the picture, which takes `placed` as a whole.
     pub fn paint(
         &self,
         frame: usize,
         placed: Bounds<Pixels>,
-        shown: RoundedRect,
+        outline: RoundedRect,
         window: &mut Window,
     ) {
-        for part in shown.picture_parts(window.scale_factor()) {
+        paint_parts(outline, placed, window, &mut |part, window| {
             self.paint_part(frame, placed, part, window);
-        }
+        });
     }
 
     fn paint_part(

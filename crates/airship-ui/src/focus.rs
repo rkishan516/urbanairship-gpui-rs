@@ -347,7 +347,7 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
             }
         })
         .on_mouse_down(MouseButton::Left, |_, window, _| {
-            if is_covered() {
+            if is_covered(window) {
                 // The focus stays where it is.
                 window.prevent_default();
             }
@@ -355,7 +355,9 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
         .on_click(move |event, window, cx| {
             // GPUI also ends the press at the release of another button.
             let is_click = match event {
-                ClickEvent::Mouse(click) => click.up.button == MouseButton::Left && !is_covered(),
+                ClickEvent::Mouse(click) => {
+                    click.up.button == MouseButton::Left && !is_covered(window)
+                }
                 _ => true,
             };
             if is_click {

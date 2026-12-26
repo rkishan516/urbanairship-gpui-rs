@@ -109,6 +109,8 @@ pub(super) struct RichTextElement {
     pub(super) raised: Pixels,
     /// The link with the keyboard focus, and its ring.
     pub(super) focused_link: Option<(usize, FocusRing)>,
+    /// Whether the rows cut the ring.
+    pub(super) cuts_ring: bool,
     pub(super) last_layout: LastLayout,
 }
 
@@ -689,15 +691,21 @@ impl Element for RichTextElement {
             // The style sheets of browsers set the ring of a link off by a pixel.
             let gap = px(if ring == FocusRing::Auto { 1. } else { 0. });
             let areas = flow.letter_bounds(source).into_iter();
-            let areas = areas.filter(|(link, _)| *link == focused).map(|(_, area)| {
-                let area = area + origin;
-                let near = area.origin.map(|it| it.round());
-                let far = area.bottom_right().map(|it| it.round());
-                Bounds::from_corners(near, far).dilate(gap)
+            let areas = areas.filter(|(link, _)| *link == focused);
+            let areas = areas.map(|(_, area)| at_whole_pixels(area + origin).dilate(gap));
+            let areas: Vec<_> = areas.collect();
+            // GPUI makes a mask larger instead, and the ring shows behind the last letter.
+            let rows = self.cuts_ring.then(|| ContentMask {
+                bounds: at_whole_pixels(flow.rows_box() + origin),
             });
-            ring.paint_around(&areas.collect::<Vec<_>>(), window);
+            window.with_content_mask(rows, |window| ring.paint_around(&areas, window));
         }
     }
+}
+
+fn at_whole_pixels(area: Bounds<Pixels>) -> Bounds<Pixels> {
+    let far = area.bottom_right().map(|it| it.round());
+    Bounds::from_corners(area.origin.map(|it| it.round()), far)
 }
 
 /// Where the baseline of a line starts, and the line.
@@ -886,6 +894,7 @@ mod tests {
             link_press: None,
             selection: None,
             focused_link: None,
+            cuts_ring: false,
             last_layout: LastLayout::default(),
         };
         // A character is 12 px wide, so the row breaks before "one".

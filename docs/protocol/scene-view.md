@@ -232,8 +232,13 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
   `rgb(16, 16, 16)`, half of it inside the edge. The outer radius of both is `max(corner, 3) + 1`. If the
   control has a border, both lie 1 px further in.
 - The ring of a link lies 1 px further out, around the letters. Rows of a link that are close to each
-  other have one line around all of them.
-- A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes.
+  other have one line around all of them. The box around the rows of the text cuts it, so in a text of
+  one row only its sides toward other words show.
+- The figure of a toggle in the style of a checkbox is as high as the toggle is wide, and the ring goes
+  around both. A checkbox and a radio button keep the ring around their own box.
+- A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes. A
+  click gives a ring only to a checkbox, a radio button and a number of a score.
+- A click beside the controls of a modal takes the focus from them. The next Tab goes to the first one.
 - A scene also opens with a ring if nobody has pressed a mouse button in the window yet. GPUI does not
   tell, so `AirshipLayer` notes the first press. A browser even shows the ring if the last press was on an
   empty place and either nothing had the focus or a key had brought it. Here such a press counts like any
@@ -278,7 +283,7 @@ Gradients and images that let the page through are not named.
 
 | Topic | Here |
 | --- | --- |
-| Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A border and a shadow are not cut while their box lies across the edge of the round container. A box that ends beside a corner gets a round corner of its own that fits inside. Text and the app's own views are not cut. |
+| Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A border and a shadow are not cut while their box lies across the edge of the round container. What a `button_layout`, a `toggle` or a stack holds, and the picture of an image button, stays square over the round border around it and takes presses there, as on the web. Text and the app's own views are not cut. |
 | Percent of an `auto` height | counts as `auto`, except in a `container`, where it means a part of the other items |
 | Pager with an `auto` height | as high as the current page |
 | Generic font names | on Windows the fonts that Edge takes (`sans-serif` is Arial, `monospace` Consolas). Those of macOS and Linux come from documents and are not measured |

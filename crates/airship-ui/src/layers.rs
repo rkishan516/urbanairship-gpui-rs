@@ -3,25 +3,37 @@
 //! GPUI gives a press to all elements under the pointer. A blocking hitbox would keep it from
 //! those below, but also from the elements around, that follow drags and note presses.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use gpui::{
     Bounds, ContentMask, CursorStyle, DispatchPhase, Edges, Hitbox, HitboxBehavior, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, Window, point,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, Window, WindowId, point,
 };
 
-thread_local! {
+/// What is known of the presses in one window.
+#[derive(Default)]
+struct Presses {
     /// The layers of which one has taken the event that is under way.
-    static TAKEN_IN: RefCell<Weak<()>> = const { RefCell::new(Weak::new()) };
-    static LAST_PRESS: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+    taken_in: Weak<()>,
+    last: Option<Point<Pixels>>,
 }
 
-/// Whether the press or the click that is under way is for something that lies over the element
-/// that asks. It is only known in the bubble phase.
+thread_local! {
+    static PRESSES: RefCell<HashMap<WindowId, Presses>> = RefCell::default();
+}
+
+fn presses<R>(window: &Window, with: impl FnOnce(&mut Presses) -> R) -> R {
+    let window = window.window_handle().window_id();
+    PRESSES.with_borrow_mut(|all| with(all.entry(window).or_default()))
+}
+
+/// Whether the press or the click that is under way in `window` is for something that lies over
+/// the element that asks. It is only known in the bubble phase.
 #[doc(hidden)]
-pub fn is_covered() -> bool {
-    TAKEN_IN.with_borrow(|layers| layers.strong_count() > 0)
+pub fn is_covered(window: &Window) -> bool {
+    presses(window, |presses| presses.taken_in.strong_count() > 0)
 }
 
 /// Elements over each other, of which the topmost under the pointer takes a press with the left
@@ -68,20 +80,14 @@ fn without(edges: Edges<Pixels>, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
 
 /// What a layer does with an event of the mouse. The listeners of a frame run from the last
 /// painted to the first, so those in a layer run before the layer, and the layers below after it.
-fn pass(token: &Rc<()>, is_lowest: bool, is_hit: bool) {
-    TAKEN_IN.with_borrow_mut(|taken_in| {
-        if is_lowest {
-            if taken_in.ptr_eq(&Rc::downgrade(token)) {
-                *taken_in = Weak::new();
-            }
-        } else if is_hit && taken_in.strong_count() == 0 {
-            *taken_in = Rc::downgrade(token);
+fn pass(token: &Rc<()>, is_lowest: bool, is_hit: bool, taken_in: &mut Weak<()>) {
+    if is_lowest {
+        if taken_in.ptr_eq(&Rc::downgrade(token)) {
+            *taken_in = Weak::new();
         }
-    });
-}
-
-fn forget() {
-    TAKEN_IN.with_borrow_mut(|taken_in| *taken_in = Weak::new());
+    } else if is_hit && taken_in.strong_count() == 0 {
+        *taken_in = Rc::downgrade(token);
+    }
 }
 
 impl Layer {
@@ -104,31 +110,35 @@ impl Layer {
             .intersect(&window.content_mask())
             .bounds;
         let token = self.token.clone();
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, _, _| {
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
             if event.button != MouseButton::Left {
                 return;
             }
-            match phase {
+            presses(window, |presses| match phase {
                 DispatchPhase::Capture => {
-                    forget();
-                    LAST_PRESS.set(Some(event.position));
+                    presses.taken_in = Weak::new();
+                    presses.last = Some(event.position);
                 }
-                DispatchPhase::Bubble => pass(&token, is_lowest, area.contains(&event.position)),
-            }
+                DispatchPhase::Bubble => {
+                    let is_hit = area.contains(&event.position);
+                    pass(&token, is_lowest, is_hit, &mut presses.taken_in);
+                }
+            });
         });
         let token = self.token.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, _| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
             if event.button != MouseButton::Left {
                 return;
             }
-            match phase {
-                DispatchPhase::Capture => forget(),
+            presses(window, |presses| match phase {
+                DispatchPhase::Capture => presses.taken_in = Weak::new(),
                 DispatchPhase::Bubble => {
                     // A click is only for what is under the press and under the release.
-                    let was_hit = LAST_PRESS.get().is_some_and(|press| area.contains(&press));
-                    pass(&token, is_lowest, was_hit || area.contains(&event.position));
+                    let was_hit = presses.last.is_some_and(|press| area.contains(&press));
+                    let is_hit = was_hit || area.contains(&event.position);
+                    pass(&token, is_lowest, is_hit, &mut presses.taken_in);
                 }
-            }
+            });
         });
     }
 }

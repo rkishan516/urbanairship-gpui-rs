@@ -43,10 +43,10 @@ impl SceneView {
             .left(appearance.shift.x)
             .top(appearance.shift.y)
             .opacity(appearance.opacity)
+            // A press beside the controls takes the focus from them.
+            .track_focus(&self.focus)
             .when(!has_shade, |panel| {
-                panel
-                    .track_focus(&self.focus)
-                    .on_key_down(cx.listener(Self::press_key))
+                panel.on_key_down(cx.listener(Self::press_key))
             });
         let shade = placement.shade_color.as_ref();
         let shade = shade.map(|color| style::hsla(self.state.color(color)));

@@ -423,7 +423,7 @@ impl TextInput {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if is_covered() {
+        if is_covered(window) {
             window.prevent_default();
             return;
         }

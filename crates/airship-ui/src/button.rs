@@ -1,6 +1,6 @@
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, Interactivity, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, RenderOnce, Role, Stateful,
+    App, ClickEvent, Corners, Div, ElementId, FocusHandle, Hsla, InteractiveElement, Interactivity,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, Role, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, div, hsla, prelude::FluentBuilder,
 };
 
@@ -29,11 +29,15 @@ pub struct Button {
     is_stop_when_disabled: bool,
     focus: Option<FocusHandle>,
     focus_ring: FocusRing,
+    is_marked_by_press: bool,
+    has_square_content: bool,
     hover: Option<Restyle>,
     pressed: Option<Restyle>,
     on_click: Option<ClickHandler>,
     on_press: Option<PressHandler>,
     reach: Reach,
+    uncut: Option<Corners<Pixels>>,
+    veil: Option<Hsla>,
 }
 
 impl Button {
@@ -46,11 +50,15 @@ impl Button {
             is_stop_when_disabled: false,
             focus: None,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
+            is_marked_by_press: false,
+            has_square_content: false,
             hover: None,
             pressed: None,
             on_click: None,
             on_press: None,
             reach: Reach::default(),
+            uncut: None,
+            veil: None,
         }
     }
 
@@ -77,6 +85,21 @@ impl Button {
     /// pixels.
     pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
         self.focus_ring = ring.into();
+        self
+    }
+
+    /// The ring also shows when a press brought the focus, as browsers do it for an `<input>`.
+    #[doc(hidden)]
+    pub fn ring_after_press(mut self) -> Self {
+        self.is_marked_by_press = true;
+        self
+    }
+
+    /// What the button holds is as high as the inside of the button is wide. The ring goes around
+    /// both.
+    #[doc(hidden)]
+    pub fn square_content(mut self) -> Self {
+        self.has_square_content = true;
         self
     }
 
@@ -117,6 +140,21 @@ impl Button {
         self
     }
 
+    /// The round corners of the button do not cut what it holds, which has these `corners`. The
+    /// content covers the round border, and a press on it there counts.
+    #[doc(hidden)]
+    pub fn uncut_content(mut self, corners: Option<Corners<Pixels>>) -> Self {
+        self.uncut = corners;
+        self
+    }
+
+    /// Paints `color` over the button, but not over its focus ring.
+    #[doc(hidden)]
+    pub fn veil(mut self, color: Hsla) -> Self {
+        self.veil = Some(color);
+        self
+    }
+
     /// Where the button can be pressed, once it is painted.
     #[doc(hidden)]
     pub fn reach(&self) -> Reach {
@@ -148,15 +186,25 @@ impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let is_stop = !self.disabled || self.is_stop_when_disabled;
         let focus = control_focus(&self.id, self.focus, !is_stop, window, cx);
-        let is_marked = is_stop && shows_focus_ring(&self.id, &focus, window, cx);
+        let is_marked = shows_focus_ring(&self.id, &focus, window, cx)
+            || self.is_marked_by_press && focus.is_focused(window);
+        let is_marked = is_stop && is_marked;
         let ring = is_marked.then_some(self.focus_ring);
         let shown = is_stop.then(|| shown_on_focus(&focus, window)).flatten();
         let reach = self.reach;
+        let clipped = |base| {
+            round_clip(base)
+                .focus_ring(ring)
+                .square_content(self.has_square_content)
+                .reach(reach.clone())
+                .uncut_content(self.uncut)
+                .veil(self.veil)
+        };
         let mut base = self.base.children(shown).on_mouse_down(MouseButton::Left, {
             let reach = reach.clone();
             let on_press = self.on_press;
             move |event, window, cx| {
-                if is_covered() || !reach.contains(event.position) {
+                if is_covered(window) || !reach.contains(event.position) {
                     // The focus stays where it is.
                     window.prevent_default();
                 } else if let Some(on_press) = &on_press {
@@ -169,7 +217,7 @@ impl RenderOnce for Button {
                 base = base.opacity(0.5);
             }
             let base = disable(base, &focus, window).when(is_stop, |base| base.track_focus(&focus));
-            return round_clip(base).focus_ring(ring).reach(reach);
+            return clipped(base);
         }
         let base = base
             .track_focus(&focus)
@@ -190,6 +238,6 @@ impl RenderOnce for Button {
                     }
                 })
             });
-        round_clip(base).focus_ring(ring).reach(reach)
+        clipped(base)
     }
 }

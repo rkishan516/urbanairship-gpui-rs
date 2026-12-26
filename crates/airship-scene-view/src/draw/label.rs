@@ -151,7 +151,8 @@ impl SceneView {
             .min_w_0()
             .letter_spacing(self.letter_spacing(content.appearance))
             .right_to_left(self.is_rtl())
-            .focus_ring(FocusRing::Auto);
+            .focus_ring(FocusRing::Auto)
+            .cut_focus_ring();
         let mut aside = None;
         match words_of {
             WordsOf::Label { alert, drawn } => {
@@ -169,8 +170,14 @@ impl SceneView {
             if self.is_on_pages(node) {
                 words = words.fixed_links();
             }
-            words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {
-                this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
+            let control = self.control_around(node);
+            words = words.links_in_control(control.is_some());
+            words = words.on_link(cx.listener(move |this, link: &SharedString, window, cx| {
+                let event = match control {
+                    Some(control) => SceneEvent::Tapped(control),
+                    None => SceneEvent::LinkTapped(link.to_string()),
+                };
+                this.apply(event, window, cx);
             }));
         }
         let size = self.font_size(content.appearance);
@@ -204,6 +211,16 @@ impl SceneView {
         let end = icon("icon_end", content.icon_end, false);
         let words = start.into_iter().chain([words]).chain(end);
         words.chain(aside).collect()
+    }
+
+    /// The button around `node` that takes the clicks on its links, as in the Web SDK. One that is
+    /// off leaves them alone.
+    fn control_around(&self, node: NodeId) -> Option<NodeId> {
+        let around = self.state.with_parents(node);
+        let mut controls = around
+            .filter(|view| matches!(view.kind, ViewKind::Button(_) | ViewKind::ToggleLayout(_)));
+        let control = controls.find(|view| self.state.is_enabled(view.id))?;
+        Some(control.id)
     }
 
     fn span(&self, run: &Run, content: &LabelContent<'_>) -> TextSpan {

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use airship_layout::model::{Binding, CornerRadius, Icon, Shape, ShapeKind};
 use airship_layout::scene::SceneState;
-use airship_ui::paint_box;
+use airship_ui::{paint_box, paint_cut};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ContentMask, Corners, Div, Edges, ElementId,
     Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Styled, Window,
@@ -33,6 +33,15 @@ pub(super) enum Layer {
         aspect_ratio: f32,
     },
     Glyph(Glyph),
+}
+
+pub(super) fn in_pixels(corners: CornerRadius) -> Corners<Pixels> {
+    Corners {
+        top_left: points(corners.top_left),
+        top_right: points(corners.top_right),
+        bottom_left: points(corners.bottom_left),
+        bottom_right: points(corners.bottom_right),
+    }
 }
 
 /// A layout can ask for any scale.
@@ -150,23 +159,23 @@ impl Layer {
                 }
                 let is_circle = (area.size.width - area.size.height).abs() < px(0.5);
                 let corners = match kind {
-                    ShapeKind::Ellipse if is_circle => Corners::all(short / 2.),
-                    ShapeKind::Ellipse => return ellipse(area, *fill, *outline, window),
-                    ShapeKind::Rectangle => Corners {
-                        top_left: points(corners.top_left),
-                        top_right: points(corners.top_right),
-                        bottom_left: points(corners.bottom_left),
-                        bottom_right: points(corners.bottom_right),
-                    },
+                    ShapeKind::Ellipse if is_circle => Some(Corners::all(short / 2.)),
+                    ShapeKind::Ellipse => None,
+                    ShapeKind::Rectangle => Some(in_pixels(*corners)),
                 };
-                paint_box(
-                    area,
-                    corners,
-                    fill.unwrap_or(transparent_black()),
-                    Edges::all(outline.map_or(px(0.), |outline| outline.width)),
-                    outline.map_or(transparent_black(), |outline| outline.color),
-                    window,
-                );
+                paint_cut(area, window, &mut |window| {
+                    let Some(corners) = corners else {
+                        return ellipse(area, *fill, *outline, window);
+                    };
+                    paint_box(
+                        area,
+                        corners,
+                        fill.unwrap_or(transparent_black()),
+                        Edges::all(outline.map_or(px(0.), |outline| outline.width)),
+                        outline.map_or(transparent_black(), |outline| outline.color),
+                        window,
+                    );
+                });
             }),
         }
     }

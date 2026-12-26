@@ -1,7 +1,7 @@
 //! What the user sees and does with each kind of view.
 
 use airship_layout::environment::LayoutDirection;
-use airship_scene_view::can_display;
+use airship_scene_view::{SceneViewEvent, can_display};
 use gpui::{Hsla, Pixels, TestAppContext, point, px, rgb, size};
 use serde_json::{Value, json};
 
@@ -250,6 +250,76 @@ fn a_link_in_a_label_opens_its_address(cx: &mut TestAppContext) {
     assert_eq!(scene.urls(), ["https://example.com/more"]);
     scene.press("tab enter");
     assert_eq!(scene.urls(), ["https://example.com/more"], "by keyboard");
+}
+
+const LINK: &str = "[Read more](https://example.com/more)";
+
+/// Its words are in the middle, where [`Scene::click`] goes.
+fn link() -> Value {
+    merged(
+        label(LINK),
+        json!({ "text_appearance": { "alignment": "center" } }),
+    )
+}
+
+/// Goes by Tab to the link and presses Enter. The control around it has the same name and comes
+/// first.
+fn enter_link(scene: &mut Scene<'_>) {
+    let stops = (0..6).map(|_| {
+        scene.press("tab");
+        scene.stop()
+    });
+    assert!(stops.filter(|stop| stop == "Read more").nth(1).is_some());
+    scene.press("enter");
+}
+
+/// One that is off leaves the link alone.
+#[gpui::test]
+fn a_link_in_a_button_presses_the_button(cx: &mut TestAppContext) {
+    let layout = |view| json!({ "type": "button_layout", "identifier": "go", "view": view });
+    let words = || button("go", json!({ "label": link() }));
+    for (view, is_on) in [
+        (words(), true),
+        (layout(link()), true),
+        (layout(column(vec![link()])), true),
+        (off(words()), false),
+        (off(layout(link())), false),
+    ] {
+        for by_mouse in [true, false] {
+            let mut cx = cx.clone();
+            let mut scene = Scene::settled(&mut cx, on_the_last_page(column(vec![view.clone()])));
+            scene.take_events();
+            if by_mouse {
+                scene.click("go");
+            } else {
+                enter_link(&mut scene);
+            }
+            let events = scene.take_events();
+            let is_tap = |event: &SceneViewEvent| {
+                matches!(event, SceneViewEvent::Report { report, .. }
+                    if report.event_type() == "in_app_button_tap")
+            };
+            let opens = |event: &SceneViewEvent| matches!(event, SceneViewEvent::OpenUrl(_));
+            let count = |is: &dyn Fn(&SceneViewEvent) -> bool| {
+                events.iter().filter(|event| is(event)).count()
+            };
+            let done = (count(&is_tap), count(&opens));
+            let expected = if is_on { (1, 0) } else { (0, 1) };
+            assert_eq!(done, expected, "by mouse: {by_mouse}, {view}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_link_in_a_toggle_layout_switches_the_toggle(cx: &mut TestAppContext) {
+    let view = json!({ "type": "basic_toggle_layout", "identifier": "news", "view": link() });
+    let mut scene = Scene::settled(cx, asked(view));
+    scene.click(LINK);
+    enter_link(&mut scene);
+    scene.press("enter");
+    assert_eq!(scene.urls(), [""; 0]);
+    scene.hand_in();
+    assert_eq!(scene.answers(), json!({ "news": true }));
 }
 
 #[gpui::test]

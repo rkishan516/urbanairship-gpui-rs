@@ -130,9 +130,11 @@ fn soft_layers(alpha: f32, sigma: Pixels, scale: f32) -> Vec<(Pixels, f32)> {
 }
 
 /// Rows of pixels that together have the shape of the box, for what GPUI cannot make as round.
+/// Those above and below `visible` are left out: a box can be higher than any screen.
 pub(crate) fn rows(
     bounds: Bounds<Pixels>,
     radii: Corners<Pixels>,
+    visible: Bounds<Pixels>,
     scale: f32,
 ) -> Vec<Bounds<Pixels>> {
     let (bounds, _) = on_pixels(bounds, Edges::default(), scale);
@@ -150,10 +152,24 @@ pub(crate) fn rows(
             inset(radii.top_right, row).max(inset(radii.bottom_right, below)),
         ]
     };
+    let row_at = |at: Pixels| f32::from(at - bounds.top()) * scale;
+    let first = row_at(visible.top()).floor() as usize;
+    let last = (row_at(visible.bottom()).ceil() as usize).min(height);
+    let straight = {
+        let above = radii.top_left.max(radii.top_right).ceil() as usize;
+        let below = radii.bottom_left.max(radii.bottom_right).ceil() as usize;
+        above..height.saturating_sub(below)
+    };
     let mut rows = Vec::new();
-    let mut start = 0;
-    for end in 1..=height {
-        if end < height && sides(end) == sides(start) {
+    let mut start = first;
+    let mut end = first;
+    while end < last {
+        end = if straight.contains(&end) {
+            straight.end.min(last)
+        } else {
+            end + 1
+        };
+        if end < last && sides(end) == sides(start) {
             continue;
         }
         let [left, right] = sides(start).map(|inset| px(inset / scale));
@@ -373,16 +389,37 @@ mod tests {
             top_left: px(4.),
             ..Corners::default()
         };
-        let rows = rows(bounds, corners, 1.);
-        let sides: Vec<_> = rows
-            .iter()
-            .map(|it| [it.left(), it.top(), it.right(), it.bottom()].map(f32::from))
-            .collect();
         let expected = [
             [12., 20., 18., 21.],
             [11., 21., 18., 22.],
             [10., 22., 18., 24.],
         ];
-        assert_eq!(sides, expected);
+        assert_eq!(sides(&rows(bounds, corners, bounds, 1.)), expected);
+    }
+
+    fn sides(rows: &[Bounds<Pixels>]) -> Vec<[f32; 4]> {
+        let sides = |it: &Bounds<Pixels>| [it.left(), it.top(), it.right(), it.bottom()];
+        rows.iter().map(|it| sides(it).map(f32::from)).collect()
+    }
+
+    #[test]
+    fn a_box_costs_no_more_rows_than_those_in_sight() {
+        let window = Bounds::new(point(px(0.), px(0.)), size(px(480.), px(640.)));
+        let corners = Corners::all(px(40.));
+        let high = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(1e9)));
+        let shown = sides(&rows(high, corners, window, 1.));
+        assert!(shown.len() < 40, "{}", shown.len());
+        assert_eq!(shown.last(), Some(&[0., 34., 200., 640.]));
+
+        let low = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.)));
+        let part = Bounds::new(point(px(0.), px(70.)), size(px(200.), px(10.)));
+        let whole = sides(&rows(low, corners, low, 1.));
+        let mut inside: Vec<_> = whole
+            .into_iter()
+            .filter(|[_, top, _, bottom]| *top < 80. && *bottom > 70.)
+            .collect();
+        inside[0][1] = 70.;
+        inside.last_mut().unwrap()[3] = 80.;
+        assert_eq!(sides(&rows(low, corners, part, 1.)), inside);
     }
 }

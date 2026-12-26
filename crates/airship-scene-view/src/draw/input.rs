@@ -324,7 +324,7 @@ impl SceneView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event, window, cx| {
-                    if is_covered() {
+                    if is_covered(window) {
                         return;
                     }
                     this.note_press(PressOn::Field);
