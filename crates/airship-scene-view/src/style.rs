@@ -303,6 +303,17 @@ pub(crate) fn pad<E: Styled>(element: E, margin: Margin, is_rtl: bool) -> E {
         .pr(points(right.max(0.)))
 }
 
+/// The room that `margin` keeps clear at each side.
+pub(crate) fn edges(margin: Margin, is_rtl: bool) -> Edges<Pixels> {
+    let (left, right) = left_and_right(margin, is_rtl);
+    Edges {
+        top: points(margin.top.max(0.)),
+        right: points(right.max(0.)),
+        bottom: points(margin.bottom.max(0.)),
+        left: points(left.max(0.)),
+    }
+}
+
 /// The part of `margin` in which the views behind still take presses. As on the web, a margin
 /// belongs to the view along the axes on which its size is a part of the parent.
 pub(crate) fn open_edges(size: Size, margin: Margin, is_rtl: bool) -> Edges<Pixels> {

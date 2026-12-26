@@ -349,3 +349,56 @@ fn a_press_on_the_shade_leaves_the_focus_where_it_is(cx: &mut TestAppContext) {
     scene.press("tab");
     assert_eq!(scene.stop(), "three label");
 }
+
+/// GPUI puts a panel on a whole pixel. The rows in it are counted from where it exactly is.
+#[gpui::test]
+fn the_rows_of_a_modal_begin_at_the_nearest_pixel(cx: &mut TestAppContext) {
+    for (edge, part) in [("top", 0.), ("center", 0.5), ("bottom", 1.)] {
+        for border in [0., 4.] {
+            let placement = json!({
+                "size": { "width": 300, "height": "auto" },
+                "position": { "horizontal": "center", "vertical": edge },
+                "margin": { "top": 8, "bottom": 16 },
+                "border": { "stroke_width": border, "stroke_color": hex("#000000") },
+            });
+            let scene = layout(&modal(placement, json!({}), uneven_rows()));
+            let mut scene = Scene::settled(cx, scene);
+            let window = scene.cx.update(|window, _| window.viewport_size());
+            let free = f32::from(window.height) - 24. - 70.6 - 2. * border;
+            scene.assert_rows_from(None, 8. + free * part + border);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_part_of_the_window_is_exact_in_a_modal(cx: &mut TestAppContext) {
+    let placement = json!({ "size": { "width": "33.3%", "height": "50%" } });
+    let half = |color| sized(json!("50%"), json!("100%"), empty(color));
+    let halves = list("horizontal", vec![half("#FF0000"), half("#00FF00")]);
+    let mut scene = Scene::settled(cx, layout(&modal(placement, json!({}), halves)));
+    scene.resize_window(481., 640.);
+    scene.wait(0.5);
+    scene.cx.update(|window, _| {
+        window.set_scale_factor(1.);
+        window.refresh();
+    });
+    // 160.173 wide, from 160.41 to 320.59 with the middle at 240.5.
+    let red = scene.boxes("shade", 0xff0000)[0];
+    assert_eq!([red[0], red[2]], [160., 81.]);
+}
+
+/// Its rows are higher than the window by less than a pixel, and do not move for that.
+#[gpui::test]
+fn a_modal_that_is_a_bit_too_high_begins_at_the_top(cx: &mut TestAppContext) {
+    let placement = json!({ "size": { "width": 300, "height": "auto" } });
+    let mut scene = Scene::settled(cx, layout(&modal(placement, json!({}), uneven_rows())));
+    scene.resize_window(480., 70.);
+    scene.wait(0.5);
+    scene.cx.update(|window, _| {
+        window.set_scale_factor(1.);
+        window.refresh();
+    });
+    // The first row ends at 20.4, not at 20.1, and the second one at 50.6.
+    let green = scene.boxes("shade", 0x00ff00)[0];
+    assert_eq!([green[1], green[3]], [20., 31.]);
+}

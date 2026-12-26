@@ -130,6 +130,9 @@ If the host renders nothing of the SDK, open a window of your own instead.
 - `airship-scene-view` therefore moves a modal or a banner by 1/256 of a device pixel. An embedded
   scene stays, because the app's boxes around it round as GPUI does. A line of one pixel could show
   between them and a moved scene.
+- GPUI says only at which whole pixel a panel begins. `draw/panel_room.rs` works out where it exactly
+  is from what is around it, and the rows in it are counted from there. Otherwise a row in a panel of
+  243.17 px in the middle of the window lies a pixel beside the one of a browser. (W)
 - A browser starts an inline `svg` on a whole pixel and draws it in its exact size. A path that is
   painted on a canvas starts where the canvas starts, so an icon gets an element that begins where
   the icon does. (W)

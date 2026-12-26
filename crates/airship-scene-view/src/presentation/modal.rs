@@ -2,9 +2,10 @@ use airship_layout::model::{Modal, ModalPlacement};
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
 use airship_ui::{FocusScope, over_pages, shade_over_pages};
-use gpui::{AnyElement, ClickEvent, Context, Role, Window, deferred, div, prelude::*};
+use gpui::{AnyElement, ClickEvent, Context, Role, Window, deferred, div, point, prelude::*};
 
 use super::{Panel, Room};
+use crate::draw::PanelRoom;
 use crate::scene_view::SceneView;
 use crate::style;
 
@@ -23,6 +24,15 @@ impl SceneView {
         let is_rtl = self.state.environment().is_rtl();
         let has_shade = !placement.web.ignore_shade;
         let appearance = self.modal_appearance(has_shade, window, cx);
+        let part = point(
+            style::across(placement.position.horizontal, is_rtl),
+            style::down(placement.position.vertical),
+        );
+        let edges = style::edges(placement.margin, is_rtl);
+        let place = PanelRoom {
+            shift: appearance.shift,
+            ..PanelRoom::in_window(edges, part, window)
+        };
         let panel = Panel {
             size: placement.size,
             border: placement.border.clone(),
@@ -33,6 +43,7 @@ impl SceneView {
                 window: viewport,
                 margin: placement.margin,
             }),
+            place,
         };
         let panel = self
             .draw_panel(panel, window, cx)

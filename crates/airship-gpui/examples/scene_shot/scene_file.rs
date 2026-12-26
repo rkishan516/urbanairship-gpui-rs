@@ -15,18 +15,18 @@ pub struct SceneFile {
     pub shape: Shape,
 }
 
-/// How the file holds its scene. The first two are the shapes of the shared format. The other
-/// two are files that the layout tests keep, and that are drawn all the same.
 /// What a scene file says for the trees.
 #[derive(Default)]
 pub struct Told {
     pub styles: Vec<TextStyle>,
     /// What the dropdowns show while nothing is chosen.
     pub placeholders: Vec<String>,
-    /// The names of the buttons that paint nothing but the shapes of their picture.
-    pub picture_buttons: Vec<String>,
+    /// The buttons with a name, in the order of the file.
+    pub buttons: Vec<ToldButton>,
 }
 
+/// How the file holds its scene. The first two are the shapes of the shared format. The other
+/// two are files that the layout tests keep, and that are drawn all the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     /// `{"display_type": .., "display": ..}`
@@ -37,6 +37,13 @@ pub enum Shape {
     WrappedMessage,
     /// `{"layout": <layout>}`
     WrappedLayout,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToldButton {
+    pub name: String,
+    /// Whether it paints nothing but the shapes of its picture.
+    pub is_picture_only: bool,
 }
 
 impl Shape {
@@ -107,29 +114,38 @@ impl SceneFile {
         Told {
             styles: self.text_styles(dark),
             placeholders: self.dropdown_placeholders(),
-            picture_buttons: self.picture_buttons(),
+            buttons: self.buttons(),
         }
     }
 
-    /// The names of the buttons that are only a stack with shapes, without a box of their own.
-    fn picture_buttons(&self) -> Vec<String> {
-        let mut names = Vec::new();
+    fn buttons(&self) -> Vec<ToldButton> {
+        let mut buttons = Vec::new();
         self.layout.view.walk(&mut |view| {
             let ViewKind::Button(button) = &view.kind else {
                 return;
             };
-            let ButtonContent::Stack { items, .. } = &button.content else {
-                return;
-            };
             let common = &view.common;
-            let has_box = common.border.is_some() || common.background_color.is_some();
-            if !has_box && items.iter().any(|it| matches!(it, StackItem::Shape { .. })) {
-                let localized = common.localized_content_description.as_ref();
-                let plain = common.content_description.as_ref();
-                names.extend(plain.or(localized.map(|it| &it.fallback)).cloned());
-            }
+            let localized = common.localized_content_description.as_ref();
+            let described = common.content_description.as_ref();
+            let described = described.or(localized.map(|it| &it.fallback));
+            let is_shape = |it: &StackItem| matches!(it, StackItem::Shape { .. });
+            // Nobody draws the background of a stack.
+            let (words, is_picture_only) = match &button.content {
+                ButtonContent::Stack { items, .. } => {
+                    (None, common.border.is_none() && items.iter().any(is_shape))
+                }
+                ButtonContent::Label { label } => match &label.kind {
+                    ViewKind::Label(label) => (Some(&label.text), false),
+                    _ => (None, false),
+                },
+                ButtonContent::Image { .. } | ButtonContent::Layout { .. } => (None, false),
+            };
+            buttons.extend(described.or(words).map(|name| ToldButton {
+                name: name.clone(),
+                is_picture_only,
+            }));
         });
-        names
+        buttons
     }
 
     /// The style of each label, in the order of the file: what the file declares, and where it
@@ -315,7 +331,10 @@ mod tests {
             .walk(&mut |view| buttons += usize::from(matches!(view.kind, ViewKind::Button(_))));
 
         assert_eq!(buttons, 5);
-        assert_eq!(file.picture_buttons(), ["plain", "localized"]);
+        let buttons = file.buttons().into_iter();
+        let pictures: Vec<_> = buttons.filter(|it| it.is_picture_only).collect();
+        let names: Vec<_> = pictures.iter().map(|it| it.name.as_str()).collect();
+        assert_eq!(names, ["plain", "localized", "ground"]);
     }
 
     #[test]

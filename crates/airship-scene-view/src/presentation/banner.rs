@@ -8,10 +8,11 @@ use airship_layout::scene::SceneEvent;
 use airship_ui::over_pages;
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Role, Window, canvas, deferred, div, prelude::*, px,
+    MouseUpEvent, Pixels, Point, Role, Window, canvas, deferred, div, point, prelude::*, px,
 };
 
 use super::{Panel, Room, ease};
+use crate::draw::PanelRoom;
 use crate::scene_view::{Phase, PressOn, SceneView};
 use crate::style;
 
@@ -78,6 +79,15 @@ impl SceneView {
         let appearance = self.banner_appearance(home, size, window, cx);
         let drag = self.drag_offset(window, cx);
 
+        let part = point(
+            style::across(placement.position.horizontal, is_rtl),
+            style::down(placement.position.vertical),
+        );
+        let edges = style::edges(placement.margin, is_rtl);
+        let place = PanelRoom {
+            shift: appearance.shift + point(px(0.), drag),
+            ..PanelRoom::in_window(edges, part, window)
+        };
         let panel = Panel {
             size: placement.size,
             border: placement.border.clone(),
@@ -88,6 +98,7 @@ impl SceneView {
                 window: viewport,
                 margin,
             }),
+            place,
         };
         let is_tappable = self.state.is_message_tappable();
         let is_open = matches!(self.phase, Phase::Shown { .. });

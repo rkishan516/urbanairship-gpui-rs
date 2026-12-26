@@ -1,7 +1,13 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use airship_layout::model::{ConstrainedSize, Dimension, EmbeddedPlacement, Presentation};
-use gpui::{AnyElement, Context, Window, div, prelude::*, px, relative};
+use gpui::{
+    AnyElement, Bounds, Context, Point, Window, canvas, div, point, prelude::*, px, relative, size,
+};
 
 use super::{Panel, limit};
+use crate::draw::PanelRoom;
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent};
 
@@ -34,10 +40,24 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let size = placement.size;
+        let stated = placement.size;
         let is_share = takes_height_from_host(placement);
         let is_rtl = self.state.environment().is_rtl();
-        let has_height = size.height != Dimension::Auto;
+        let has_height = stated.height != Dimension::Auto;
+        let share = |dimension| match Extent::new(dimension, true) {
+            Extent::Part(part) => Some(part),
+            Extent::Points(_) | Extent::Hug => None,
+        };
+        // The element says where it is before the scene in it asks.
+        let around = Rc::new(Cell::new(Bounds::default()));
+        let place = PanelRoom {
+            around: around.clone(),
+            margin: style::edges(placement.margin, is_rtl),
+            part: point(0.5, 0.5),
+            shift: Point::default(),
+            share: size(share(placement.size.width), share(placement.size.height)),
+            is_element: true,
+        };
         let panel = Panel {
             size: ConstrainedSize {
                 height: if has_height {
@@ -47,13 +67,14 @@ impl SceneView {
                 },
                 min_height: None,
                 max_height: None,
-                ..size
+                ..stated
             },
             border: placement.border.clone(),
             background: placement.background_color.clone(),
             shadow: None,
             has_height,
             room: None,
+            place,
         };
         let panel = self
             .draw_panel(panel, window, cx)
@@ -71,23 +92,29 @@ impl SceneView {
             .justify_center()
             .mt(style::points(placement.margin.top.max(0.)))
             .mb(style::points(placement.margin.bottom.max(0.)));
-        let mut row = match Extent::new(size.height, true) {
+        let mut row = match Extent::new(stated.height, true) {
             Extent::Points(value) => row.h(px(value)),
             Extent::Part(part) => row.h(relative(part)),
             Extent::Hug => row,
         };
-        row.style().min_size.height = size.min_height.and_then(|it| limit(it, None));
-        row.style().max_size.height = size.max_height.and_then(|it| limit(it, None));
+        row.style().min_size.height = stated.min_height.and_then(|it| limit(it, None));
+        row.style().max_size.height = stated.max_height.and_then(|it| limit(it, None));
         // The track of a grid is what a percentage counts from, also when the height of the
         // track comes from its content. One that grows with the content keeps a scene that is
         // too high at its top margin.
         div()
+            .relative()
             .grid()
             .grid_cols(1)
             .when(is_share, |place| place.grid_rows(1))
             .items_center()
             .size_full()
             .overflow_hidden()
+            .child(
+                canvas(move |bounds, _, _| around.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
             .child(row.child(panel))
             .into_any_element()
     }

@@ -163,3 +163,14 @@ pub fn centered(item: Value) -> Value {
     let middle = json!({ "horizontal": "center", "vertical": "center" });
     merged(item, json!({ "position": middle }))
 }
+
+/// Three rows whose heights are not whole, 70.6 together.
+pub fn uneven_rows() -> Value {
+    let row = |height: f64, color| sized(json!("100%"), json!(height), empty(color));
+    let rows = vec![
+        row(20.4, "#FF0000"),
+        row(30.2, "#00FF00"),
+        row(20., "#0000FF"),
+    ];
+    list("vertical", rows)
+}

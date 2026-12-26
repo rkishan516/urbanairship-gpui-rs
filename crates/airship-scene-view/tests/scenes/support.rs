@@ -507,6 +507,36 @@ impl<'a> Scene<'a> {
         })
     }
 
+    /// Whether each row of [`crate::sample::uneven_rows`] begins and ends at the nearest pixel, if
+    /// the first one begins `top` points below the top of `origin`, or of the window. Asks on
+    /// screens of several scales.
+    pub fn assert_rows_from(&mut self, origin: Option<&'static str>, top: f32) {
+        for scale in [1., 1.25, 1.5, 2.] {
+            self.cx.update(|window, _| {
+                window.set_scale_factor(scale);
+                window.refresh();
+            });
+            self.cx.run_until_parked();
+            let edges = self.cx.update(|window, _| {
+                let quads = window.painted_quads();
+                [0xff0000, 0x00ff00, 0x0000ff].map(|color| {
+                    let mut found = quads.iter().filter(|it| it.background == rgb(color).into());
+                    let bounds = found.next().expect("the row is painted").bounds;
+                    [bounds.top().as_f32(), bounds.bottom().as_f32()]
+                })
+            });
+            let top = top + origin.map_or(0., |it| f32::from(self.at(it).top()));
+            let exact = [[0., 20.4], [20.4, 50.6], [50.6, 70.6]].map(|row| row.map(|it| it + top));
+            for (edge, exact) in edges.concat().into_iter().zip(exact.concat()) {
+                let off = edge - exact * scale;
+                assert!(
+                    off.abs() < 0.51,
+                    "{edge} is {off} off at {scale}: {edges:?}"
+                );
+            }
+        }
+    }
+
     /// What shows of the boxes with this fill, from the top left of `origin`:
     /// left, top, width and height.
     pub fn boxes(&mut self, origin: &'static str, color: u32) -> Vec<[f32; 4]> {

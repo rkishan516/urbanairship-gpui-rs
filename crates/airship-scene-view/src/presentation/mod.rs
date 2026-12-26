@@ -23,7 +23,7 @@ use gpui::{
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::ease;
 
-use crate::draw::{SceneWidth, can_scroll};
+use crate::draw::{PanelRoom, SceneWidth, can_scroll};
 use crate::scene_view::{Phase, PressOn, SceneView};
 use crate::style::{self, Extent, Shrink, Slot};
 
@@ -56,6 +56,7 @@ struct Panel {
     /// The window that it measures itself against. An embedded scene has the
     /// room that the app gives it.
     room: Option<Room>,
+    place: PanelRoom,
 }
 
 /// The window, and what a placement keeps clear of it.
@@ -110,6 +111,24 @@ impl Side {
         }
     }
 
+    /// The same as a part of what is free, because GPUI rounds a length to whole pixels.
+    fn exact(self, extent: Extent) -> Extent {
+        match extent {
+            Extent::Part(part) if self.free() > px(0.) => {
+                Extent::Part(self.part(part) / self.free())
+            }
+            other => self.extent(other),
+        }
+    }
+
+    /// The part of the whole window that this is, if it is not a length of its own.
+    fn share(self, extent: Extent) -> Option<f32> {
+        match extent {
+            Extent::Part(part) => Some(self.part(part) / self.whole),
+            Extent::Points(_) | Extent::Hug => None,
+        }
+    }
+
     /// `length`, unless `least` or `most` says otherwise.
     fn within(self, length: f32, least: Option<Dimension>, most: Option<Dimension>) -> f32 {
         let limit = |it: Option<Dimension>| match self.extent(Extent::new(it?, true)) {
@@ -157,7 +176,7 @@ impl SceneView {
     /// The layout in its box, with the keys that work everywhere in it.
     fn draw_panel(
         &mut self,
-        panel: Panel,
+        mut panel: Panel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> RoundClip<Stateful<Div>> {
@@ -172,11 +191,16 @@ impl SceneView {
             parent.height = Extent::Hug;
         }
         let mut slot = Slot::new(outer, parent);
+        let mut drawn = slot;
         if let Some(room) = panel.room {
-            slot.width = room.across().extent(slot.width);
-            slot.height = room.down().extent(slot.height);
+            let (across, down) = (room.across(), room.down());
+            panel.place.share = gpui::size(across.share(slot.width), down.share(slot.height));
+            drawn.width = across.exact(slot.width);
+            drawn.height = down.exact(slot.height);
+            slot.width = across.extent(slot.width);
+            slot.height = down.extent(slot.height);
         }
-        self.grid_widths.begin(match (slot.width, panel.room) {
+        let scene = match (slot.width, panel.room) {
             (width, Some(room)) => {
                 let across = room.across();
                 let free = f32::from(across.free());
@@ -189,9 +213,10 @@ impl SceneView {
                 SceneWidth::Known((width - border).max(0.))
             }
             (_, None) => SceneWidth::OfHost(window.viewport_size().width.into()),
-        });
+        };
         let corners = panel.border.corners();
         let border_width = panel.border.stroke_width.unwrap_or(0.).max(0.);
+        (self.grid_widths).begin(scene, panel.place, style::points(border_width));
         let mut inside = slot
             .within_wrapper()
             .with_corners(style::inside_border(corners, border_width));
@@ -217,7 +242,7 @@ impl SceneView {
             .relative()
             .flex()
             .flex_col();
-        element = style::round(slot.apply(element), corners).max_w_full();
+        element = style::round(drawn.apply(element), corners).max_w_full();
         // In the Web SDK, content that cannot scroll makes its box higher than the window.
         let outgrows_window = hugs && !scrolls && panel.room.is_some();
         if !outgrows_window {

@@ -163,8 +163,8 @@ fn a_part_of_the_height_gives_way_before_what_scrolls(cx: &mut TestAppContext) {
     assert_eq!(down(cx, items), [[0., 33.5], [639.5, 640.]]);
 }
 
-/// 60 rows of 16.8 are 1007.8 high, as a browser counts in 64ths. The message starts on a whole
-/// pixel here, a tenth higher than in the browser, where the row is 17 high.
+/// 60 rows of 16.8 are 1007.8 high, as a browser counts in 64ths. The message begins a bit
+/// below a whole pixel, which makes this row 17 high.
 #[gpui::test]
 fn a_message_as_high_as_its_texts_grows_past_the_window(cx: &mut TestAppContext) {
     let mut items = vec![hugged(label(&rows(1))); 60];
@@ -175,7 +175,7 @@ fn a_message_as_high_as_its_texts_grows_past_the_window(cx: &mut TestAppContext)
     scene.resize_window(480., 640.);
     scene.wait(0.5);
     let boxes = scene.boxes("panel", RED);
-    assert_eq!(boxes, [[0., 504., 480., 16.5]]);
+    assert_eq!(boxes, [[0., 504., 480., 17.]]);
 }
 
 #[gpui::test]

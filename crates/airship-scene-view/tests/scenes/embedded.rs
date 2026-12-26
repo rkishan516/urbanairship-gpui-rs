@@ -278,3 +278,36 @@ fn a_change_of_theme_reaches_what_shows(cx: &mut TestAppContext) {
     let dark = gpui::Background::from(gpui::rgb(0x101010));
     assert_eq!(scene.background_of("view"), Some(dark));
 }
+
+/// GPUI puts a panel on a whole pixel. The rows in it are counted from where it exactly is.
+#[gpui::test]
+fn the_rows_of_an_embedded_scene_begin_at_the_nearest_pixel(cx: &mut TestAppContext) {
+    for (height, top, bottom) in [(400., 0., 0.), (300., 0., 0.), (300., 16., 8.)] {
+        let mut view = embedded(json!({ "width": "50%", "height": "auto" }), uneven_rows());
+        view["presentation"]["default_placement"]["margin"] =
+            json!({ "top": top, "bottom": bottom });
+        let mut scene = Scene::settled(cx, layout(&view));
+        scene.resize_slot(400., height);
+        scene.cx.run_until_parked();
+        let free = height - top - bottom - 70.6;
+        scene.assert_rows_from(Some("slot"), top + free / 2.);
+    }
+}
+
+/// The boxes of the app around the slot go to the pixel before, and the scene goes with them.
+#[gpui::test]
+fn an_embedded_scene_halfway_between_two_pixels_goes_up_with_its_rows(cx: &mut TestAppContext) {
+    let row = |color| sized(json!("100%"), json!(20), empty(color));
+    let rows = list("vertical", vec![row("#FF0000"), row("#00FF00")]);
+    let size = json!({ "width": "100%", "height": "auto" });
+    let mut scene = Scene::settled(cx, layout(&embedded(size, rows)));
+    scene.resize_slot(300., 101.);
+    scene.cx.update(|window, _| {
+        window.set_scale_factor(1.);
+        window.refresh();
+    });
+    scene.cx.run_until_parked();
+    let rows = [0xff0000, 0x00ff00].map(|color| scene.boxes("slot", color)[0]);
+    assert_eq!(rows, [[0., 30., 300., 20.], [0., 50., 300., 20.]]);
+    assert_eq!(scene.at("panel").top() - scene.at("slot").top(), px(30.));
+}

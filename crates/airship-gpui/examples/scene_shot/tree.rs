@@ -9,11 +9,12 @@
 //! can be compared: the label of a button is part of the button, and a node that only holds
 //! others is in the tree when it paints something.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::args::Viewport;
+use crate::scene_file::ToldButton;
 
 /// The colour of a text of which nothing was painted.
 const NOTHING: [u8; 4] = [0, 0, 0, 0];
@@ -68,13 +69,24 @@ impl UiaDump {
         }
     }
 
-    /// Names the buttons that paint nothing but the shapes of their picture, which the scene file
-    /// knows.
-    pub fn tell_picture_buttons(&mut self, declared: &[String]) {
+    /// Marks the buttons that paint nothing but the shapes of their picture, which the scene file
+    /// knows. Buttons of one name follow each other as in the file. If some of them are not here,
+    /// only a name that all of them share says enough.
+    pub fn tell_buttons(&mut self, declared: &[ToldButton]) {
+        let mut found: HashMap<String, Vec<&mut UiaNode>> = HashMap::new();
         for node in &mut self.nodes {
-            let name = node.name.as_ref();
-            node.is_picture_only =
-                kind_of(node) == Kind::Button && name.is_some_and(|it| declared.contains(it));
+            node.is_picture_only = false;
+            if let (Kind::Button, Some(name)) = (kind_of(node), node.name.clone()) {
+                found.entry(name).or_default().push(node);
+            }
+        }
+        for (name, nodes) in found {
+            let told: Vec<_> = declared.iter().filter(|it| it.name == name).collect();
+            let is_each = told.len() == nodes.len();
+            let is_all = !told.is_empty() && told.iter().all(|it| it.is_picture_only);
+            for (index, node) in nodes.into_iter().enumerate() {
+                node.is_picture_only = is_all || is_each && told[index].is_picture_only;
+            }
         }
     }
 }
@@ -2171,7 +2183,7 @@ mod tests {
             "nothing says that it is a picture"
         );
 
-        dump.tell_picture_buttons(&["Like".into()]);
+        dump.tell_buttons(&[told("Like", true)]);
         let veil = quad(AT, [255, 255, 255, 0x9e], 0.);
         let tree = build(&dump, &[card.clone(), path.clone(), veil], &[]);
         assert_eq!(loose(&tree), ["q0"], "the veil of a button that is off");
@@ -2182,6 +2194,39 @@ mod tests {
             assert_eq!(by_path(&tree, "1")["radius"], Value::Null);
             assert_eq!(loose(&tree), ["q0"], "only the card is a node");
         }
+    }
+
+    fn told(name: &str, is_picture_only: bool) -> ToldButton {
+        ToldButton {
+            name: name.into(),
+            is_picture_only,
+        }
+    }
+
+    #[test]
+    fn a_button_with_the_name_of_a_picture_keeps_its_box() {
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        for x in [2512., 2572.] {
+            let like = node(1, "Button", "Like", [x, 1096., 40., 40.]);
+            dump.nodes.push(like);
+        }
+        let mut pictures = |declared: &[ToldButton]| {
+            dump.tell_buttons(declared);
+            let buttons = &dump.nodes[2..];
+            [buttons[0].is_picture_only, buttons[1].is_picture_only]
+        };
+        let (picture, box_) = (told("Like", true), told("Like", false));
+
+        assert_eq!(pictures(&[picture.clone(), box_.clone()]), [true, false]);
+        assert_eq!(pictures(&[box_.clone(), picture.clone()]), [false, true]);
+        let one_is_hidden = [picture.clone(), box_, picture.clone()];
+        assert_eq!(pictures(&one_is_hidden), [false; 2], "nobody knows which");
+        assert_eq!(
+            pictures(&[picture.clone(), picture.clone(), picture]),
+            [true; 2]
+        );
+        assert_eq!(pictures(&[told("Share", true)]), [false; 2]);
     }
 
     #[test]

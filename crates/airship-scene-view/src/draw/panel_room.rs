@@ -1,0 +1,113 @@
+//! Where the layout of a panel begins, with the part of a pixel that GPUI leaves out.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{Along, Axis, Bounds, Edges, Pixels, Point, Size, Window, point, px};
+
+/// The room that a panel is placed in.
+///
+/// A browser moves each edge to a whole pixel on its own, from where it exactly is. GPUI says only
+/// at which whole pixel the panel begins. Counted from there, a row can land beside its pixel, so
+/// this works out the rest from what is around the panel.
+#[derive(Clone)]
+pub(crate) struct PanelRoom {
+    /// The window, or the element of the host. An element says where it is when it is prepainted.
+    pub around: Rc<Cell<Bounds<Pixels>>>,
+    /// What the panel keeps clear of the edges.
+    pub margin: Edges<Pixels>,
+    /// How the panel divides what it leaves free: 0 has it at the left or the top, 1 at the
+    /// other end.
+    pub part: Point<f32>,
+    /// How far the panel is moved from its place for now.
+    pub shift: Point<Pixels>,
+    /// Which parts of the window or the element the panel takes. GPUI tells only whole pixels.
+    pub share: Size<Option<f32>>,
+    /// Whether `around` is an element, which can be as high as the panel.
+    pub is_element: bool,
+}
+
+/// What GPUI made of the panel, on the screen.
+#[derive(Clone, Copy)]
+pub(crate) struct Drawn {
+    /// Without the line around the panel.
+    pub bounds: Bounds<Pixels>,
+    pub border: Pixels,
+    pub scale: f32,
+}
+
+impl Drawn {
+    /// GPUI makes the lengths of a style whole before the layout, and a half goes toward zero.
+    fn whole(self, length: Pixels) -> f32 {
+        let length = f32::from(length) * self.scale;
+        (length.abs() - 0.5).ceil().copysign(length)
+    }
+
+    fn border(self) -> f32 {
+        match f32::from(self.border) {
+            0. => 0.,
+            _ => self.whole(self.border).max(1.),
+        }
+    }
+}
+
+impl PanelRoom {
+    /// The one of a panel over the window.
+    pub fn in_window(margin: Edges<Pixels>, part: Point<f32>, window: &Window) -> Self {
+        let around = Bounds::new(Point::default(), window.viewport_size());
+        Self {
+            around: Rc::new(Cell::new(around)),
+            margin,
+            part,
+            shift: Point::default(),
+            share: Size::default(),
+            is_element: false,
+        }
+    }
+
+    /// How long the layout in the panel is, if that does not follow from the layout.
+    pub fn length(&self, axis: Axis, drawn: Drawn) -> Option<f32> {
+        let whole = f32::from(self.around.get().size.along(axis));
+        let length = self.share.along(axis)? * whole - 2. * drawn.border() / drawn.scale;
+        // Something else can limit it.
+        let known = f32::from(drawn.bounds.size.along(axis));
+        ((length - known).abs() * drawn.scale < 1.).then_some(length)
+    }
+
+    /// Where the layout in the panel begins, if it is this large.
+    pub fn origin(&self, exact: Size<f32>, drawn: Drawn) -> Point<Pixels> {
+        let start = |axis| self.start(axis, exact.along(axis), drawn);
+        point(start(Axis::Horizontal), start(Axis::Vertical))
+    }
+
+    fn start(&self, axis: Axis, length: f32, drawn: Drawn) -> Pixels {
+        let around = self.around.get();
+        let (near, far) = match axis {
+            Axis::Horizontal => (self.margin.left, self.margin.right),
+            Axis::Vertical => (self.margin.top, self.margin.bottom),
+        };
+        let pixels = |it: Pixels| f32::from(it) * drawn.scale;
+        let length = length * drawn.scale + 2. * drawn.border();
+        let room = pixels(around.size.along(axis)) - drawn.whole(near) - drawn.whole(far);
+        let mut free = room - length;
+        // An element that is as high as the panel is known in whole pixels only, and a panel over
+        // the window is no larger than its room.
+        if free.abs() < 1. && (self.is_element || free < 0.) {
+            free = 0.;
+        }
+        let start = pixels(around.origin.along(axis))
+            + drawn.whole(near)
+            + free * self.part.along(axis)
+            + drawn.whole(self.shift.along(axis))
+            + drawn.border();
+        // A panel that is too large for its element begins elsewhere, at a whole pixel.
+        let known = pixels(drawn.bounds.origin.along(axis));
+        let found = match (start - known).abs() < 0.51 {
+            // Halfway between two pixels, GPUI takes the one before. The views in the panel are
+            // moved by a bit of a pixel, which must not take them to the next one.
+            true => start.min(known + 0.48),
+            false => known,
+        };
+        px(found / drawn.scale)
+    }
+}

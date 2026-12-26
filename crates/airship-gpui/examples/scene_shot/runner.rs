@@ -766,7 +766,7 @@ impl Run {
             })
             .await?;
         dump.tell_placeholders(&self.plan.told.placeholders);
-        dump.tell_picture_buttons(&self.plan.told.picture_buttons);
+        dump.tell_buttons(&self.plan.told.buttons);
         Ok(dump)
     }
 

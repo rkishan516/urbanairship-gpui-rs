@@ -23,6 +23,7 @@ use gpui::{
 
 use super::choice::line_of_page;
 use super::css::{Measure, Place, Sides, Wish, is_too_long};
+use super::panel_room::{self, PanelRoom};
 use super::rows::mask_of;
 use super::web_tree::{Leaf, Told, Ways, WebTree};
 use crate::scene_view::SceneView;
@@ -36,6 +37,8 @@ pub(crate) struct GridWidths {
     /// The same for each view with a layout of its own.
     rooms: HashMap<NodeId, Drawn>,
     scene: SceneWidth,
+    /// Where the panel of the scene is, and how wide the line around it, until its layout takes it.
+    panel: Option<(PanelRoom, Pixels)>,
     current: Option<Current>,
 }
 
@@ -89,8 +92,9 @@ impl GridWidths {
         Self::default()
     }
 
-    pub fn begin(&mut self, scene: SceneWidth) {
+    pub fn begin(&mut self, scene: SceneWidth, panel: PanelRoom, border: Pixels) {
         self.scene = scene;
+        self.panel = Some((panel, border));
     }
 
     pub fn get(&self, node: NodeId) -> Option<f32> {
@@ -614,6 +618,8 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let is_scene = view.id == self.state.layout().view.id;
+        let panel = self.grid_widths.panel.take().filter(|_| is_scene);
         let around = web.root;
         let plan = Rc::new(Plan::new(web));
         if plan.has_lines {
@@ -632,6 +638,7 @@ impl SceneView {
         };
         let mut content = content?;
         content.downcast_mut::<At>()?.outermost = Some(Box::new(Outermost {
+            panel,
             slot: room,
             width,
             content_width: None,
@@ -959,6 +966,8 @@ impl Element for CutCell {
 
 /// The outermost view of a layout, as large as GPUI makes it.
 struct Outermost {
+    /// Where the panel is, if this is the layout of the scene.
+    panel: Option<(PanelRoom, Pixels)>,
     slot: Slot,
     /// How wide it probably gets, for the height that follows from it.
     width: f32,
@@ -1036,7 +1045,19 @@ impl Outermost {
     }
 
     fn lay_out(&self, plan: &Rc<Plan>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let (mut width, height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+        let (mut width, mut height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+        let panel = self.panel.as_ref().map(|(panel, border)| {
+            let drawn = panel_room::Drawn {
+                bounds,
+                border: *border,
+                scale: window.scale_factor(),
+            };
+            (panel, drawn)
+        });
+        if let Some((panel, drawn)) = panel {
+            width = panel.length(Axis::Horizontal, drawn).unwrap_or(width);
+            height = panel.length(Axis::Vertical, drawn).unwrap_or(height);
+        }
         // The bounds are in whole pixels, in which the last word may not fit.
         let pixel = 1. / window.scale_factor();
         if let Some(exact) = self.content_width.filter(|it| (it - width).abs() < pixel) {
@@ -1054,8 +1075,14 @@ impl Outermost {
         if follows_width && (width - self.width).abs() > 0.5 {
             self.draw_again(width, window, cx);
         }
-        let root = plan.root;
-        plan.origins.borrow_mut().insert(root, bounds.origin);
+        let mut origin = bounds.origin;
+        if let Some((panel, drawn)) = panel {
+            let content = plan.place(plan.root).height;
+            let is_content = self.hugs_height() && (content - height).abs() < pixel;
+            let exact = size(width, if is_content { content } else { height });
+            origin = panel.origin(exact, drawn);
+        }
+        plan.origins.borrow_mut().insert(plan.root, origin);
     }
 
     /// Draws once more when the height was for another width.

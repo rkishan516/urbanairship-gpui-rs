@@ -66,6 +66,24 @@ fn a_banner_halfway_between_two_pixels_goes_right(cx: &mut TestAppContext) {
     assert_eq!(scene.at("panel").origin, point(px(300.5), px(10.)));
 }
 
+/// GPUI puts a panel on a whole pixel. The rows in it are counted from where it exactly is.
+#[gpui::test]
+fn the_rows_of_a_banner_begin_at_the_nearest_pixel(cx: &mut TestAppContext) {
+    for edge in ["top", "bottom"] {
+        let mut view = banner(edge, json!({}), uneven_rows());
+        let placement = &mut view["presentation"]["default_placement"];
+        placement["size"]["height"] = json!("auto");
+        placement["margin"] = json!({ "top": 8, "bottom": 8 });
+        let mut scene = Scene::settled(cx, layout(&view));
+        let window = scene.cx.update(|window, _| window.viewport_size());
+        let top = match edge {
+            "top" => 8.,
+            _ => f32::from(window.height) - 8. - 70.6,
+        };
+        scene.assert_rows_from(None, top);
+    }
+}
+
 #[gpui::test]
 fn a_banner_leaves_after_its_time(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
