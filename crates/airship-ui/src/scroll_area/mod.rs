@@ -61,6 +61,7 @@ pub struct ScrollArea {
     ring: FocusRing,
     on_bar: Option<BarHandler>,
     goes_first: bool,
+    is_too_long: Option<Rc<dyn Fn() -> Option<bool>>>,
     child: Option<AnyElement>,
 }
 
@@ -85,6 +86,7 @@ impl ScrollArea {
             ring: FocusRing::None,
             on_bar: None,
             goes_first: false,
+            is_too_long: None,
             child: None,
         }
     }
@@ -129,6 +131,13 @@ impl ScrollArea {
     /// views of the Web SDK do. In a plain web page the field goes first.
     pub fn wheel_before_fields(mut self, goes_first: bool) -> Self {
         self.goes_first = goes_first;
+        self
+    }
+
+    /// Says whether the content is longer than the area, for a layout that knows it better than
+    /// GPUI, which puts edges on whole pixels. It is asked when the area has its place.
+    pub fn is_too_long(mut self, is_too_long: impl Fn() -> Option<bool> + 'static) -> Self {
+        self.is_too_long = Some(Rc::new(is_too_long));
         self
     }
 
@@ -359,8 +368,13 @@ impl Element for ScrollArea {
             .content
             .map(|id| window.layout_bounds(id).size)
             .unwrap_or_default();
+        let told = self
+            .is_too_long
+            .as_ref()
+            .and_then(|is_too_long| is_too_long());
         // A browser has nothing to scroll to in content without an area.
-        let is_too_long = content.along(self.axis) > bounds.size.along(self.axis)
+        let is_too_long = told
+            .unwrap_or_else(|| content.along(self.axis) > bounds.size.along(self.axis))
             && content.along(self.axis.invert()) > px(0.);
         let sizes = Sizes::of(self.width).filter(|_| is_too_long);
         if self.state.has_bar() != sizes.is_some() && !self.is_vertical() {

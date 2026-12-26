@@ -16,13 +16,13 @@ use airship_layout::model::{
 };
 use airship_ui::{Layer, ScrollbarWidth};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Display, Edges, Element,
+    AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, Context, Display, Edges, Element,
     ElementId, GlobalElementId, Hitbox, InspectorElementId, IntoElement, LayoutId, Length, Pixels,
     Point, Position, Size, Style, WeakEntity, Window, point, px, relative, size,
 };
 
 use super::choice::line_of_page;
-use super::css::{Measure, Place, Sides, Wish};
+use super::css::{Measure, Place, Sides, Wish, is_too_long};
 use super::rows::mask_of;
 use super::web_tree::{Leaf, Told, Ways, WebTree};
 use crate::scene_view::SceneView;
@@ -256,6 +256,17 @@ impl Plan {
 
     fn place(&self, id: usize) -> Place {
         self.places.borrow().get(id).copied().unwrap_or_default()
+    }
+
+    /// Whether the content of a scroll layout is longer than the layout.
+    fn scrolls(&self, id: usize, axis: Axis) -> Option<bool> {
+        let web = self.web.borrow();
+        let content = self.place(*web.tree.children(id).first()?);
+        let (area, padding) = (self.place(id), web.tree.layout(id).padding);
+        Some(match axis {
+            Axis::Horizontal => is_too_long(content.width, area.width - padding.across()),
+            Axis::Vertical => is_too_long(content.height, area.height - padding.down()),
+        })
     }
 
     /// The bounds of a box in the window, from where the one around it is.
@@ -514,6 +525,12 @@ impl SceneView {
         (plan.outer_heights.borrow_mut().entry(*around))
             .or_default()
             .clone()
+    }
+
+    /// Says whether the scroll layout that is drawn now has too much content, once it has its place.
+    pub(super) fn scrolls(&self, axis: Axis) -> impl Fn() -> Option<bool> + 'static {
+        let current = self.grid_widths.current.clone();
+        move || (current.as_ref()).and_then(|it| it.plan.scrolls(it.around, axis))
     }
 
     fn lie_in(&mut self, around: usize) {

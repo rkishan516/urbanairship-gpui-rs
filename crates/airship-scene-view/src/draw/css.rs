@@ -244,6 +244,12 @@ impl Memo {
     }
 }
 
+/// Whether a browser gives content of this length a scroll bar in an area of this length. Both
+/// count in whole pixels there.
+pub fn is_too_long(content: f32, area: f32) -> bool {
+    content > area + 0.01 && content.round() > area.round()
+}
+
 /// Boxes in boxes.
 #[derive(Default)]
 pub struct Tree {
@@ -653,7 +659,8 @@ impl<'a> Solver<'a> {
                 .iter()
                 .map(|it| it.2 + it.3)
                 .fold(0., f32::max);
-            if bottom > flow.height + 0.01 {
+            let padding = self.layout(id).padding;
+            if is_too_long(bottom - padding.top, flow.height - padding.down()) {
                 flow = self.flow_beside(id, room, self.layout(id).bar_beside);
                 if !std::mem::replace(&mut self.memo.known[id].has_bar, true) {
                     self.memo.new_bars.push(id);
@@ -676,7 +683,9 @@ impl<'a> Solver<'a> {
             most: (room.most - layout.padding.down()).max(0.),
             ..room
         };
-        let is_too_wide = layout.bar_below > 0. && self.wish(id, Wish::Least) > room.width + 0.01;
+        let edges = layout.padding.across();
+        let is_too_wide = layout.bar_below > 0.
+            && is_too_long(self.wish(id, Wish::Least) - edges, room.width - edges);
         let below = if is_too_wide { layout.bar_below } else { 0. };
         let inside = Room {
             height: inside.height.map(|height| (height - below).max(0.)),

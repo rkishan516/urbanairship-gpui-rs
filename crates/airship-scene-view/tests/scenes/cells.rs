@@ -558,3 +558,42 @@ fn the_words_of_a_low_part_still_break_while_a_row_finds_its_width(cx: &mut Test
     assert_eq!([red[0][0], red[0][2]], [0., 20.]);
     assert_eq!([blue[0][0], blue[0][2]], [20., 100.]);
 }
+
+/// GPUI puts edges on whole pixels, which makes the content here one pixel longer than the area.
+#[gpui::test]
+fn a_scroll_layout_as_long_as_its_content_has_no_bar(cx: &mut TestAppContext) {
+    for (direction, width, height) in [("vertical", 40., 100.3), ("horizontal", 100.3, 40.)] {
+        for at in [10.1, 10.2, 10.3, 10.4, 10.6, 10.8] {
+            let view = red(json!(width), json!(height));
+            let view = list("vertical", vec![view]);
+            let view = json!({ "type": "scroll_layout", "direction": direction, "view": view });
+            let margin = json!({ "margin": { "top": at, "start": at } });
+            let view = stack(vec![at_start(merged(auto(view), margin))]);
+            let scene = cell(json!("auto"), json!("auto"), view);
+            let mut scene = Scene::settled(cx, layout(&scene));
+            assert!(!scene.has("scrollbar"), "{direction} at {at}");
+        }
+    }
+}
+
+#[gpui::test]
+fn content_counts_in_whole_pixels_for_a_bar(cx: &mut TestAppContext) {
+    for (high, content, has_bar) in [
+        (40., 40.4, false),
+        (40., 40.5, true),
+        (40.3, 40.4, false),
+        (40.3, 40.6, true),
+    ] {
+        for (direction, size) in [("vertical", [30., content]), ("horizontal", [content, 30.])] {
+            let view = list("vertical", vec![red(json!(size[0]), json!(size[1]))]);
+            let view = json!({ "type": "scroll_layout", "direction": direction, "view": view });
+            let scene = cell(json!(high), json!(high), view);
+            let mut scene = Scene::settled(cx, layout(&scene));
+            assert_eq!(
+                scene.has("scrollbar"),
+                has_bar,
+                "{direction} {content} in {high}"
+            );
+        }
+    }
+}
