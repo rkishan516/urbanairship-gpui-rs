@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use airship_layout::model::{
     Container, ContainerItem, Dimension, Direction, LinearItem, LinearLayout, Margin, MediaType,
-    Position, ScrollLayout, VerticalPosition, View, ViewKind,
+    Position, ScrollLayout, Size, VerticalPosition, View, ViewKind,
 };
 use airship_ui::{FocusRing, Layers, ScrollArea, ScrollState};
 use gpui::{
@@ -12,6 +12,7 @@ use gpui::{
 
 use super::backdrop::{self, Travel, Way};
 use super::nest::Nest;
+use super::share_row::{Share, ShareRow};
 use super::{Frame, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Shrink, Sides, Slot};
@@ -61,7 +62,8 @@ impl SceneView {
             if gives_height == Some(item.view.id) && slot.is_whole_width() {
                 slot.corners = parent.corners;
             }
-            if !slot.height.is_known() && can_scroll(&item.view) {
+            let hugs_height = !slot.height.is_known();
+            if hugs_height && !inside.height.is_known() && can_scroll(&item.view) {
                 slot.shrink = Shrink::ToRoom;
             }
             let mut open_edges = style::open_edges(item.size, margin, is_rtl);
@@ -77,6 +79,10 @@ impl SceneView {
             let Some(child) = child else { continue };
             let layer = layers.layer(open_edges, !self.is_in_what_is_tapped());
             let mut cell = cell_of(slot, position, margin, follows, is_rtl);
+            if hugs_height && inside.height.is_known() {
+                // What is too high goes past both edges, wherever it is placed.
+                cell = cell.self_center().min_h_full();
+            }
             if is_padded {
                 cell = style::pad(cell, margin, is_rtl);
             }
@@ -160,15 +166,24 @@ impl SceneView {
         let mut items = Vec::new();
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
-            let mut slot = Slot::new(item.size, inside);
+            let mut slot = Slot::new(size_in(linear, item), inside);
             slot.shrink = shrink(slot, &item.view, is_vertical);
-            slot.align = item.position.map(|position| {
-                if is_vertical {
-                    align(style::across(position.horizontal, is_rtl))
+            let part = match slot.width {
+                Extent::Part(part) => Some(part),
+                Extent::Points(_) | Extent::Hug => None,
+            };
+            let mut cell = None;
+            if is_vertical {
+                let across = |it: Position| style::across(it.horizontal, is_rtl);
+                slot.align = item.position.map(across).map(align);
+            } else {
+                let down = item.position.map(|it| align(style::down(it.vertical)));
+                if fits_height(slot, item.margin, inside) {
+                    slot.align = down;
                 } else {
-                    align(style::down(position.vertical))
+                    cell = Some(high_cell(&mut slot, item.margin, down, shares_width));
                 }
-            });
+            }
             if !is_vertical
                 && !slot.height.is_known()
                 && matches!(item.size.height, Dimension::Percent(_))
@@ -192,24 +207,25 @@ impl SceneView {
                 self.draw_item(&item.view, slot, item.margin, window, cx)
             };
             let open_edges = style::open_edges(item.size, item.margin, is_rtl);
-            items.extend(drawn.map(|drawn| (drawn, open_edges)));
+            items.extend(drawn.map(|drawn| (drawn, open_edges, cell, part)));
         }
         if shares_width && is_rtl {
             items.reverse();
         }
 
-        let items = if linear.items.iter().any(|item| can_overlap(item.margin)) {
-            let mut layers = Layers::default();
-            let resets_cursor = !self.is_in_what_is_tapped();
-            let items = items.into_iter();
-            let items = items.map(|(item, open_edges)| {
-                item.into_layer(layers.layer(open_edges, resets_cursor))
-                    .finish()
-            });
-            items.collect()
-        } else {
-            items.into_iter().map(|(item, _)| item.finish()).collect()
-        };
+        let has_layers = linear.items.iter().any(|item| can_overlap(item.margin));
+        let mut layers = Layers::default();
+        let resets_cursor = !self.is_in_what_is_tapped();
+        let items = items.into_iter().map(|(mut item, open_edges, cell, part)| {
+            if has_layers {
+                item = item.into_layer(layers.layer(open_edges, resets_cursor));
+            }
+            if let Some(cell) = cell {
+                item = item.within(cell);
+            }
+            (item.finish(), part)
+        });
+        let items = items.collect();
         self.frame_of_linear(view, linear, slot, items, cx)
     }
 
@@ -218,7 +234,7 @@ impl SceneView {
         view: &View,
         linear: &LinearLayout,
         slot: Slot,
-        items: Vec<AnyElement>,
+        items: Vec<Share>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_vertical = linear.direction == Direction::Vertical;
@@ -244,14 +260,21 @@ impl SceneView {
         let inside = self.inside(view, slot);
         let mut children = self.draw_backdrops(view.id, &linear.backgrounds, inside, cx);
         let is_flex_row = !is_vertical && !shares_width(linear);
-        let layout = if is_flex_row && slot.fits_content() {
-            let mut row = div().min_w_0().min_h_0().children(items);
-            row.style().refine(&layout);
-            children.push(row.into_any_element());
+        let has_part = items.iter().any(|(_, part)| part.is_some());
+        let layout = if is_flex_row && !slot.width.is_known() && has_part {
+            children.push(ShareRow::new(layout.min_h_0(), spacing, items).into_any_element());
             style::one_cell()
         } else {
-            children.extend(items);
-            layout
+            let items = items.into_iter().map(|(item, _)| item);
+            if is_flex_row && slot.fits_content() {
+                let mut row = div().min_w_0().min_h_0().children(items);
+                row.style().refine(&layout);
+                children.push(row.into_any_element());
+                style::one_cell()
+            } else {
+                children.extend(items);
+                layout
+            }
         };
         let mut frame = Frame::column(children);
         frame.layout = style::clip(layout);
@@ -443,6 +466,44 @@ pub(super) fn inner_ring() -> FocusRing {
     }
 }
 
+/// Whether it is known by now that an item in `slot` is no higher than the row it is in.
+fn fits_height(slot: Slot, margin: Margin, row: Slot) -> bool {
+    match (slot.height, row.height) {
+        (Extent::Part(_), _) => true,
+        (Extent::Points(height), Extent::Points(room)) => {
+            px(height) + style::points(margin.top + margin.bottom) <= px(room)
+        }
+        _ => false,
+    }
+}
+
+/// Takes the width of an item in a row over into a cell that is as high as the row. Its one line
+/// is as high as the item if that is higher, so one that is too high shows its top, wherever it
+/// is placed.
+fn high_cell(
+    slot: &mut Slot,
+    margin: Margin,
+    down: Option<AlignSelf>,
+    shares_width: bool,
+) -> StyleRefinement {
+    let cell = StyleRefinement::default().grid().grid_rows_min_content(1);
+    let mut cell = match slot.width {
+        Extent::Part(_) => {
+            let mut around = slot.around(margin);
+            around.height = Extent::Hug;
+            slot.width = slot.width.within_wrapper();
+            slot.shrink = Shrink::ToContent;
+            around.apply(cell.grid_cols(1))
+        }
+        Extent::Points(_) => cell.grid_cols(1).flex_none(),
+        Extent::Hug if shares_width => cell.grid_cols(1),
+        Extent::Hug => cell.grid_cols_min_content(1),
+    };
+    cell.align_self = Some(AlignSelf::Stretch);
+    cell.align_items = Some(down.unwrap_or(AlignSelf::Center));
+    cell
+}
+
 fn align(at: f32) -> AlignSelf {
     match at {
         0. => AlignSelf::FlexStart,
@@ -458,7 +519,18 @@ fn shares_width(linear: &LinearLayout) -> bool {
         && linear
             .items
             .iter()
-            .all(|item| item.size.width == Dimension::Auto)
+            .all(|item| size_in(linear, item).width == Dimension::Auto)
+}
+
+/// The size of an item of `linear`. A grid in a row has no width of its own: it takes what the
+/// others leave.
+fn size_in(linear: &LinearLayout, item: &LinearItem) -> Size {
+    let is_grid = matches!(item.view.kind, ViewKind::Grid(_));
+    let mut size = item.size;
+    if linear.direction != Direction::Vertical && is_grid && size.width == Dimension::Auto {
+        size.width = Dimension::Percent(100.);
+    }
+    size
 }
 
 /// Whether an item with this margin can lie over the one beside it.

@@ -20,6 +20,7 @@ mod nest;
 mod pager;
 mod pager_controller;
 mod rows;
+mod share_row;
 mod squares;
 
 pub(crate) use container::can_scroll;

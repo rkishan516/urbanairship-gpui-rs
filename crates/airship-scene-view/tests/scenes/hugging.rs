@@ -101,3 +101,95 @@ fn margins_and_borders_take_their_part_of_the_room(cx: &mut TestAppContext) {
     let nested = list("vertical", vec![hugging(merged(column, border))]);
     assert_eq!(left_and_width(cx, nested), [26., 438.]);
 }
+
+fn points(width: f32, height: f32, view: Value) -> Value {
+    sized(json!(width), json!(height), view)
+}
+
+/// Three boxes of 40 below each other, the first one red.
+fn tower() -> Value {
+    let colors = ["#FF0000", "#0000FF", "#00FF00"];
+    let boxes = colors.map(|color| points(20., 40., empty(color)));
+    list("vertical", boxes.into())
+}
+
+fn placed(vertical: &str, item: Value) -> Value {
+    let place = json!({ "horizontal": "start", "vertical": vertical });
+    merged(item, json!({ "position": place }))
+}
+
+#[gpui::test]
+fn what_is_too_high_for_a_stack_goes_past_both_of_its_edges(cx: &mut TestAppContext) {
+    for place in ["top", "center", "bottom"] {
+        let low = stack(vec![placed(place, hugging(tower()))]);
+        let low = stack(vec![placed("top", points(100., 100., low))]);
+        assert_eq!(red_box(cx, low), [0., 0., 20., 30.], "{place}");
+        let high = stack(vec![placed(place, hugging(tower()))]);
+        let high = stack(vec![placed("top", points(100., 200., high))]);
+        let top = red_box(cx, high)[1];
+        let expected = [("top", 0.), ("center", 40.), ("bottom", 80.)];
+        assert!(expected.contains(&(place, top)), "{place}: {top}");
+    }
+}
+
+#[gpui::test]
+fn what_is_too_high_for_a_row_shows_its_top(cx: &mut TestAppContext) {
+    let beside = || points(10., 10., empty("#000000"));
+    for items in [vec![hugging(tower())], vec![hugging(tower()), beside()]] {
+        let count = items.len();
+        let row = list("horizontal", items);
+        let row = stack(vec![placed("top", points(100., 100., row))]);
+        assert_eq!(red_box(cx, row)[3], 40., "{count} items");
+    }
+}
+
+#[gpui::test]
+fn a_row_higher_than_the_window_shows_its_top(cx: &mut TestAppContext) {
+    let boxes = ["#FF0000", "#0000FF", "#00FF00"].map(|color| points(20., 300., empty(color)));
+    let tall = || points(50., 900., list("vertical", boxes.to_vec()));
+    for items in [
+        vec![tall()],
+        vec![tall(), points(10., 10., empty("#000000"))],
+    ] {
+        let count = items.len();
+        let row = list("horizontal", items);
+        let column = list("vertical", vec![sized(json!(260), json!("auto"), row)]);
+        let [_, top, _, height] = red_box(cx, column);
+        assert_eq!([top, height], [0., 300.], "{count} items");
+    }
+}
+
+/// As wide as it has to be for the other items to fill the rest.
+#[gpui::test]
+fn a_part_of_a_row_of_automatic_width_is_a_part_of_what_it_needs(cx: &mut TestAppContext) {
+    let part = |width: &str| sized(json!(width), json!(20), red(empty("#FF0000")));
+    let row = |items| list("vertical", vec![hugging(list("horizontal", items))]);
+    let fixed = || points(60., 20., empty("#0000FF"));
+    let cases = [
+        // 60 / (1 - 0.5) = 120
+        (vec![fixed(), part("50%")], [240., 60.]),
+        (vec![part("50%"), fixed()], [180., 60.]),
+        (vec![fixed(), part("100%")], [60., 420.]),
+    ];
+    for (items, expected) in cases {
+        let said = json!(items).to_string();
+        assert_eq!(left_and_width(cx, row(items)), expected, "{said}");
+    }
+}
+
+#[gpui::test]
+fn a_grid_in_a_row_takes_the_room_that_the_others_leave(cx: &mut TestAppContext) {
+    let grid = json!({
+        "type": "grid_layout",
+        "identifier": "grid",
+        "config": { "columns": { "type": "fixed", "count": 2 } },
+        "items": [merged(points(20., 20., empty("#00FF00")), json!({ "identifier": "one" }))],
+    });
+    let row = |items| column(vec![list("horizontal", items)]);
+    let beside = |view| row(vec![hugging(red(grid.clone())), view]);
+    let fixed = beside(points(40., 20., empty("#0000FF")));
+    assert_eq!(red_box(cx, fixed), [0., 0., 440., 20.]);
+    // Ten letters of 8.4.
+    let words = beside(hugging(label("Some words")));
+    assert_eq!(red_box(cx, words), [0., 0., 396., 20.]);
+}
