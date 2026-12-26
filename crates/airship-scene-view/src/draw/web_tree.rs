@@ -540,12 +540,17 @@ fn within(view: &View) -> Option<&View> {
     }
 }
 
+/// Whether the web makes a button of a view, which has a width of its own.
+fn is_button(view: &View) -> bool {
+    matches!(view.kind, ViewKind::Button(_) | ViewKind::ToggleLayout(_))
+}
+
 /// Whether a view is a grid, or says nothing about the layout of one. A button has a width of its
 /// own, which its margins do not make smaller.
 fn holds_grid(view: &View) -> bool {
     match view.kind {
         ViewKind::Grid(_) => true,
-        ViewKind::Button(_) | ViewKind::ToggleLayout(_) => false,
+        _ if is_button(view) => false,
         _ => within(view).is_some_and(holds_grid),
     }
 }
@@ -708,7 +713,7 @@ impl<'a> Builder<'a> {
             ViewKind::ScrollLayout(it) => self.scroll_across(view, it, told),
             _ => match within(view) {
                 Some(content) if self.shown(content) => {
-                    let is_button = matches!(view.kind, ViewKind::Button(_));
+                    let is_button = is_button(view);
                     let inside = Told {
                         is_width_around_known: told.is_width_around_known
                             && !(is_button && told.width == Dimension::Auto),
@@ -1479,7 +1484,7 @@ impl<'a> Builder<'a> {
             }
             _ => match within(view) {
                 Some(content) => {
-                    let is_button = matches!(view.kind, ViewKind::Button(_));
+                    let is_button = is_button(view);
                     self.least(content, is_free && !is_button)
                 }
                 None => Least::Any,

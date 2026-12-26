@@ -196,6 +196,26 @@ fn a_grid_in_a_button_is_as_wide_as_the_column_whatever_the_margin(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_grid_in_a_toggle_takes_the_whole_width(cx: &mut TestAppContext) {
+    let toggle = json!({
+        "type": "basic_toggle_layout",
+        "identifier": "toggle",
+        "on_toggle_on": {},
+        "on_toggle_off": {},
+        "view": {
+            "type": "grid_layout",
+            "identifier": "grid",
+            "config": { "columns": { "type": "fixed", "count": 2 } },
+            "items": [red(json!(20), json!(10))],
+            "background_color": hex("#0000FF"),
+        },
+    });
+    let row = list("horizontal", vec![auto(toggle)]);
+    let [_, blue] = seen(cx, cell(json!("100%"), json!("auto"), row));
+    assert_eq!(blue, [[0., 0., 300., 10.]]);
+}
+
+#[gpui::test]
 fn a_part_beside_an_item_without_a_size_is_still_there(cx: &mut TestAppContext) {
     let gone = || auto(empty("#00FF00"));
     let row = list(
