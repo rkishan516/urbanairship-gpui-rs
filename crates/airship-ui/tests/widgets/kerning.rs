@@ -173,6 +173,52 @@ fn the_rows_of_a_field_are_as_wide_as_in_a_browser() {
     }
 }
 
+/// Edge has room for one letter more from these widths on, and one px less is too narrow for it.
+#[test]
+fn an_ellipsis_gets_no_letter_spacing() {
+    let mut cx = directwrite();
+    for (spacing, width, wanted) in [(0., 48., 4), (12., 56., 2), (12., 76., 3)] {
+        let left = letters_before_ellipsis(&mut cx, "nnnnnnnn", spacing, width);
+        assert_eq!(left, wanted, "{spacing} {width}");
+        let left = letters_before_ellipsis(&mut cx, "nnnnnnnn", spacing, width - 1.);
+        assert_eq!(left, wanted - 1, "{spacing} {width}");
+    }
+    // Letters that are joined get none either, so the whole row is as without it.
+    for width in 24..90 {
+        let mut left =
+            |spacing| letters_before_ellipsis(&mut cx, "سسسسسسسسسسسس", spacing, width as f32);
+        assert_eq!(left(12.), left(0.), "{width}");
+    }
+    cx.quit();
+}
+
+/// How many letters are left of a text that is cut to one row.
+fn letters_before_ellipsis(
+    cx: &mut TestAppContext,
+    text: &'static str,
+    spacing: f32,
+    width: f32,
+) -> usize {
+    let drawn = DrawnText::default();
+    let shown = drawn.clone();
+    crate::stage(
+        cx,
+        |_, _| (text, spacing, width, shown),
+        |(text, spacing, width, shown), _, _| {
+            let text = RichText::new("text", [TextSpan::new(*text, SpanStyle::default())])
+                .letter_spacing(px(*spacing))
+                .max_lines(1)
+                .track_text(shown);
+            let area = div().font_family("Times New Roman").text_size(px(16.));
+            area.w(px(*width)).child(text).into_any_element()
+        },
+    );
+    let under = |x: i32| drawn.place_at(point(px(x as f32 + 0.5), px(5.)))?.under;
+    let mut letters: Vec<_> = (0..100).filter_map(under).collect();
+    letters.dedup();
+    letters.len()
+}
+
 /// The rows of the prose in a box of this width.
 fn rows(cx: &mut TestAppContext, width: f32) -> Vec<&'static str> {
     let text = Text {

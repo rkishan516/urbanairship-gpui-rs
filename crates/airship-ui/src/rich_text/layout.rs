@@ -652,6 +652,10 @@ impl Source {
                 len: ELLIPSIS.len(),
                 ..run.style.clone()
             };
+            let run = &Run {
+                letter_spacing: px(0.),
+                ..run.clone()
+            };
             let mut ellipsis = shape_segment(ELLIPSIS.into(), None, run, &[style], x, &[], window);
             let room = ellipsis.line.width();
             let fits = width.is_none_or(|width| x + room <= width + TOLERANCE);
