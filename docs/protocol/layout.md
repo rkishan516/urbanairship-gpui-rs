@@ -138,6 +138,7 @@ The Web SDK places an embedded scene by these rules, measured in 2.25.2:
   Web hands a text on to CSS, so `"10px"` is 10 points, while `"10"` has no unit and counts as `"auto"`.
   So does each other text that is no length, and a length below 0. As a limit it sets none.
   The units are `px`, `in`, `cm`, `mm`, `pt`, `pc` and `Q`, in capitals or not, with 96 points to the inch.
+  Units that depend on a font or a window, such as `2em` and `10vw`, count as `"auto"` here. Web follows them.
 - Position: `horizontal` is `start`, `center`, `end`; `vertical` is `top`, `center`, `bottom`.
 - Margin: `top`, `bottom`, `start`, `end`.
 - Colour: `{"default": {"type": "hex", "hex": "#112233", "alpha": 1}, "selectors": [{"dark_mode": true, "color": {..}}]}`,
@@ -777,6 +778,8 @@ iOS has no default duration and a black modal. Media in a card reaches both side
   as a view this version cannot show, so that no layout can use up the stack. Web has no such limit and
   shows columns that are 33 deep. Here 32 views in each other take up to 809 KB in a debug build, and the main
   thread of Windows has 1 MB. The deepest sample has 18 views on top of each other. The views around an async view count for its content too.
+- A page identifier can be a number. One beyond 2^53 is reported with all its digits. Web rounds it.
+- Text is drawn in any size. Edge draws none larger than 10000 px.
 - Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one:
   - A form goes out once, also when two different buttons submit it while it is being checked. Web
     sends the same result twice.
