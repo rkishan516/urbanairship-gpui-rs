@@ -50,7 +50,8 @@ pub(crate) fn break_points(line: &str) -> Vec<usize> {
         } else {
             by_unicode.peek() == Some(&at) || breaks_in_newer_rules(before, last, next, &line[at..])
         };
-        if is_break && (last.is_whitespace() || !is_dependent_mark(next)) {
+        let is_after_blank = last.is_whitespace() || last == '\u{200b}';
+        if is_break && (is_after_blank || !is_dependent_mark(next)) {
             found.push(at);
         }
         before = Some(last);
@@ -185,6 +186,7 @@ mod tests {
             "a|\u{2014}|b |c |\u{2013} |d\u{2013}|e",
             "won\u{ad}|der\u{ad}|ful",
             "one\u{200b}|two",
+            "ab\u{200b}|\u{301}cd |ab\u{200b}|\u{200d}cd |טוב\u{200b}|\u{5b8}ב",
             "wait\u{2026}|what",
             "a\u{2010}|b |a\u{2011}b |a\u{a0}b",
             "é-|è |é/|è |é?|è",
