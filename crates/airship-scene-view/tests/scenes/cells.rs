@@ -196,6 +196,28 @@ fn a_grid_in_a_button_is_as_wide_as_the_column_whatever_the_margin(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_part_beside_an_item_without_a_size_is_still_there(cx: &mut TestAppContext) {
+    let gone = || auto(empty("#00FF00"));
+    let row = list(
+        "horizontal",
+        vec![
+            gone(),
+            sized(
+                json!("50%"),
+                json!("auto"),
+                stack(vec![centered(red(json!(40), json!(10)))]),
+            ),
+        ],
+    );
+    let row = list("horizontal", vec![auto(row), blue(json!(20), json!(17))]);
+    let [red, blue] = seen(cx, cell(json!("100%"), json!("auto"), row));
+    assert_eq!(
+        (red, blue),
+        (vec![[0., 3.5, 20., 10.]], vec![[40., 0., 20., 17.]])
+    );
+}
+
+#[gpui::test]
 fn a_pager_leaves_room_for_what_is_below_it(cx: &mut TestAppContext) {
     let page = json!({ "identifier": "one", "view": empty("#FF0000") });
     let pager = json!({ "type": "pager", "items": [page] });

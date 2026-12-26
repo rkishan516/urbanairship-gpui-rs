@@ -377,6 +377,10 @@ impl Script {
                         rest += places[*item].height.round() + margin.down();
                     }
                 }
+                // The web takes a width of nothing for one that it has not measured.
+                if rest <= 0. {
+                    return false;
+                }
                 let whole = rest / (1. - parts);
                 let own = tree.layout_mut(*around);
                 own.shrink = 0.;
