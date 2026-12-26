@@ -23,20 +23,31 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   `stopping_views_in(environment, seed)` lists any. `stopping_views()` does not know the window, on which it
   can depend what is hidden. Leave the place of the others empty and show the rest, as web does. Empty
   stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`,
-  and a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message.
-  Web shows nothing of it if a label has no `text` or `text_appearance`, media no `url`, a `text_input`
-  no `text_appearance`, or an item of a layout no `view`. A label counts as it is after its
-  `view_overrides`: an override can give it the `text` or `text_appearance` that it lacks. Once no
-  override does so any more, the message is taken away like one that comes to an unreadable view.
-  A `score` needs both of its `bindings`, and a `text_appearance` in `unselected` if it has numbers.
-  Without the one in `selected` web takes the message away when a number is picked. Here it stays.
-- Such a view does no harm while it is hidden, or on a page behind the next one, because web builds only
-  what is switched on and only the page that shows and the next. Three things stop the message all the
-  same, as web looks through the whole scene for pictures first: an image whose `url` is no text or missing,
-  an `image_button` without an `image` or with a `url` in it that is no text, an item without `view`. What
-  else is wrong with a hidden button, such as its colour, stops nothing. When the user gets to the view
-  after all, web takes the whole message away at once and sends no `in_app_resolution`, not even if the
-  same tap dismisses it. Ask `SceneState::is_broken` after each event and do the same. The scene view does.
+  and a `pager_indicator` without `bindings`, or without `selected` or `unselected` in them, outside of a
+  pager controller. Any other stops the message. A label counts as it is after its `view_overrides`: an
+  override can give it the `text` or `text_appearance` that it lacks. Once no override does so any more,
+  the message is taken away like one that comes to an unreadable view. A `score` needs both of its
+  `bindings`, and a `text_appearance` in `unselected` if it has numbers. Without the one in `selected` web
+  takes the message away when a number is picked. Here it stays.
+- When a missing part stops the message depends on when web reads it. Null counts as missing, except where
+  the first row says otherwise.
+
+  | Missing | Web shows nothing |
+  | --- | --- |
+  | `items` of a `container` or `linear_layout`, and the `view` or `size` of an item in it; the `view` of an item of a `grid_layout` or `pager`; the `image` of an `image_button`; the `url` of an image in `media`. Also `items` or the one `view` of any other layout, controller or stack, if it is null | at all, wherever the view is, because web looks through the whole scene for pictures first |
+  | `style` of a `checkbox`, `radio_input` or `toggle`; `items` of a `grid_layout`, and `columns` in its `config`; the `view` of its `header` or `footer` | once it builds what the view is in, even if the view is hidden |
+  | the `view` of a layout or controller that has one; `items` of a `pager` or a stack; `text` or `text_appearance` of a `label`; `label` of a `label_button`; `text_appearance` of a `text_input` or `dropdown_input`; `options` of a `dropdown_input`; `position` of an item of a `container`; `reporting_value` of a `radio_input`, a `radio_input_toggle_layout` or a `score_toggle_layout`; `type` or `toggle_colors` in the `style` of a `toggle`; `style` of a `score`; `source` or `style` of a `story_indicator`; `request` or `placeholder` of an `async_view_controller`; `shape` of a shape in a stack; `bindings` of a `pager_indicator` in a pager controller | once it builds the view |
+
+  The first row also holds for a wrong kind: `items` that is no list, an item or a `view` that is no object,
+  an item of a stack that is null, and a `url` of an `image_button` that is no text. Web builds only what is
+  switched on, and only the page that shows and the next. So a part of the last row does no harm while the
+  view is hidden or on a page behind the next one, and one of the second while it is on such a page or in
+  something hidden. `Unsupported::stops_unseen` and `stops_hidden` name the first two rows, and
+  `crates/airship-layout/tests/fixtures/needed_keys.json` holds the cases. What else is wrong with a hidden
+  button, such as its colour, stops nothing.
+- When the user gets to such a view after all, web takes the whole message away at once and sends no
+  `in_app_resolution`, not even if the same tap dismisses it. Ask `SceneState::is_broken` after each event
+  and do the same. The scene view does.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
@@ -235,9 +246,10 @@ A value of a wrong kind is read as web reads it:
 
 | Value | Read as |
 | --- | --- |
-| a `hex` or an `alpha` that is none, such as `"red"` | black. A bar of a `story_indicator` stays unpainted. |
+| a `hex` or an `alpha` that is none, such as `"red"`, or a `hex` with `0x` for one of its colours | black. A bar of a `story_indicator` stays unpainted. |
 | `alpha` as a text, `"0.5"` or `"50%"` | that number |
 | `width` or `height` that is no size, or a `size` that is no object | `"auto"` |
+| a length above 33,554,428, such as `1e39` | 33,554,428, the longest that Edge has |
 | `position` of a banner without a word that is known | `start` and `top`, each on its own |
 | `position` of a modal: absent, or an unknown word | the centre, or `start` and `top` |
 | `submit` of a form: `""`, `false` or `0`, or anything else | a child form, or a form that reports by itself |
@@ -250,14 +262,19 @@ The other way round, this shows many broken scenes of which web shows nothing. E
 
 - A colour whose `default` is missing or no object, or whose `hex` is no text, in a label, a shadow or a
   border. The part looks as it does without a colour, and the shadow is left out.
-- An item of a list that is null or no object, such as a view, a shape or a country of a phone number, an
-  item of a `container` without a `size`, or `items` that is no list. What cannot be read is left out.
+- A `default` of a colour or a palette entry without a `hex`, or `selectors` of a colour that are no list.
+  Web fails only when it draws the part and comes to what is wrong, so it depends on the window, the state
+  and the overrides of the moment.
+- An override that gives a label a `text` that is no text, such as `5`, `false` or an object. The label
+  keeps the text that it had.
+- An item of a list that is null or no object, such as a shape or a country of a phone number. What cannot
+  be read is left out.
 - The options of a dropdown as a bare list, which Android reads too.
 - A gesture, a behaviour, a predicate or a value matcher that is unknown.
 - `selectors`, `view_overrides` or `shapes` of a wrong kind, and a radio button whose `bindings` are empty.
 
-Of 1150 varied scenes that `tests/fixtures/web_outcomes.json` samples, web showed 646, and so does this. It
-also shows 127 of the 504 others.
+`tests/fixtures/web_outcomes.json` holds 1001 varied scenes. Web shows 726 of them, and so does this. It also
+shows 24 of the 275 others.
 
 ## State and predicates
 
@@ -640,7 +657,7 @@ scheme shows as text, and one without words shows nothing. `markdown.appearance`
 and highlights (`highlight`). A link without a colour is #0000EE, and #FF0000 while it is pressed, and
 only `styles` gives it a line. iOS draws a highlight without a colour in rgb(255, 214, 10) at 30
 percent. A style colour names an entry of `references.colors`; an unknown name keeps the label's colour. A tab
-before the text of a line counts as four spaces.
+at the start of a line counts as four spaces. One after a space there does too, one after a word does not.
 
 An address is read up to 4096 bytes, with its title. A longer one is no link. At most 32 marks can
 be open at once, not counting emphasis; the oldest then becomes text.
