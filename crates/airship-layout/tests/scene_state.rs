@@ -256,6 +256,64 @@ fn with_triggers(mut view: Value, triggers: Vec<Value>) -> Stage {
     Stage::waiting(with_state(view))
 }
 
+/// Played on Web SDK 2.25.2.
+#[test]
+fn a_trigger_runs_its_outcomes_or_else_its_state_actions() {
+    let sets = |value: i32| json!([{ "type": "set", "key": "x", "value": value }]);
+    for (on_trigger, told, x) in [
+        (
+            json!({ "outcomes": [action("a")] }),
+            &["a"][..],
+            json!(null),
+        ),
+        (
+            json!({ "outcomes": [{ "type": "dismiss" }] }),
+            &["dismiss"],
+            json!(null),
+        ),
+        (json!({ "state_actions": sets(1) }), &[], json!(1)),
+        (
+            json!({ "outcomes": [set("x", 2)], "state_actions": sets(1) }),
+            &[],
+            json!(2),
+        ),
+        (
+            json!({ "outcomes": [], "state_actions": sets(1) }),
+            &[],
+            json!(null),
+        ),
+        (json!({ "button_click": ["dismiss"] }), &[], json!(null)),
+        (
+            json!({ "behaviors": ["dismiss"], "state_actions": sets(1) }),
+            &[],
+            json!(1),
+        ),
+        (json!({ "actions": { "a": 1 } }), &[], json!(null)),
+        (
+            json!({ "actions": [{ "a": 1 }], "state_actions": sets(1) }),
+            &[],
+            json!(1),
+        ),
+    ] {
+        let mut go = setter("go", "step", json!(1));
+        go["state_triggers"] = json!([{
+            "identifier": "t",
+            "trigger_when_state_matches": key_equals("step", json!(1)),
+            "on_trigger": on_trigger,
+        }]);
+        let mut stage = Stage::new(with_state(go));
+        stage.tap("go");
+        let found = take_told(&mut stage);
+        let found: Vec<&str> = found
+            .iter()
+            .map(String::as_str)
+            .filter(|it| !it.contains("in_app"))
+            .collect();
+        assert_eq!(found, told, "{on_trigger}");
+        assert_eq!(stage.state("go")["x"], x, "{on_trigger}");
+    }
+}
+
 /// Everything since the last look: reports by type, and actions by name.
 fn take_told(stage: &mut Stage) -> Vec<String> {
     let told = stage.take().into_iter().filter_map(|it| match it {
@@ -738,7 +796,7 @@ fn actions_say_whether_the_user_is_behind_them() {
     set["state_triggers"] = json!([{
         "identifier": "follows",
         "trigger_when_state_matches": key_equals("is_set", json!(true)),
-        "on_trigger": acts,
+        "on_trigger": { "outcomes": [action("share")] },
     }]);
     let scene = with_state(column(vec![pages, button("buy", acts), set]));
 

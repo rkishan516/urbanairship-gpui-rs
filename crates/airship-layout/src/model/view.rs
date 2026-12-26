@@ -13,6 +13,7 @@ use super::container::{
     AsyncViewController, Container, CustomView, Grid, LinearLayout, ScrollLayout, StateController,
     VideoController, WebView,
 };
+use super::form::signal_outcomes;
 use super::graphic::{IconName, MediaType, Override};
 use super::input::{
     Checkbox, CheckboxController, ChoiceController, Dropdown, FormController, RadioInput, Score,
@@ -186,7 +187,7 @@ pub struct StateTrigger {
     /// Arms a fired trigger again. Without it the trigger fires once.
     #[serde(default)]
     pub reset_when_state_matches: Option<Predicate>,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "signal_outcomes")]
     pub on_trigger: Outcomes,
 }
 

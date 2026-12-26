@@ -73,8 +73,11 @@ pub struct Validation {
     pub on_error: Outcomes,
 }
 
-/// A validation signal runs `outcomes` and `state_actions`. Its `actions` and `behaviors` do nothing on web.
-fn signal_outcomes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Outcomes, D::Error> {
+/// A validation signal or a state trigger runs `outcomes`, or else `state_actions`. Its `actions`,
+/// `behaviors` and `button_click` do nothing on web.
+pub(super) fn signal_outcomes<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Outcomes, D::Error> {
     let Value::Object(mut signal) = Value::deserialize(deserializer)? else {
         return Ok(Outcomes::default());
     };

@@ -332,7 +332,8 @@ Beside its own keys, a predicate sees:
 State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
 `{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A value that is set again loses its lifetime here.
 On web a new value without one still went when the old lifetime ended. A trigger runs `on_trigger` each time the state
-comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never fires, and
+comes to match `trigger_when_state_matches`, as on web: its `outcomes`, or else its `state_actions`. `button_click`,
+`behaviors` and `actions` in there do nothing, as on web. While `reset_when_state_matches` matches it never fires, and
 after that it fires at the next change also if the state matched all along. What one tap sets and changes again does
 not count. A chain of triggers runs to its end. Triggers that set each other off in a circle never end on web. Here
 they stop once the scene is as it was before, so after one round, and any chain stops after 100 rounds of triggers for
