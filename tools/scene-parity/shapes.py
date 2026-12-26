@@ -122,6 +122,38 @@ def from_strength(ink, share):
     return ink.point([255 if value > share * 255 else 0 for value in range(256)])
 
 
+def extent(line):
+    """Where the ink of a row of pixels begins and ends, to a part of a pixel, or None without a
+    ground of one colour at both ends or without ink."""
+    if apart(line[0], line[-1]) > FLAT:
+        return None
+    inked = [at for at, colour in enumerate(line) if apart(colour, line[0]) > FLAT]
+    if not inked:
+        return None
+    first, last = inked[0], inked[-1]
+
+    def covered(at, inwards):
+        whole = max(apart(line[it], line[0]) for it in (at, min(max(at + inwards, first), last)))
+        return apart(line[at], line[0]) / whole
+
+    if first == last:
+        return first, first + 1
+    return first + 1 - covered(first, 1), last + covered(last, -1)
+
+
+def dot_of(picture, place):
+    """The colour in the middle of a dot, and where it begins and ends across and down."""
+    x, y, w, h = place
+    left, top = max(math.floor(x) - 1, 0), max(math.floor(y) - 1, 0)
+    right, bottom = min(math.ceil(x + w) + 1, picture.width), min(
+        math.ceil(y + h) + 1, picture.height)
+    middle = min(int(x + w / 2), right - 1), min(int(y + h / 2), bottom - 1)
+    return picture.getpixel(middle), (
+        extent([picture.getpixel((at, middle[1])) for at in range(left, right)]),
+        extent([picture.getpixel((middle[0], at)) for at in range(top, bottom)]),
+    )
+
+
 def share_outside(ink, other):
     return ImageChops.subtract(ink, other).histogram()[255] / max(ink.histogram()[255], 1)
 
@@ -577,6 +609,14 @@ def ink_elsewhere(pictures):
         for right in play for down in play
     )
     return round(elsewhere / sum(map(amount, evened)), 4)
+
+
+def ink_width(grey):
+    """How wide a grey picture of letters is, by the strongest pixel of each column. A column that
+    is inked in part counts as that part, so that it is measured in fractions of a pixel."""
+    strongest = grey.getextrema()[1]
+    columns = (grey.crop((x, 0, x + 1, grey.height)) for x in range(grey.width))
+    return sum(column.getextrema()[1] for column in columns) / strongest
 
 
 def letters_apart(pictures, tolerance):

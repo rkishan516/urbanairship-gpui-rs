@@ -25,6 +25,8 @@ WORDS = ("text", "name")
 # The kinds that a user fills in. A tree gives "" for one in which nothing is written, and null
 # when it cannot tell the words that are.
 FIELDS = ("dropdown", "input")
+# The kinds that the Web SDK may draw with SVG.
+CONTROLS = ("checkbox", "radio", "toggle")
 # The look of an outline.
 RING = ("style", "width", "offset", "color")
 # Whether a control is on and whether the picture of an image is there.
@@ -194,8 +196,9 @@ def reaches_of(ring):
 def ring_corners(ring, owner, box):
     """The corners that this outline has on its element when `box` is painted for it, or None when
     the corners of the element are not known. A browser rounds its own ring on a square element
-    too, and follows the corners of the element with any other outline."""
-    reaches = corners(owner.get("radius")) if owner else None
+    too, and follows the corners of the element with any other outline. An svg is square, whatever
+    is drawn in it."""
+    reaches = corners(0 if owner.get("tag") == "svg" else owner.get("radius")) if owner else None
     if reaches is None:
         return None
     by, = reaches_of(ring)[0] if ring.get("style") != "auto" else (1,)
@@ -247,9 +250,22 @@ class Side:
                         and is_near(self.rects[at], edge, room)]
                 if near:
                     found.append(max(near, key=lambda at: closeness(self.rects[at], edge)))
-            if len(found) == len(reaches):
+            if len(found) == len(reaches) or (
+                    len(found) == 1 and self.has_line_of_ring(ring, found[0])):
                 return found
         return []
+
+    def has_line_of_ring(self, ring, outer):
+        """Whether the control in this ring was given the corners of the inner line of the ring,
+        which scene_shot does when no fill lies within a pixel of the control."""
+        return ring.get("style") == "auto" and any(
+            self.kinds[at] in CONTROLS and self.rects[at] is not None
+            and is_near(self.rects[at], rect(ring), 1)
+            and is_near(self.rects[outer], grown(self.rects[at], 2), 1)
+            and colour(node.get("background")) is None and any(map(any, told))
+            and told == corners(self.nodes[outer].get("radius"))
+            for at, node in enumerate(self.nodes)
+            if (told := corners(node.get("radius"))) and None not in told)
 
     def owner_of(self, ring):
         """The node that this tree lists for the element of its outline."""
@@ -449,15 +465,38 @@ def in_order(reference, candidate):
     return pairs
 
 
+def is_only_a_box(node):
+    """Whether the Web SDK tool tells the box of a drawing and not what is painted in it. It gives
+    the drawing of a control and the dot of a pager a fill only when the shape covers the box."""
+    is_drawing = (node["kind"] in CONTROLS and node.get("tag") == "svg"
+                  or node["kind"] == "container" and node.get("radius", 0) is None)
+    return bool(node.get("tag") and is_drawing and colour(node.get("background")) is None)
+
+
+def is_in_the_middle(painted, box, room):
+    """Whether a rectangle lies in another, as far from each side as from the one across."""
+    return painted and box and all(
+        painted[at + 2] <= box[at + 2] + room
+        and abs(painted[at] + painted[at + 2] / 2 - box[at] - box[at + 2] / 2) <= room
+        for at in (0, 1))
+
+
 def compare_pair(reference, candidate, tolerance):
     """What differs between two nodes, and which members one of them could not tell."""
     differences, unread = {}, []
+    of_drawing = ()
+    for box, painted in ((reference, candidate), (candidate, reference)):
+        if is_only_a_box(box) and not painted.get("tag"):
+            of_drawing = ("background", "radius")
+            if box["kind"] == "container" and is_in_the_middle(
+                    rect(painted), rect(box), tolerance["position"]):
+                of_drawing += PLACE
 
     def measure(member, limit):
         one, other = number(reference.get(member)), number(candidate.get(member))
         if one is None and other is None:
             return
-        if one is None or other is None:
+        if one is None or other is None or abs(other - one) > limit and member in of_drawing:
             unread.append(member)
         elif abs(other - one) > limit:
             differences[member] = {
@@ -471,9 +510,9 @@ def compare_pair(reference, candidate, tolerance):
         measure(member, tolerance[named] if named else 0)
 
     radius, is_unread = corners_apart(reference, candidate, tolerance["radius"])
-    if radius:
+    if radius and "radius" not in of_drawing:
         differences["radius"] = radius
-    elif is_unread:
+    elif radius or is_unread:
         unread.append("radius")
 
     for member in COLOURS:
@@ -481,7 +520,7 @@ def compare_pair(reference, candidate, tolerance):
         if one is None and other is None:
             continue
         if one is None or other is None:
-            if member == "background":
+            if member == "background" and member not in of_drawing:
                 differences[member] = {
                     "reference": spelled(one) if one else None,
                     "candidate": spelled(other) if other else None,

@@ -56,6 +56,11 @@ def modal(**title):
     )
 
 
+def modal_with(*nodes):
+    made = modal()
+    return {**made, "nodes": made["nodes"] + list(nodes)}
+
+
 AUTO = {"style": "auto", "width": 1, "offset": 0, "color": "#101010ff"}
 OF_A_SCROLL_AREA = {"style": "solid", "width": 2, "offset": -2, "color": "#0078d7ff"}
 OF_THE_PAGE = {"style": "solid", "width": 2, "offset": 2, "color": "#5b5bd6ff"}
@@ -637,6 +642,44 @@ class Trees(unittest.TestCase):
                             for it in report["differing"]]
                     self.assertEqual(told, [("ring", "Close", ["radius"])] * differs)
 
+    def test_the_ring_of_a_drawn_control_follows_its_square_box(self):
+        """The Web SDK draws the circle of a radio in an svg, whose ring the browser rounds by 4."""
+        at = {"path": "1", "x": 68, "y": 274, "w": 40, "h": 40}
+        circle = {"background": "#ffffffff", "radius": [20] * 4}
+        web = {**tree(node("radio", "", *(at[it] for it in "xywh"), path="1", **circle,
+                           tag="svg")), "rings": [{**at, **AUTO}]}
+        for corner, code in ((4, 0), (21, 1)):
+            with self.subTest(corner=corner):
+                here = tree(node("radio", "", *(at[it] for it in "xywh"), **circle), *(
+                    node("container", None, 68 - by, 274 - by, 40 + 2 * by, 40 + 2 * by,
+                         radius=[corner] * 4) for by in (2, 1)))
+                found, _report, err = self.diff(web, here)
+                self.assertEqual(found, code, err)
+
+    def test_the_inner_line_of_a_ring_may_be_told_on_a_control_without_a_fill(self):
+        """scene_shot gives a control the corners of the line that lies within a pixel of it when no
+        fill does, and lists the outer line alone."""
+        at = {"path": "1", "x": 68, "y": 274, "w": 40, "h": 40}
+        place = [at[it] for it in "xywh"]
+        for kind in ("checkbox", "radio"):
+            web = {**tree(node(kind, "", *place, radius=[0] * 4, tag="svg")),
+                   "rings": [{**at, **AUTO}]}
+            for name, corner, members, by, code in (
+                ("the outer line", 4, {}, 2, 0),
+                ("no corners on the control", 0, {}, 2, 1),
+                ("a control with a fill", 4, {"background": "#ffffffff"}, 2, 1),
+                ("a line that is no part of a ring", 4, {}, 6, 1),
+            ):
+                with self.subTest(kind=kind, name=name):
+                    here = tree(
+                        node("container", None, 68 - by, 274 - by, 40 + 2 * by, 40 + 2 * by,
+                             radius=[4] * 4),
+                        node(kind, "", *place, radius=[corner] * 4, **members))
+                    found, report, err = self.diff(web, here)
+                    self.assertEqual(found, code, err)
+                    if not code:
+                        self.assertEqual([it["in"] for it in report["rings"]], ["both"])
+
     def test_a_focus_ring_whose_corners_cannot_be_told_is_counted(self):
         web, here = self.ringed({**AUTO, "path": "elsewhere"}), self.boxed(2, 1, radius=13)
         code, report, _err = self.diff(web, here)
@@ -714,6 +757,51 @@ class Trees(unittest.TestCase):
             tree(behind, plain, {**mark(), "w": 120}), tree(behind, filled))
         self.assertEqual(code, 1)
         self.assertEqual(len(report["only_reference"]), 1, "half of the words are marked")
+
+    def test_a_drawing_smaller_than_its_node_is_left_to_the_pictures(self):
+        """The Web SDK tool tells the box of a dot and of a control, and a fill only when it covers
+        that box. scene_shot tells the dot that was painted, and a fill up to 1 px from the edge."""
+        def web(kind, side, **members):
+            return node(kind, None, 216, 448, side, side, **{"tag": "svg", **members})
+
+        for side in (10, 9.6, 6):
+            with self.subTest(dot=side):
+                at = (216 + (12 - side) / 2, 448 + (12 - side) / 2)
+                painted = node("container", None, *at, side, side, background="#1b2430ff",
+                               radius=[side / 2] * 4)
+                box = web("container", 12, tag="div", radius=None)
+                _code, report, _err = self.diff(modal_with(box), modal_with(painted))
+                self.assertEqual((report["verdict"], report["differing"]), ("same", []))
+                self.assertGreaterEqual(report["not_compared"]["background"], 1)
+
+        painted = node("checkbox", None, 216, 448, 24, 24, background="#ffffffff", radius=[4] * 4)
+        _code, report, _err = self.diff(modal_with(web("checkbox", 24, radius=[0] * 4)), modal_with(painted))
+        self.assertEqual((report["verdict"], report["differing"]), ("same", []))
+
+    def test_a_drawing_that_its_node_tells_is_still_compared(self):
+        dot = node("container", None, 216, 448, 12, 12, tag="div", radius=None)
+        painted = node("container", None, 217, 449, 10, 10, background="#1b2430ff", radius=5)
+        control = node("checkbox", None, 216, 448, 24, 24, tag="svg", radius=[0] * 4)
+        filled = {**control, "tag": None, "background": "#ffffffff"}
+        for named, one, other, members in (
+            ("a dot beside the middle", dot, {**painted, "x": 220}, ["x", "w", "h"]),
+            ("a dot larger than its box", dot, {**painted, "x": 214, "y": 446, "w": 16, "h": 16},
+             ["x", "y", "w", "h"]),
+            ("a fill that the Web SDK tool tells", {**dot, "background": "#c4cad2ff"}, painted,
+             ["w", "h", "background"]),
+            ("a box without a fill", {**dot, "radius": [0] * 4}, painted, None),
+            ("a control of another size", control, {**filled, "w": 28}, ["w"]),
+            ("a control that is on", {**control, "checked": "true"},
+             {**filled, "checked": "false"}, ["checked"]),
+            ("two trees of the Web SDK", control, {**filled, "tag": "svg"}, ["background"]),
+        ):
+            with self.subTest(named):
+                _code, report, _err = self.diff(modal_with(one), modal_with(other))
+                self.assertEqual(report["verdict"], "different")
+                if members:
+                    self.assertEqual(list(report["differing"][0]["differences"]), members)
+        _code, report, _err = self.diff(modal_with(dot), modal())
+        self.assertEqual(len(report["only_reference"]), 1)
 
     def test_kinds_that_a_tree_cannot_tell_apart_are_paired(self):
         reference = tree(
