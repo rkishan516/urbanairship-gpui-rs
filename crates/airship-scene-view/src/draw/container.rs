@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use airship_layout::model::{
-    Container, ContainerItem, Dimension, Direction, LinearItem, LinearLayout, Margin, MediaType,
-    Position, ScrollLayout, Size, VerticalPosition, View, ViewKind,
+    ButtonContent, Container, ContainerItem, Dimension, Direction, LinearItem, LinearLayout,
+    Margin, MediaType, Position, ScrollLayout, Size, VerticalPosition, View, ViewKind,
 };
 use airship_ui::{FocusRing, Layers, ScrollArea, ScrollState};
 use gpui::{
@@ -13,7 +13,7 @@ use gpui::{
 use super::backdrop::{self, Travel, Way};
 use super::nest::Nest;
 use super::share_row::{Share, ShareRow};
-use super::{Frame, part_id};
+use super::{Frame, button_content, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Shrink, Sides, Slot};
 
@@ -79,9 +79,9 @@ impl SceneView {
                 open_edges = style::less(open_edges, margin, is_rtl);
                 let sides = Sides::without_margin(margin, is_rtl);
                 let inside = slot.with_corners(sides.corners(slot.corners));
-                self.draw(&item.view, inside, window, cx).map(Nest::new)
+                self.draw_in_place(&item.view, inside, Margin::default(), window, cx)
             } else {
-                self.draw_item(&item.view, slot, margin, window, cx)
+                self.draw_in_place(&item.view, slot, margin, window, cx)
             };
             let Some(child) = child else { continue };
             let layer = layers.layer(open_edges, !self.is_in_what_is_tapped());
@@ -218,7 +218,7 @@ impl SceneView {
             }
             let keeps_words = !is_vertical && !shares_width && !slot.width.is_known();
             let drawn = if keeps_words {
-                self.draw_down_to_words(item, slot, window, cx)
+                self.draw_down_to_words(&item.view, slot, item.margin, window, cx)
             } else {
                 self.draw_item(&item.view, slot, item.margin, window, cx)
             };
@@ -297,12 +297,35 @@ impl SceneView {
         self.frame(view, slot, frame, cx)
     }
 
-    /// Draws an item of a row that gets no narrower than its longest word. GPUI has such a
-    /// least width only for a box that does not cut its content.
+    /// Draws an item of a stack or a grid. One of automatic width can be wider than the room: it
+    /// gets no narrower than its longest word, and a text of known height stays in one row.
+    pub(super) fn draw_in_place(
+        &mut self,
+        view: &Arc<View>,
+        mut slot: Slot,
+        margin: Margin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Nest> {
+        if slot.width.is_known() || slot.shrink == Shrink::ToRoom {
+            return self.draw_item(view, slot, margin, window, cx);
+        }
+        let is_whole = slot.height == Extent::Part(1.);
+        if slot.height.is_known() && !is_whole && stays_in_one_row(view) {
+            slot.shrink = Shrink::PastRoom;
+        } else if !slot.height.is_known() && holds_words(view) {
+            return self.draw_down_to_words(view, slot, margin, window, cx);
+        }
+        self.draw_item(view, slot, margin, window, cx)
+    }
+
+    /// Draws a view that gets no narrower than its longest word. GPUI has such a least width
+    /// only for a box that does not cut its content.
     fn draw_down_to_words(
         &mut self,
-        item: &LinearItem,
+        view: &Arc<View>,
         slot: Slot,
+        margin: Margin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Nest> {
@@ -310,13 +333,13 @@ impl SceneView {
         inside.height = slot.height.within_wrapper();
         inside.shrink = Shrink::ToWords;
         inside.align = None;
-        let child = self.draw_item(&item.view, inside, item.margin, window, cx)?;
+        let child = self.draw_item(view, inside, margin, window, cx)?;
         let mut words = StyleRefinement::default().flex();
         words.align_self = slot.align;
         let words = match slot.height {
-            Extent::Points(height) => words
-                .h(px(height)
-                    + style::points(item.margin.top.max(0.) + item.margin.bottom.max(0.))),
+            Extent::Points(height) => {
+                words.h(px(height) + style::points(margin.top.max(0.) + margin.bottom.max(0.)))
+            }
             Extent::Part(part) => words.h(relative(part)),
             Extent::Hug => words,
         };
@@ -547,6 +570,23 @@ fn size_in(linear: &LinearLayout, item: &LinearItem) -> Size {
         size.width = Dimension::Percent(100.);
     }
     size
+}
+
+fn is_text(view: &View) -> bool {
+    matches!(view.kind, ViewKind::Label(_))
+        || matches!(button_content(view), Some(ButtonContent::Label { .. }))
+}
+
+/// Whether the content of `view` is as wide as it wants where the height is known.
+fn stays_in_one_row(view: &View) -> bool {
+    is_text(view)
+        || matches!(&view.kind, ViewKind::ScrollLayout(it) if it.direction != Direction::Vertical)
+}
+
+/// Whether `view` can have a word or a box in it that makes it wider than its place.
+fn holds_words(view: &View) -> bool {
+    use ViewKind::{Container, LinearLayout, ScrollLayout};
+    is_text(view) || matches!(view.kind, Container(_) | LinearLayout(_) | ScrollLayout(_))
 }
 
 /// Whether an item of this size is as wide as a part of its parent. Where all items of a column

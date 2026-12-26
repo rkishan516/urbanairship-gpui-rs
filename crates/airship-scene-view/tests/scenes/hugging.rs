@@ -225,3 +225,66 @@ fn a_part_of_a_box_of_automatic_width_adds_nothing_to_that_width(cx: &mut TestAp
 fn red_words(width: Value, text: &str) -> Value {
     sized(width, json!("auto"), red(label(text)))
 }
+
+/// The left and the width of the view that `selector` finds in a stack that is 60 wide, also of
+/// what the stack cuts. In whole points.
+fn in_a_stack(
+    cx: &mut TestAppContext,
+    horizontal: &str,
+    item: Value,
+    selector: &'static str,
+) -> [f32; 2] {
+    let place = json!({ "horizontal": horizontal, "vertical": "center" });
+    let stack = points(
+        60.,
+        100.,
+        stack(vec![merged(item, json!({ "position": place }))]),
+    );
+    let row = merged(
+        list("vertical", vec![stack]),
+        json!({ "identifier": "all" }),
+    );
+    let mut scene = Scene::open(cx, full(row));
+    scene.resize_window(480., 640.);
+    scene.wait(0.5);
+    let left = f32::from(scene.at("all").center().x) - 30.;
+    let bounds = scene.at(selector);
+    let [x, width] = [bounds.origin.x, bounds.size.width].map(f32::from);
+    [(x - left).trunc(), width.trunc()]
+}
+
+/// The word is 92.4 wide, the row of words 84.
+#[gpui::test]
+fn what_is_too_wide_for_a_stack_goes_past_the_edges_that_its_place_leaves(cx: &mut TestAppContext) {
+    let word = || sized(json!("auto"), json!("auto"), label("Unbreakable"));
+    let words = |height| sized(json!("auto"), height, label("Some words"));
+    for (place, word_left, words_left) in [
+        ("start", 0., 0.),
+        ("center", -16., -12.),
+        ("end", -32., -24.),
+    ] {
+        assert_eq!(
+            in_a_stack(cx, place, word(), "Unbreakable"),
+            [word_left, 92.],
+            "{place}"
+        );
+        for height in [json!(20), json!("50%")] {
+            assert_eq!(
+                in_a_stack(cx, place, words(height), "Some words"),
+                [words_left, 84.],
+                "{place}"
+            );
+        }
+    }
+    for height in ["auto", "100%"] {
+        let [_, width] = in_a_stack(cx, "center", words(json!(height)), "Some words");
+        assert!(width <= 60., "in two rows, not {width} wide");
+    }
+    let wide = || points(90., 10., empty("#FF0000"));
+    let column = merged(
+        list("vertical", vec![wide()]),
+        json!({ "identifier": "column" }),
+    );
+    let column = sized(json!("auto"), json!("auto"), column);
+    assert_eq!(in_a_stack(cx, "center", column, "column"), [-15., 90.]);
+}
