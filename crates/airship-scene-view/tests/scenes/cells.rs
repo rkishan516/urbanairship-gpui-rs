@@ -110,3 +110,16 @@ fn a_pager_that_scrolls_sideways_is_as_wide_as_its_page(cx: &mut TestAppContext)
         assert_eq!(red, [[0., 0., 130., 20.]]);
     }
 }
+
+#[gpui::test]
+fn a_button_keeps_its_height_when_the_part_beside_it_is_hidden(cx: &mut TestAppContext) {
+    let hidden = visible_when(empty("#00FF00"), "is_open", json!(true));
+    let items = vec![
+        sized(json!("100%"), json!(18), hidden),
+        sized(json!("auto"), json!(50), button("go", json!({}))),
+    ];
+    let row = list("horizontal", vec![auto(list("vertical", items))]);
+    let scene = cell(json!("100%"), json!("auto"), with_state(row));
+    let mut scene = Scene::settled(cx, layout(&scene));
+    assert_eq!(scene.at("go").size.height, px(50.));
+}

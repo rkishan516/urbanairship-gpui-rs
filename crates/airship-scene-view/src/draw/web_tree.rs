@@ -1061,13 +1061,14 @@ impl<'a> Builder<'a> {
             !has_width && !is_column && !fills && !told.is_in_filled && widths.is_open();
         let is_high_scripted = !has_height && is_column && heights.is_open();
         let gap = within_reach(linear.spacing.max(0.));
-        // A column without lengths of its own is no flex box, so that nothing in it shrinks.
+        // A column without lengths of its own is no flex box, so that nothing in it shrinks. The
+        // items that do not show count as well.
         let is_block = is_column
             && !has_width
             && !has_height
             && told.is_in_linear
             && gap == 0.
-            && items.iter().all(|item| item.size.width == Dimension::Auto);
+            && (linear.items.iter()).all(|item| item.size.width == Dimension::Auto);
         let mut layout = Layout {
             kind: match (is_block, is_column) {
                 (true, _) => Kind::Block,
