@@ -555,6 +555,7 @@ impl Select {
                 .child(plain_text(one_line(label), self.letter_spacing, Some(1)));
             clickable(
                 row,
+                None,
                 cx.listener(move |select, _, _, cx| select.choose(Some(ix), cx)),
             )
         });

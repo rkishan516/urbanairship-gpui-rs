@@ -19,7 +19,7 @@ use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{AirshipLayout, NodeId, ViewKind};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
-use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
+use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus, pressing_key};
 use gpui::{
     AnyElement, AnyWindowHandle, App, BackgroundExecutor, ClickEvent, Context, FocusHandle,
     Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, Task,
@@ -399,8 +399,7 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = &event.keystroke;
-        let presses = matches!(key.key.as_str(), "enter" | "space") && !key.modifiers.modified();
+        let presses = pressing_key(&event.keystroke).is_some();
         if !presses || event.is_held || self.state.is_enabled(button) {
             return;
         }

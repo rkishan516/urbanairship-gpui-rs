@@ -347,7 +347,7 @@ form is submitted, a checkbox, radio button, toggle, dropdown, text field and th
 keep the click, and a toggle layout leaves it. A press with the left mouse button is no click if another
 mouse button goes up before it ends. A key and the action of a screen reader run only what has the focus. The
 one exception is a button that is off: the keyboard reaches it, and enter and space there run what a click
-on it would.
+on it would. Shift, ctrl and alt held with enter or space change nothing, on any control but a dropdown.
 
 ## Pagers
 

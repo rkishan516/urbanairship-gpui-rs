@@ -146,6 +146,17 @@ fn each_link_is_one_tab_stop(cx: &mut TestAppContext) {
     assert_eq!(opened(&stage, cx), ["a", "b", "a"]);
 }
 
+/// As in a browser: enter opens a link whatever is held with it, space never does.
+#[gpui::test]
+fn enter_opens_a_link_whatever_is_held_with_it(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![link("one", "a", false)], false);
+    cx.update(|window, cx| window.focus_next(cx));
+    press(cx, "space shift-space ctrl-space alt-space");
+    assert!(opened(&stage, cx).is_empty());
+    press(cx, "shift-enter ctrl-enter alt-enter ctrl-shift-enter");
+    assert_eq!(opened(&stage, cx), ["a"; 4]);
+}
+
 #[gpui::test]
 fn rows_limit_and_font_size_decide_the_height(cx: &mut TestAppContext) {
     let (stage, cx) = page(

@@ -112,6 +112,46 @@ fn the_keyboard_operates_every_enabled_control_in_order(cx: &mut TestAppContext)
     stage.read_with(cx, |stage, _| assert!(!stage.state.enabled));
 }
 
+/// As in a browser, also with other keys held.
+#[gpui::test]
+fn enter_and_space_press_a_control_whatever_is_held_with_them(cx: &mut TestAppContext) {
+    let (stage, cx) = controls(cx);
+    click(cx, "save");
+    let presses = |stage: &Entity<Stage<Controls>>, cx: &VisualTestContext| {
+        stage.read_with(cx, |stage, _| stage.state.presses.len())
+    };
+    let keys = [
+        "shift-enter",
+        "ctrl-enter",
+        "alt-enter",
+        "ctrl-shift-enter",
+        "shift-space",
+        "ctrl-space",
+        "alt-space",
+        "ctrl-shift-space",
+    ];
+    for (ix, key) in keys.into_iter().enumerate() {
+        press(cx, key);
+        assert_eq!(presses(&stage, cx), ix + 2, "{key}");
+    }
+    let count = presses(&stage, cx);
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("shift-enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    press(cx, "cmd-enter ctrl-a");
+    assert_eq!(presses(&stage, cx), count, "a held key is no new press");
+
+    press(cx, "tab ctrl-space");
+    assert!(stage.read_with(cx, |stage, _| stage.state.agreed));
+    press(cx, "shift-enter tab alt-enter");
+    stage.read_with(cx, |stage, _| {
+        assert!(!stage.state.agreed);
+        assert_eq!(stage.state.choice, 1);
+    });
+}
+
 struct Switching {
     is_off: bool,
     button: FocusHandle,

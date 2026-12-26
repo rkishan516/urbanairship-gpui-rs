@@ -178,7 +178,7 @@ impl RenderOnce for Button {
             .when_some(self.pressed, |base, style| base.active(style))
             .when_some(self.on_click, |base, handler| {
                 let reach = reach.clone();
-                clickable(base, move |event, window, cx| {
+                clickable(base, Some(focus), move |event, window, cx| {
                     let is_for_this = match event {
                         ClickEvent::Mouse(click) => {
                             reach.contains(click.down.position) && reach.contains(click.up.position)

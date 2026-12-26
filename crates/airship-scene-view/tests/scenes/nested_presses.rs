@@ -70,6 +70,20 @@ const OUTER: [&str; 7] = [
     "score_toggle_layout",
 ];
 
+/// What presses a control in Edge.
+const PRESSES: [&str; 10] = [
+    "enter",
+    "shift-enter",
+    "ctrl-enter",
+    "alt-enter",
+    "ctrl-shift-enter",
+    "space",
+    "shift-space",
+    "ctrl-space",
+    "alt-space",
+    "ctrl-shift-space",
+];
+
 fn inner_button(extra: Value) -> Value {
     button("inner", merged(tapped("inner"), extra))
 }
@@ -425,7 +439,7 @@ fn what_takes_no_tap_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_key_is_for_the_one_that_has_the_focus(cx: &mut TestAppContext) {
     let layout = || nested("button_layout", inner_button(json!({})));
-    for key in ["enter", "space"] {
+    for key in PRESSES {
         let mut scene = Scene::settled(cx, full(layout()));
         has_focus(&mut scene, "inner label");
         scene.press(key);
@@ -445,11 +459,11 @@ fn a_key_on_a_button_that_is_off_is_for_what_it_is_in(cx: &mut TestAppContext) {
     ];
     for inner in inners {
         for outer in OUTER {
-            for (key, with_ctrl) in [("enter", "ctrl-enter"), ("space", "ctrl-space")] {
+            for key in PRESSES {
                 let mut scene = Scene::settled(cx, full(nested(outer, inner.clone())));
                 has_focus(&mut scene, "inner label");
-                scene.press(with_ctrl);
-                assert_eq!(ran(&mut scene), (false, false), "{with_ctrl} in {outer}");
+                scene.press("ctrl-a cmd-enter");
+                assert_eq!(ran(&mut scene), (false, false), "no press in {outer}");
                 scene.press(key);
                 assert_eq!(
                     ran(&mut scene),
