@@ -140,10 +140,11 @@ fn only_row(style: &StyleRefinement, window: &Window) -> Pixels {
     let text = text_style(style, window);
     let size = text.font_size.to_pixels(window.rem_size());
     let fonts = window.text_system();
-    let font = fonts.resolve_font(&text.font());
+    let wanted = text.font();
+    let font = fonts.resolve_font(&wanted);
     let scale = window.scale_factor();
     let height = fonts::row_height(
-        &text.font_family,
+        &wanted,
         fonts.ascent(font, size) * scale,
         fonts.descent(font, size) * scale,
         size * scale,

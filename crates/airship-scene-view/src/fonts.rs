@@ -1,7 +1,7 @@
 //! Which font of a computer a family of a layout stands for, and what a browser
 //! derives from the measures of a font.
 
-use gpui::Pixels;
+use gpui::{Font, FontWeight, Pixels, StyleRefinement, Styled};
 
 /// The systems whose browsers choose different fonts for the generic names.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,6 +21,38 @@ impl System {
     };
 }
 
+/// The least weight that browsers call bold.
+const BOLD: FontWeight = FontWeight::SEMIBOLD;
+
+/// A font of this computer that a layout names.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NamedFont {
+    pub family: String,
+    /// The weight that is part of the name.
+    pub weight: Option<f32>,
+}
+
+impl NamedFont {
+    /// The text of a layout in this font. The weight in the name wins over the one of the text. For
+    /// bold text a browser thickens the letters of a light font. GPUI cannot, so that text gets the
+    /// bold letters of the family, which are wider.
+    pub fn on(self, style: StyleRefinement) -> StyleRefinement {
+        let asks_for_bold = style.text.font_weight >= Some(BOLD);
+        let weight = self.weight.map(FontWeight);
+        let weight = weight.filter(|_| self.is_bold() || !asks_for_bold);
+        let style = style.font_family(self.family);
+        match weight {
+            Some(weight) => style.font_weight(weight),
+            None => style,
+        }
+    }
+
+    /// Whether the name asks for letters that bold text leaves as they are.
+    pub fn is_bold(&self) -> bool {
+        self.weight.is_some_and(|weight| FontWeight(weight) >= BOLD)
+    }
+}
+
 /// The first font of the list that is `installed`, as in CSS. With none of them, a browser takes
 /// its default font, which is the one of `serif`. An empty list names nothing, so the font of the
 /// app stays.
@@ -28,14 +60,53 @@ pub(crate) fn first_installed(
     families: &[String],
     system: System,
     installed: impl Fn(&str) -> bool,
-) -> Option<String> {
-    let default = (!families.is_empty()).then_some("serif");
-    let mut families = families.iter().map(String::as_str).chain(default);
-    families.find_map(|family| {
-        let mut names = [family]
+) -> Option<NamedFont> {
+    let default = (!families.is_empty()).then(|| "serif".to_owned());
+    let mut names = families.iter().flat_map(|it| names(it)).chain(default);
+    names.find_map(|name| {
+        let mut families = [name.as_str()]
             .into_iter()
-            .chain(stand_ins(family, system).iter().copied());
-        names.find(|name| installed(name)).map(str::to_owned)
+            .chain(stand_ins(&name, system).iter().copied());
+        let family = families.find(|family| installed(family));
+        let family = family.map(|family| NamedFont {
+            family: family.to_owned(),
+            weight: None,
+        });
+        family.or_else(|| by_last_word(&name).filter(|it| installed(&it.family)))
+    })
+}
+
+/// The names in one entry of a list. The Web SDK writes an entry into a style as it is, so CSS
+/// reads commas, single quotes and blanks in it.
+fn names(entry: &str) -> impl Iterator<Item = String> {
+    entry.split(',').map(|name| {
+        let words: Vec<&str> = name.split_whitespace().collect();
+        words.join(" ").trim_matches('\'').to_owned()
+    })
+}
+
+/// What a name says that is no family itself, such as "Segoe UI Light". A browser on Windows
+/// knows these last words, and no name with "Bold", "Italic" or "Semilight". Measured with Edge
+/// 159.
+fn by_last_word(name: &str) -> Option<NamedFont> {
+    let (family, word) = name.rsplit_once(' ')?;
+    let weight = match word.to_ascii_lowercase().as_str() {
+        "thin" => Some(100.),
+        "extralight" | "ultralight" => Some(200.),
+        "light" => Some(300.),
+        "regular" => Some(400.),
+        "medium" => Some(500.),
+        "demibold" | "semibold" => Some(600.),
+        "extrabold" | "ultrabold" => Some(800.),
+        "black" | "heavy" => Some(900.),
+        // GPUI has no widths, so the letters stay as wide as those of the family.
+        "ultracondensed" | "extracondensed" | "condensed" | "semicondensed" | "narrow"
+        | "semiexpanded" | "expanded" | "extraexpanded" | "ultraexpanded" => None,
+        _ => return None,
+    };
+    Some(NamedFont {
+        family: family.to_owned(),
+        weight,
     })
 }
 
@@ -91,22 +162,24 @@ pub(crate) fn area_width(letter: Pixels, bar: Pixels) -> Pixels {
 
 /// How high the row of an `<input>` is, which is `line-height: normal`. All lengths are in
 /// pixels of the screen, as browsers round each part of it to one of these.
-pub(crate) fn row_height(family: &str, ascent: Pixels, descent: Pixels, size: Pixels) -> Pixels {
-    ascent.abs().round() + descent.abs().round() + (size * line_gap(family)).round()
+pub(crate) fn row_height(font: &Font, ascent: Pixels, descent: Pixels, size: Pixels) -> Pixels {
+    ascent.abs().round() + descent.abs().round() + (size * line_gap(font)).round()
 }
 
 /// The room that a font wants between two rows, in parts of its size. GPUI does not tell it.
-fn line_gap(family: &str) -> f32 {
-    match family {
-        "Arial" => 67. / 2048.,
-        "Times New Roman" => 87. / 2048.,
+fn line_gap(font: &Font) -> f32 {
+    match font.family.to_ascii_lowercase().as_str() {
+        // From this weight on it is Arial Black, which has none.
+        "arial" if font.weight >= FontWeight::EXTRA_BOLD => 0.,
+        "arial" => 67. / 2048.,
+        "times new roman" => 87. / 2048.,
         _ => 0.,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::px;
+    use gpui::{font, px};
 
     use super::*;
 
@@ -126,7 +199,102 @@ mod tests {
 
     fn chosen(families: &[&str], system: System, installed: &[&str]) -> Option<String> {
         let families: Vec<String> = families.iter().map(ToString::to_string).collect();
-        first_installed(&families, system, |name| installed.contains(&name))
+        named(&families, system, installed).map(|font| font.family)
+    }
+
+    fn named(families: &[String], system: System, installed: &[&str]) -> Option<NamedFont> {
+        first_installed(families, system, |name| installed.contains(&name))
+    }
+
+    /// Measured with Edge 159 on Windows 11.
+    #[test]
+    fn the_last_word_of_a_name_is_a_weight_or_a_width_of_the_family() {
+        let segoe = |weight| ("Segoe UI", Some(weight));
+        for (name, (family, weight)) in [
+            ("Segoe UI Thin", segoe(100.)),
+            ("Segoe UI ExtraLight", segoe(200.)),
+            ("Segoe UI Ultralight", segoe(200.)),
+            ("Segoe UI Light", segoe(300.)),
+            ("Segoe UI LIGHT", segoe(300.)),
+            ("Segoe UI Regular", segoe(400.)),
+            ("Segoe UI Medium", segoe(500.)),
+            ("Segoe UI Demibold", segoe(600.)),
+            ("Segoe UI Semibold", segoe(600.)),
+            ("Segoe UI Extrabold", segoe(800.)),
+            ("Segoe UI Ultrabold", segoe(800.)),
+            ("Segoe UI Heavy", segoe(900.)),
+            ("Arial Black", ("Arial", Some(900.))),
+            ("Arial Narrow", ("Arial", None)),
+            ("Arial Condensed", ("Arial", None)),
+            ("Arial Expanded", ("Arial", None)),
+            ("Segoe UI", ("Segoe UI", None)),
+            ("Segoe UI Semilight", ("Times New Roman", None)),
+            ("Segoe UI Bold", ("Times New Roman", None)),
+            ("Segoe UI Italic", ("Times New Roman", None)),
+            ("Segoe UI Light Italic", ("Times New Roman", None)),
+            ("Segoe UI Regular Light", ("Times New Roman", None)),
+            ("SegoeUI-Light", ("Times New Roman", None)),
+            ("Segoe UILight", ("Times New Roman", None)),
+            ("Helvetica Light", ("Times New Roman", None)),
+            ("serif light", ("Times New Roman", None)),
+            ("Light", ("Times New Roman", None)),
+        ] {
+            let found = named(&[name.to_owned()], System::Windows, WINDOWS).expect(name);
+            assert_eq!(
+                (found.family.as_str(), found.weight),
+                (family, weight),
+                "{name}"
+            );
+        }
+    }
+
+    /// Measured with Edge 159, but for the bold text in a light font.
+    #[test]
+    fn the_weight_in_a_name_wins_over_the_one_of_the_text() {
+        for (name, text, wanted) in [
+            (Some(300.), 400., 300.),
+            (Some(400.), 300., 400.),
+            (Some(600.), 700., 600.),
+            (Some(900.), 400., 900.),
+            (Some(900.), 700., 900.),
+            (Some(300.), 700., 700.),
+            (Some(400.), 600., 600.),
+            (None, 700., 700.),
+        ] {
+            let font = NamedFont {
+                family: "Tide".to_owned(),
+                weight: name,
+            };
+            let style = font.on(StyleRefinement::default().font_weight(FontWeight(text)));
+            let weight = style.text.font_weight;
+            assert_eq!(weight, Some(FontWeight(wanted)), "{name:?}, {text}");
+        }
+    }
+
+    #[test]
+    fn a_family_wins_over_what_its_last_word_says() {
+        let installed = &["Tide", "Tide Light"];
+        let found = named(&["Tide Light".to_owned()], System::Windows, installed);
+        let found = found.map(|it| (it.family, it.weight));
+        assert_eq!(found, Some(("Tide Light".to_owned(), None)));
+    }
+
+    /// Measured with the Web SDK 2.25.2 in Edge 159.
+    #[test]
+    fn an_entry_is_read_as_css_reads_it() {
+        for (entry, font) in [
+            ("Georgia, serif", "Georgia"),
+            ("No Such, Courier New", "Courier New"),
+            ("'Georgia'", "Georgia"),
+            (" Georgia ", "Georgia"),
+            ("Courier  New", "Courier New"),
+            ("\tGeorgia", "Georgia"),
+            ("\"Georgia\"", "Times New Roman"),
+            ("", "Times New Roman"),
+        ] {
+            let chosen = chosen(&[entry], System::Windows, WINDOWS);
+            assert_eq!(chosen.as_deref(), Some(font), "{entry:?}");
+        }
     }
 
     #[test]
@@ -212,22 +380,27 @@ mod tests {
     /// Measured with Edge 159 on Windows 11, without the padding.
     #[test]
     fn a_row_is_as_high_as_the_letters_and_the_gap_of_the_font() {
-        for (family, ascent, descent, size, height) in [
-            ("Times New Roman", 1825., 443., 16., 18.),
-            ("Arial", 1854., 434., 14., 16.),
-            ("Segoe UI", 2210., 514., 14., 19.),
-            ("Segoe UI", 2210., 514., 20., 27.),
-            ("Georgia", 1878., 449., 14., 16.),
-            ("Georgia", 1878., 449., 20., 22.),
-            ("Courier New", 1705., 615., 20., 23.),
-            ("Consolas", 1884., 514., 14., 17.),
-            ("Consolas", 1884., 514., 20., 23.),
-            ("Verdana", 2059., 430., 14., 17.),
-            ("Verdana", 2059., 430., 20., 24.),
+        for (name, weight, ascent, descent, size, height) in [
+            ("Times New Roman", 400., 1825., 443., 16., 18.),
+            ("Arial", 400., 1854., 434., 14., 16.),
+            ("arial", 400., 1854., 434., 14., 16.),
+            ("Arial", 700., 1854., 434., 14., 16.),
+            ("Arial", 900., 2254., 634., 20., 28.),
+            ("Segoe UI", 400., 2210., 514., 14., 19.),
+            ("Segoe UI", 400., 2210., 514., 20., 27.),
+            ("Georgia", 400., 1878., 449., 14., 16.),
+            ("Georgia", 400., 1878., 449., 20., 22.),
+            ("Courier New", 400., 1705., 615., 20., 23.),
+            ("Consolas", 400., 1884., 514., 14., 17.),
+            ("Consolas", 400., 1884., 514., 20., 23.),
+            ("Verdana", 400., 2059., 430., 14., 17.),
+            ("Verdana", 400., 2059., 430., 20., 24.),
         ] {
             let [ascent, descent] = [ascent, descent].map(|it: f32| px(it / 2048. * size));
-            let row = row_height(family, ascent, descent, px(size));
-            assert_eq!(row, px(height), "{family}, {size} px");
+            let mut wanted = font(name);
+            wanted.weight = FontWeight(weight);
+            let row = row_height(&wanted, ascent, descent, px(size));
+            assert_eq!(row, px(height), "{name} {weight}, {size} px");
         }
     }
 
