@@ -1156,11 +1156,13 @@ impl Tree {
                 },
             ));
         }
-        // A shape smaller than its control is no more a node than the mark on it.
+        // A shape smaller than its control is no more a node than the mark on it. A control that
+        // holds other nodes is made of a layout, and its shapes are nodes as in any layout.
         let is_in_control = |rect: Rect| {
             located
                 .iter()
                 .filter(|node| matches!(node.kind, Kind::Checkbox | Kind::Radio | Kind::Toggle))
+                .filter(|node| !located.iter().any(|it| is_part_of(&it.path, &node.path)))
                 .filter_map(|node| node.rect)
                 .any(|control| {
                     !rect.is_about(control)
@@ -1217,7 +1219,8 @@ impl Tree {
                         empty when no letter was painted there and null when letters were painted \
                         that nothing names. Its name stands apart. A scroll bar is one node, \
                         without its colours. What is painted inside a checkbox, a radio button \
-                        or a toggle is part of it and no node. Path q<n> is the n-th painted rectangle, which has no node in that tree",
+                        or a toggle is part of it and no node, unless the control holds a text or \
+                        another node of that tree. Path q<n> is the n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
                                         node, as measured; null when it painted none there. \
                                         A rectangle at the place of an image is a node of \
@@ -1956,6 +1959,25 @@ mod tests {
             ["q0", "q2"],
             "the box around the control and the one beside it are nodes"
         );
+    }
+
+    #[test]
+    fn a_shape_in_a_control_made_of_a_layout_is_a_node() {
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        dump.nodes.extend([
+            node(1, "RadioButton", "Pier 1", [2512., 1096., 200., 60.]),
+            node(2, "Text", "Pier 1", [2522., 1106., 50., 20.]),
+        ]);
+        let quads = [
+            quad([48., 276., 200., 60.], [0xee, 0xf2, 0xf6, 255], 8.),
+            quad([220., 290., 12., 12.], [0x22, 0xaa, 0x66, 255], 6.),
+        ];
+        let tree = build(&dump, &quads, &[]);
+
+        assert_eq!(by_path(&tree, "1")["background"], "#eef2f6ff");
+        assert_eq!(by_path(&tree, "1/0")["text"], "Pier 1");
+        assert_eq!(by_path(&tree, "q1")["background"], "#22aa66ff");
     }
 
     #[test]
