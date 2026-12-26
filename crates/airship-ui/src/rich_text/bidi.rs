@@ -150,37 +150,77 @@ fn base_of(is_rtl: bool) -> Level {
     if is_rtl { Level::rtl() } else { Level::ltr() }
 }
 
+/// The words that begin or end at the left edge of `row[ix]`, or at the right end of the row, and
+/// are embedded in the others there. `None` if the direction does not change.
+fn embedded_at(row: &[Character], ix: usize, is_rtl: bool) -> Option<Range<usize>> {
+    let level = |it: Option<&Character>| it.map_or(base_of(is_rtl), |it| it.level);
+    let (before, after) = (level(row[..ix].last()), level(row.get(ix)));
+    if before < after {
+        let len = row[ix..].iter().take_while(|it| it.level >= after).count();
+        Some(ix..ix + len)
+    } else if before > after {
+        let words = row[..ix].iter().rev();
+        let len = words.take_while(|it| it.level >= before).count();
+        Some(ix - len..ix)
+    } else {
+        None
+    }
+}
+
 /// Where in the text a browser puts the caret for a press at the left edge of `row[ix]`, or at
 /// the right end of the row. The characters are in the order in which they are drawn. Where
 /// the direction changes, two places in the text share an edge on the screen. The words that
 /// are embedded in the others decide then, and their left end is their start in a paragraph
 /// from left to right.
 pub(super) fn caret(row: &[Character], ix: usize, is_rtl: bool) -> Option<usize> {
-    let (left, right) = row.split_at(ix);
-    let level = |it: Option<&Character>| it.map_or(base_of(is_rtl), |it| it.level);
-    let (before, after) = (level(left.last()), level(right.first()));
-    if before == after {
-        let (left, right) = (left.last(), right.first());
-        let (first, second) = if before.is_ltr() {
-            (left, right)
+    if let Some(words) = embedded_at(row, ix, is_rtl) {
+        let starts_words = words.start == ix;
+        let words = row[words].iter();
+        return if starts_words == is_rtl {
+            words.map(|it| it.range.end).max()
         } else {
-            (right, left)
+            words.map(|it| it.range.start).min()
         };
-        let end = first.map(|it| it.range.end);
-        return end.or(second.map(|it| it.range.start));
     }
-    let starts_words = before < after;
-    let words = if starts_words {
-        let len = right.iter().take_while(|it| it.level >= after).count();
-        &right[..len]
+    let before = ix.checked_sub(1).map(|ix| edge_of(&row[ix], true));
+    let after = row.get(ix).map(|it| edge_of(it, false));
+    if row.get(ix).is_some_and(|it| it.level.is_rtl()) {
+        after.or(before)
     } else {
-        let len = left.iter().rev().take_while(|it| it.level >= before);
-        &left[left.len() - len.count()..]
+        before.or(after)
+    }
+}
+
+/// The ends of what a browser selects when the mouse is dragged from `anchor` to `head`, which are
+/// places of [`caret`] in one row. An end where the direction changes stands for either of two
+/// places. If the other end is inside the words that are embedded there, it is the place from
+/// which the selection covers what the pointer went over. `blank` is the one at which the row wraps.
+pub(super) fn dragged(
+    row: &[Character],
+    blank: Option<&Character>,
+    (anchor, head): (usize, usize),
+    is_rtl: bool,
+) -> (usize, usize) {
+    let edge = |at| (0..=row.len()).find(|ix| caret(row, *ix, is_rtl) == Some(at));
+    let (Some(from), Some(to)) = (edge(anchor), edge(head)) else {
+        return (anchor, head);
     };
-    if starts_words == is_rtl {
-        words.iter().map(|it| it.range.end).max()
+    // Whether the direction changes at `at`, and the place there that covers up to `other`.
+    let change = |at: usize, other: usize| {
+        let words = embedded_at(row, at, is_rtl)?;
+        let starts_words = words.start == at;
+        let character = &row[if starts_words { at } else { at - 1 }];
+        if blank.is_some_and(|blank| continues(row, character, blank)) {
+            return None;
+        }
+        let is_inside = words.start < other && other < words.end;
+        Some(is_inside.then(|| edge_of(character, !starts_words)))
+    };
+    if let Some(place) = change(from, to) {
+        (place.unwrap_or(anchor), head)
     } else {
-        words.iter().map(|it| it.range.start).min()
+        let place = change(to, from).flatten();
+        (anchor, place.unwrap_or(head))
     }
 }
 
@@ -316,12 +356,9 @@ mod tests {
         }
     }
 
-    /// Where the caret goes at each edge of the characters of a row, from left to right, in
-    /// characters from the start.
-    fn carets(text: &str, is_rtl: bool) -> Vec<usize> {
-        let order = Order::of(text, is_rtl);
+    fn row_of(text: &str, words: Range<usize>, is_rtl: bool) -> Vec<Character> {
         let mut row = Vec::new();
-        for piece in order.pieces(text, 0..text.len(), &[]) {
+        for piece in Order::of(text, is_rtl).pieces(text, words, &[]) {
             let characters = text[piece.range.clone()].char_indices().map(|(ix, it)| {
                 let start = piece.range.start + ix;
                 let range = start..start + it.len_utf8();
@@ -334,6 +371,13 @@ mod tests {
                 row.extend(characters);
             }
         }
+        row
+    }
+
+    /// Where the caret goes at each edge of the characters of a row, from left to right, in
+    /// characters from the start.
+    fn carets(text: &str, is_rtl: bool) -> Vec<usize> {
+        let row = row_of(text, 0..text.len(), is_rtl);
         let places = (0..=row.len()).filter_map(|ix| caret(&row, ix, is_rtl));
         places.map(|at| text[..at].chars().count()).collect()
     }
@@ -365,6 +409,42 @@ mod tests {
         ] {
             assert_eq!(carets(text, false), left_to_right, "{text}");
             assert_eq!(carets(text, true), right_to_left, "{text}");
+        }
+    }
+
+    /// Drags with the mouse in Edge, in characters. The row ends at a blank or at the end.
+    #[test]
+    fn a_drag_past_words_of_the_other_direction_selects_what_it_went_over() {
+        for (text, is_rtl, drag, there) in [
+            ("office", true, (4, 0), (4, 6)),
+            ("office", true, (1, 0), (1, 6)),
+            ("office", true, (3, 6), (3, 0)),
+            ("office", true, (6, 4), (0, 4)),
+            ("office", true, (6, 0), (6, 0)),
+            ("office", true, (3, 1), (3, 1)),
+            ("office| apple", true, (4, 6), (4, 6)),
+            ("office| apple", true, (6, 1), (6, 1)),
+            ("red שלוםא", false, (7, 9), (7, 4)),
+            ("red שלוםא", false, (4, 7), (9, 7)),
+            ("red שלוםא", false, (7, 0), (7, 0)),
+            ("red שלוםא", false, (3, 9), (3, 9)),
+            ("red שלוםא| עולםא", false, (7, 9), (7, 9)),
+            ("red שלוםא| עולםא", false, (9, 7), (9, 7)),
+        ] {
+            let end = text.find('|');
+            let text = &text.replace('|', "");
+            let words = 0..end.unwrap_or(text.len());
+            let level = Order::of(text, is_rtl).level_at(words.end);
+            let blank = end.map(|end| Character {
+                range: end..end + 1,
+                level,
+            });
+            let row = row_of(text, words, is_rtl);
+            let byte = |at| text.char_indices().nth(at).map_or(text.len(), |it| it.0);
+            let character = |at| text[..at].chars().count();
+            let drag = (byte(drag.0), byte(drag.1));
+            let (anchor, head) = dragged(&row, blank.as_ref(), drag, is_rtl);
+            assert_eq!((character(anchor), character(head)), there, "{text}");
         }
     }
 

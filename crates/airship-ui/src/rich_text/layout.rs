@@ -8,7 +8,9 @@ use unicode_bidi::Level;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
-    bidi::{Character, Order, PieceKind, SOFT_HYPHEN, caret, continues, edge_of, show_hyphen},
+    bidi::{
+        Character, Order, PieceKind, SOFT_HYPHEN, caret, continues, dragged, edge_of, show_hyphen,
+    },
     joined::is_in,
     line_break::{break_points, without_hanging_blanks},
     placement,
@@ -435,6 +437,19 @@ impl Flow {
             under: is_over.then(|| characters[near].range.start),
         };
         Some(place)
+    }
+
+    /// The ends of what a drag between two places selects, as [`DrawnText::dragged`] says.
+    ///
+    /// [`DrawnText::dragged`]: super::DrawnText::dragged
+    pub(super) fn dragged(&self, anchor: usize, head: usize) -> (usize, usize) {
+        let has = |row: &Row, at| row.range.start <= at && at <= row.range.end;
+        let row = self.rows.iter().find(|it| has(it, anchor) && has(it, head));
+        row.map_or((anchor, head), |row| {
+            let words = Strip::of(&row.segments).characters;
+            let blank = row.blanks.characters.first();
+            dragged(&words, blank, (anchor, head), self.is_rtl)
+        })
     }
 
     /// The rows with something selected in them: the area behind it, and the row's words in
