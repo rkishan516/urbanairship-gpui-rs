@@ -126,7 +126,7 @@ fn fit(area: Bounds<Pixels>, aspect_ratio: f32, scale: f32) -> Bounds<Pixels> {
 ///
 /// A line can be too wide for that. The sides of a rectangle then change places and its corners are
 /// as round as can be, and an ellipse is a circle with the radius that is left, or not there. A
-/// rectangle is not there when one of its sides is exactly 0.
+/// rectangle is not there when both sides are exactly 0. With one of them it is a [`bar`].
 fn middle_of_line(
     area: Bounds<Pixels>,
     line: Pixels,
@@ -139,9 +139,8 @@ fn middle_of_line(
         within.width.max(within.height),
     );
     let is_too_small = short <= px(0.);
-    let is_flat = |side: Pixels| side.abs() < px(0.001);
     let within = match kind {
-        ShapeKind::Rectangle if is_flat(short) || is_flat(long) => return None,
+        ShapeKind::Rectangle if is_flat(short) && is_flat(long) => return None,
         ShapeKind::Ellipse if long <= px(0.) => return None,
         ShapeKind::Ellipse if is_too_small => size(long, long),
         _ => within.map(|side| side.abs()),
@@ -154,6 +153,21 @@ fn middle_of_line(
         ShapeKind::Rectangle => Some(in_pixels(corners).map(|radius| (*radius).min(half))),
     };
     Some((Bounds::centered_at(area.center(), within), corners))
+}
+
+fn is_flat(side: Pixels) -> bool {
+    side.abs() < px(0.001)
+}
+
+/// What a line draws there and back along a path that has only one side. It ends where the path
+/// does.
+fn bar(path: Bounds<Pixels>, line: Pixels) -> Option<Bounds<Pixels>> {
+    let size = match (is_flat(path.size.width), is_flat(path.size.height)) {
+        (true, false) => size(line, path.size.height),
+        (false, true) => size(path.size.width, line),
+        _ => return None,
+    };
+    Some(Bounds::centered_at(path.center(), size))
 }
 
 /// The outside of a round corner of a line. A sharp corner stays sharp.
@@ -215,6 +229,9 @@ impl Layer {
                         paint_shape_box(area, corners, fill, Edges::all(line), color, window);
                     };
                     let none = transparent_black();
+                    if let Some((outline, bar)) = outline.zip(bar(area, line)) {
+                        return paint(bar, Corners::default(), outline.color, px(0.), none);
+                    }
                     if let Some(fill) = fill {
                         paint(area, corners, *fill, px(0.), none);
                     }
@@ -335,8 +352,25 @@ mod tests {
         );
         assert_eq!(middle((30., 30.), 24., Rectangle), None);
         assert_eq!(middle((30.3, 30.3), 24.24, Rectangle), None);
+        assert_eq!(
+            middle((40., 20.), 16., Rectangle),
+            Some((20., 0., Some(0.)))
+        );
         assert_eq!(middle((40., 20.), 24., Ellipse), Some((10., 10., Some(5.))));
         assert_eq!(middle((40., 40.), 40., Ellipse), None);
+    }
+
+    #[test]
+    fn a_line_that_leaves_one_side_of_a_shape_is_a_bar() {
+        let of = |sides: (f32, f32), line: f32| {
+            let path = Bounds::centered_at(point(px(50.), px(50.)), size(px(sides.0), px(sides.1)));
+            let bar = bar(path, px(line))?;
+            assert_eq!(bar.center(), path.center());
+            Some((bar.size.width.as_f32(), bar.size.height.as_f32()))
+        };
+        assert_eq!(of((20., 0.), 16.), Some((20., 16.)));
+        assert_eq!(of((0., 30.), 8.), Some((8., 30.)));
+        assert_eq!(of((20., 10.), 16.), None);
     }
 
     #[test]
