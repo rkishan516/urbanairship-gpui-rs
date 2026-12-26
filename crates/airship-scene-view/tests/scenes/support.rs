@@ -1060,3 +1060,16 @@ impl Scene<'_> {
             .update(|window, _| window.rendered_scene().paths.len())
     }
 }
+
+impl Scene<'_> {
+    /// Where the picture of the last letter is on the screen, in pixels of that.
+    pub fn last_letter(&mut self) -> Point<f32> {
+        self.cx.update(|window, _| {
+            let scene = window.rendered_scene();
+            let gray = scene.monochrome_sprites.iter().map(|it| it.bounds);
+            let clear = scene.subpixel_sprites.iter().map(|it| it.bounds);
+            let bounds = gray.chain(clear).last().expect("a letter is painted");
+            bounds.origin.map(|length| length.as_f32())
+        })
+    }
+}

@@ -240,3 +240,13 @@ fn the_deepest_scene_leaves_most_of_a_small_stack_to_the_app() {
         "of the 1024 KB that a main thread has: {deep:#?}"
     );
 }
+
+/// Each column asks those in it how low they get. This does not end if one asks twice.
+#[gpui::test]
+fn columns_in_columns_take_no_time_to_lay_out(cx: &mut TestAppContext) {
+    let auto = |view| sized(json!("auto"), json!("auto"), view);
+    let around = |view, _| list("vertical", vec![auto(view), auto(label("Below"))]);
+    let deep = (0..View::MAX_DEPTH - 4).fold(button("deepest", json!({})), around);
+    let mut scene = Scene::settled(cx, full(deep));
+    assert!(scene.at("deepest").size.height > px(0.));
+}

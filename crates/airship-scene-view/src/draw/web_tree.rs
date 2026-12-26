@@ -166,12 +166,13 @@ impl Least {
                 heights.reduce(f32::max)
             }
             Self::Sum { items, gap } => {
-                let last = items
+                let leasts: Vec<_> = items
                     .iter()
-                    .rposition(|(least, ..)| least.height(tree, places, measure).is_some())?;
+                    .map(|(least, ..)| least.height(tree, places, measure))
+                    .collect();
+                let last = leasts.iter().rposition(Option::is_some)?;
                 let mut sum = gap * items.len().saturating_sub(1) as f32;
-                for (index, (least, content, margin)) in items.iter().enumerate() {
-                    let least = least.height(tree, places, measure);
+                for (index, ((_, content, margin), least)) in items.iter().zip(leasts).enumerate() {
                     let content = if index < last {
                         content.height(tree, places, measure)
                     } else {
@@ -208,6 +209,8 @@ pub struct WebTree {
     /// The box that cuts each view in a cell of a grid.
     pub cells: HashMap<NodeId, usize>,
     pub leaves: HashMap<usize, Leaf>,
+    /// The box around each button with words.
+    pub outers: HashMap<usize, usize>,
     scripts: Vec<Script>,
 }
 
@@ -767,7 +770,9 @@ impl<'a> Builder<'a> {
                     min_width: ZERO,
                     ..Layout::default()
                 };
-                self.add(around, vec![leaf])
+                let outer = self.add(around, vec![leaf]);
+                self.web.outers.insert(leaf, outer);
+                outer
             }
             false => leaf,
         };

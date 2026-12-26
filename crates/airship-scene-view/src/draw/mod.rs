@@ -237,6 +237,7 @@ impl SceneView {
             behind: self.behind_content(view, slot),
             ..slot
                 .within_wrapper()
+                .less_high(self.borders(view))
                 .with_corners(self.inner_corners(view, slot))
         }
     }
@@ -251,6 +252,12 @@ impl SceneView {
             Some(own) => slot.behind.map(|below| below.blend(own)),
             None => slot.behind,
         }
+    }
+
+    /// The height of what `view` has as a border above and below.
+    fn borders(&self, view: &View) -> f64 {
+        let border = self.line(view).and_then(|border| border.stroke_width);
+        2. * border.unwrap_or(0.).max(0.)
     }
 
     /// Whether round corners of `view` cut what it holds. The Web SDK leaves the content of the

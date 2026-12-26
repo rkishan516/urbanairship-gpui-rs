@@ -5,7 +5,7 @@
 //! there then take the round corners over where they reach them, also while
 //! they scroll or slide past.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f32::consts::FRAC_1_SQRT_2;
 use std::panic::Location;
 use std::rc::Rc;
@@ -384,11 +384,11 @@ pub(crate) struct Fade {
 }
 
 /// A box below a [`RoundClip`] and its border, from the top of it on.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct OuterBox {
     pub fill: Hsla,
     /// None if it is as high as the element.
-    pub height: Option<Pixels>,
+    pub height: Rc<Cell<Option<Pixels>>>,
 }
 
 /// The square that a toggle draws from the upper corner of its inside. Round corners of the toggle
@@ -743,7 +743,13 @@ impl<E: Element + Styled> RoundClip<E> {
     ) -> Option<Border> {
         let bounds = own.bounds;
         let around = outlines();
-        let cut = own.cut_by(&around)?;
+        let Some(cut) = own.cut_by(&around) else {
+            // GPUI would not see that, because its masks do not know the borders painted here.
+            let style = self.element.style();
+            style.background = None;
+            style.border_color = None;
+            return None;
+        };
         self.paint_shadows_of(own, &around, window);
         self.paint_outer(own, &around, window);
         self.fill_inside_faint_border(own, &around, window);
@@ -788,9 +794,10 @@ impl<E: Element + Styled> RoundClip<E> {
 
     /// Mixes the outer box into the colours of the element if both are of the same height.
     fn join_outer(&mut self, own: RoundedRect, window: &Window) {
-        let Some(OuterBox { fill, height }) = self.outer else {
+        let Some(OuterBox { fill, height }) = &self.outer else {
             return;
         };
+        let (fill, height) = (*fill, height.get());
         let pixel = px(1. / window.scale_factor());
         if height.is_some_and(|height| own.bounds.size.height - height >= pixel) {
             return;
@@ -808,13 +815,13 @@ impl<E: Element + Styled> RoundClip<E> {
     /// The outer box lies below the element. Where the colours of the element hide it, it is left
     /// out: both fade on their own here, so it would show through, but as one picture in a browser.
     fn paint_outer(&mut self, own: RoundedRect, outlines: &[RoundedRect], window: &mut Window) {
-        let Some(OuterBox { fill, height }) = self.outer else {
+        let Some(OuterBox { fill, height }) = self.outer.take() else {
             return;
         };
         let style = self.element.style();
         let opacity = style.opacity.unwrap_or(1.);
         let mut bounds = own.bounds;
-        bounds.size.height = height.unwrap_or(bounds.size.height).max(px(0.));
+        bounds.size.height = height.get().unwrap_or(bounds.size.height).max(px(0.));
         let radii = radii_of(style, bounds.size, window);
         let (bounds, _) = on_pixels(bounds, Edges::default(), window.scale_factor());
         let outer = RoundedRect::new(bounds, radii);

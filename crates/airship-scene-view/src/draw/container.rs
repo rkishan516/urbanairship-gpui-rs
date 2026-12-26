@@ -43,6 +43,9 @@ impl SceneView {
                 slot.corners = parent.corners;
             }
             slot.corners = Sides::without_margin(item.margin, is_rtl).corners(slot.corners);
+            if matches!(slot.height, Extent::Part(_)) {
+                slot = slot.less_high(item.margin.top.max(0.) + item.margin.bottom.max(0.));
+            }
             let Some(child) = self.draw(&item.view, slot, window, cx) else {
                 continue;
             };
@@ -83,6 +86,9 @@ impl SceneView {
         let mut children = self.draw_backdrops(view.id, &linear.backgrounds, inside, cx);
         for (place, item) in shown.iter().enumerate() {
             let mut slot = Slot::new(item.size, inside);
+            if is_vertical && shown.len() > 1 && matches!(slot.height, Extent::Part(_)) {
+                slot.points_high = None;
+            }
             if is_vertical && slot.is_whole_width() {
                 let sides = Sides {
                     top: place == 0,

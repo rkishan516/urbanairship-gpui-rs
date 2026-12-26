@@ -100,6 +100,9 @@ struct Plan {
     boxes: HashMap<NodeId, usize>,
     cells: HashMap<NodeId, usize>,
     leaves: HashMap<usize, Leaf>,
+    outers: HashMap<usize, usize>,
+    /// How high the box around each button with words is, once that has its place.
+    outer_heights: RefCell<HashMap<usize, Rc<Cell<Option<Pixels>>>>>,
     /// The room around what GPUI measures that the layout adds.
     paddings: HashMap<usize, Sides>,
     measured: RefCell<HashMap<NodeId, Rc<Measured>>>,
@@ -125,6 +128,8 @@ impl Plan {
             boxes: std::mem::take(&mut web.boxes),
             cells: std::mem::take(&mut web.cells),
             leaves: std::mem::take(&mut web.leaves),
+            outers: std::mem::take(&mut web.outers),
+            outer_heights: RefCell::default(),
             web: RefCell::new(web),
             measured: RefCell::default(),
             wishes: RefCell::default(),
@@ -352,6 +357,16 @@ impl SceneView {
         slot.points_high.is_some_and(|height| height < two_rows)
     }
 
+    /// How high the box around the button that is drawn now becomes.
+    pub(super) fn height_around_button(&self) -> Rc<Cell<Option<Pixels>>> {
+        let Some(Current { plan, around }) = &self.grid_widths.current else {
+            return Rc::default();
+        };
+        (plan.outer_heights.borrow_mut().entry(*around))
+            .or_default()
+            .clone()
+    }
+
     fn lie_in(&mut self, around: usize) {
         if let Some(current) = &mut self.grid_widths.current {
             current.around = around;
@@ -544,6 +559,37 @@ fn snap(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     Bounds::from_corners(bounds.origin.map(whole), point(whole(far.x), whole(far.y)))
 }
 
+/// Puts `content` at `exact` in a layout for all of `whole`. GPUI rounds each length to whole pixels
+/// of the screen, but not a part of another one.
+fn request_inside(
+    content: LayoutId,
+    exact: Bounds<Pixels>,
+    whole: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> LayoutId {
+    // GPUI moves an edge halfway between two pixels left or up, and a browser right or down.
+    const BIT: f32 = 1. / 256.;
+    let part = |length: Pixels, of: Pixels| relative(f32::from(length) / f32::from(of).max(1.));
+    let away = exact.origin - whole.origin + point(px(BIT), px(BIT));
+    let mut inside = Style {
+        position: Position::Absolute,
+        size: size(
+            part(exact.size.width, whole.size.width).into(),
+            part(exact.size.height, whole.size.height).into(),
+        ),
+        ..Style::default()
+    };
+    inside.inset.left = part(away.x, whole.size.width).into();
+    inside.inset.top = part(away.y, whole.size.height).into();
+    let inside = window.request_layout(inside, [content], cx);
+    let around = Style {
+        size: size(relative(1.).into(), relative(1.).into()),
+        ..Style::default()
+    };
+    window.request_layout(around, [inside], cx)
+}
+
 /// A view at its place in a [`Plan`].
 struct At {
     plan: Rc<Plan>,
@@ -598,14 +644,19 @@ impl At {
         }
         let bounds = self.plan.bounds(self.id, self.around);
         (self.plan.origins.borrow_mut()).insert(self.id, bounds.origin);
-        let exact = bounds.size.width;
+        let exact = bounds;
         let bounds = snap(bounds, window);
-        let mut room = bounds.size;
-        // Words must not break for the part of a pixel that their box lost.
-        if self.plan.leaves.contains_key(&self.id) {
-            room.width = room.width.max(exact);
+        if let Some(height) = self.plan.outer_heights.borrow().get(&self.id) {
+            let outer = self.plan.outers.get(&self.id);
+            let outer = outer.map(|id| self.plan.bounds(*id, self.around));
+            height.set(outer.map(|outer| snap(outer, window).size.height));
         }
-        window.compute_layout(content, room.map(AvailableSpace::Definite), cx);
+        // Words keep the part of a pixel at which their box is, and all of its width.
+        let content = match self.plan.leaves.contains_key(&self.id) && exact != bounds {
+            true => request_inside(content, exact, bounds, window, cx),
+            false => content,
+        };
+        window.compute_layout(content, bounds.size.map(AvailableSpace::Definite), cx);
         let layer = (self.layer.as_ref())
             .map(|layer| Box::new((bounds, layer.insert_hitbox(bounds, window))));
         (bounds.origin, layer)

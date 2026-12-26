@@ -4,6 +4,8 @@ use gpui::{TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
+#[cfg(windows)]
+use crate::selection::in_real_fonts;
 use crate::support::{Scene, layout};
 
 const RED: u32 = 0xFF0000;
@@ -288,4 +290,86 @@ fn a_button_is_never_lower_than_the_room_around_its_words_and_its_border(cx: &mu
         let mut scene = Scene::settled(cx, layout(&placed(json!(100), json!("9%"), button)));
         assert_eq!(scene.at("go").size.height, px(high), "a border of {stroke}");
     }
+}
+
+/// The Web SDK has two boxes with the fill of the button. The outer one keeps to its room, and has
+/// rounder corners for its height than the inner one.
+#[gpui::test]
+fn the_box_around_a_button_that_is_too_high_shows_beside_its_corners(cx: &mut TestAppContext) {
+    let button = json!({
+        "type": "label_button", "identifier": "go",
+        "background_color": hex("#FF0000"),
+        "border": { "radius": 300 },
+        "label": { "type": "label", "text": "Go", "text_appearance": {
+            "font_size": 14, "color": hex("#000000"), "alignment": "center",
+        } },
+    });
+    let margin = json!({ "margin": { "top": 3, "bottom": 3, "start": 3, "end": 3 } });
+    let inside = merged(sized(json!("100%"), json!("100%"), button), margin);
+    let framed = merged(
+        stack(vec![centered(inside)]),
+        json!({ "border": { "stroke_width": 5, "stroke_color": hex("#0000FF") } }),
+    );
+    let mut scene = Scene::settled(cx, layout(&placed(json!(80), json!(28), framed)));
+    let at = scene.at("go");
+    assert_eq!(at.size.height, px(24.), "its room is 12 high");
+    // Inside a corner of 6 points, but not of 12.
+    assert_eq!(scene.colors_at(at.origin + point(px(2.5), px(2.5))), [RED]);
+    let corner = scene.colors_at(at.origin + point(px(0.5), px(0.5)));
+    assert!(corner.is_empty(), "{corner:X?}");
+}
+
+/// GPUI's masks do not know the border of a box with round corners.
+#[gpui::test]
+fn a_border_that_leaves_no_room_hides_what_is_inside(cx: &mut TestAppContext) {
+    let inner = json!({
+        "background_color": hex("#0000FF"),
+        "border": { "radius": 40, "stroke_width": 8, "stroke_color": hex("#0000FF") },
+    });
+    let outer = json!({
+        "background_color": hex("#FF0000"),
+        "border": {
+            "stroke_width": 12, "radius": 24,
+            "stroke_color": { "default": { "type": "hex", "hex": "#FF0000", "alpha": 0.8 } },
+            "corner_radius": { "top_left": 0, "top_right": 50, "bottom_left": 0, "bottom_right": 30 },
+        },
+    });
+    let margin = json!({ "margin": { "top": 3, "bottom": 3, "start": 3, "end": 3 } });
+    let inner = merged(stack(vec![]), inner);
+    let inner = merged(sized(json!("100%"), json!("100%"), inner), margin);
+    let outer = merged(stack(vec![centered(inner)]), outer);
+    let mut scene = Scene::settled(cx, layout(&placed(json!(24), json!(54), outer)));
+    assert_eq!(scene.lines_in_sight(BLUE), [] as [[f32; 4]; 0]);
+    assert_eq!(scene.boxes("panel", BLUE), [] as [[f32; 4]; 0]);
+}
+
+/// Two pixels of the screen are one point here.
+#[cfg(windows)]
+#[test]
+fn words_keep_the_part_of_a_pixel_where_they_are() {
+    let last_letter = |start: f64, top: f64| {
+        let margin = json!({ "margin": { "top": top, "start": start } });
+        let words = merged(sized(json!(80), json!(20), label("words")), margin);
+        let start = json!({ "position": { "horizontal": "start", "vertical": "top" } });
+        let words = stack(vec![merged(words, start)]);
+        let mut letter = None;
+        in_real_fonts(layout(&placed(json!(200), json!(100), words)), |scene| {
+            letter = Some(scene.last_letter());
+        });
+        letter.unwrap()
+    };
+    let at = last_letter(10., 10.);
+    let away = |start, top| last_letter(start, top) - at;
+    assert_eq!(
+        away(10.25, 10.),
+        point(0., 0.),
+        "half a pixel, to which it adds its own part"
+    );
+    assert_eq!(away(10.5, 10.), point(1., 0.));
+    assert_eq!(
+        away(10., 10.2),
+        point(0., 1.),
+        "the baseline is just below the middle of a pixel"
+    );
+    assert_eq!(away(10., 10.5), point(0., 1.));
 }

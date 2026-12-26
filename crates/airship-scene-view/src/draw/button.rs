@@ -86,14 +86,14 @@ impl SceneView {
         let is_enabled = self.state.is_enabled(view.id);
         let element = match button.content {
             // The Web SDK has two boxes for it. The outer one keeps to the height that the layout
-            // states, and the inner one, which has the border, grows with its words. Both have the
+            // gives it, and the inner one, which has the border, grows with its words. Both have the
             // fill, but the outer one is white if the button takes no input.
             ButtonContent::Label { .. } => {
                 let outer = match is_enabled {
                     true => self.fill(view),
                     false => Some(white()),
                 };
-                let height = slot.points_high.map(px);
+                let height = self.height_around_button();
                 element.when_some(outer, |element, fill| element.on_box(fill, height))
             }
             ButtonContent::Image { .. } if !is_enabled => element.bg(white()),

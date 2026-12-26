@@ -196,9 +196,10 @@ impl Button {
     }
 
     /// Paints a box with this `fill` below the button and its border. It has the corners of the
-    /// button and starts at its top, but keeps to this `height` where the button is higher.
+    /// button and starts at its top, but keeps to this `height`, if there is one once it is painted,
+    /// where the button is higher.
     #[doc(hidden)]
-    pub fn on_box(mut self, fill: Hsla, height: Option<Pixels>) -> Self {
+    pub fn on_box(mut self, fill: Hsla, height: Rc<Cell<Option<Pixels>>>) -> Self {
         self.outer = Some(OuterBox { fill, height });
         self
     }
