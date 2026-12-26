@@ -6,6 +6,7 @@ mod button;
 mod choice;
 mod composite;
 mod container;
+mod glyph_room;
 mod gradient;
 mod graphic;
 mod grid;
@@ -15,11 +16,13 @@ mod image;
 mod indicator;
 mod input;
 mod label;
+mod least;
 mod list;
 mod nest;
 mod pager;
 mod pager_controller;
 mod rows;
+mod share_row;
 mod squares;
 
 pub(crate) use container::can_scroll;
@@ -233,6 +236,7 @@ impl SceneView {
             behind: self.behind_content(view, slot),
             ..slot
                 .within_wrapper()
+                .less_high(self.borders(view))
                 .with_corners(self.inner_corners(view, slot))
         }
     }

@@ -17,6 +17,7 @@ mod forms;
 mod grids;
 mod host;
 mod host_style;
+mod hugging;
 mod images;
 mod incomplete;
 mod inference;

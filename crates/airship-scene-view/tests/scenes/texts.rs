@@ -274,6 +274,56 @@ fn a_row_higher_than_its_label_starts_at_the_top(cx: &mut TestAppContext) {
     assert_eq!(rows_in(cx, 20, &label), [(words, 36.)]);
 }
 
+/// Where the first line under the words of `view` may show in a box of 100 by `height` points:
+/// the top and the bottom.
+fn room_of_words(cx: &mut TestAppContext, height: Value, view: &Value) -> (f32, f32) {
+    let item = sized(json!(100), height, view.clone());
+    let scene = Scene::open(cx, full(list("vertical", vec![item])));
+    let (lines, scale) = scene
+        .cx
+        .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+    let room = lines[0].content_mask.bounds;
+    (room.top().as_f32() / scale, room.bottom().as_f32() / scale)
+}
+
+/// Measured with letters of 24 pixels and a multiplier of 0.4: only 9.6 pixels of them show.
+#[gpui::test]
+fn rows_lower_than_their_letters_cut_them(cx: &mut TestAppContext) {
+    let low = json!({ "line_height_multiplier": 0.4 });
+    let label = small("first\nsecond", low);
+    let button = json!({ "type": "label_button", "identifier": "go", "label": label });
+    assert_eq!(room_of_words(cx, json!("auto"), &label), (0., 8.));
+    for view in [&label, &button] {
+        assert_eq!(room_of_words(cx, json!(40), view), (16., 24.), "the middle");
+        assert_eq!(room_of_words(cx, json!(6), view), (0., 6.));
+    }
+}
+
+/// Two texts of 24 share 36. As in the Web SDK, each starts at the top of its 18, and its last row
+/// is cut there.
+#[gpui::test]
+fn a_label_lower_than_its_words_shows_the_top_of_them(cx: &mut TestAppContext) {
+    let (_, first_line) = height(cx, "first\nsecond", json!({}));
+    for width in [json!("100%"), json!("auto")] {
+        let texts = ["first\nsecond", "third\nfourth"].map(|text| {
+            let label = small(text, json!({}));
+            sized(width.clone(), json!("auto"), label)
+        });
+        let low = sized(json!(100), json!(36), list("vertical", texts.into()));
+        let scene = Scene::open(cx, full(list("vertical", vec![low])));
+        let lines = scene.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let lines = window.painted_underlines().into_iter().map(|line| {
+                let room = line.content_mask.bounds;
+                [line.bounds.top(), room.top(), room.bottom()].map(|it| it.as_f32() / scale)
+            });
+            lines.collect::<Vec<_>>()
+        });
+        let expected = [[first_line, 0., 18.], [18. + first_line, 18., 36.]];
+        assert_eq!(lines, expected, "labels of a width of {width}");
+    }
+}
+
 #[gpui::test]
 fn a_text_without_a_size_has_16_pixels(cx: &mut TestAppContext) {
     let look = json!({ "color": hex("#000000"), "styles": ["underlined"], "alignment": "start" });
@@ -548,4 +598,26 @@ fn a_label_without_words_has_no_row(cx: &mut TestAppContext) {
         assert_eq!(marks.len(), 1, "{name}");
         assert!((marks[0][1] - expected).abs() <= 0.5, "{name}: {marks:?}");
     }
+}
+
+/// As in the Web SDK, where a click in the middle puts the caret into the field.
+#[gpui::test]
+fn a_field_over_a_button_takes_the_press(cx: &mut TestAppContext) {
+    let field = json!({
+        "type": "text_input", "identifier": "field", "input_type": "text_multiline",
+        "text_appearance": { "font_size": 16, "color": hex("#000000") },
+    });
+    let place = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+    let button = sized(json!(40), json!(20), button("go", json!({})));
+    let field = sized(json!("auto"), json!("auto"), field);
+    let items = [button, field].map(|item| merged(item, place.clone()));
+    let stack = json!({ "type": "container", "items": items });
+    let stack = sized(json!(260), json!("auto"), stack);
+    let mut scene = Scene::open(cx, full(form(vec![list("vertical", vec![stack])])));
+    let empty = scene.at("field").size.width;
+    scene.click("field");
+    scene.cx.simulate_input("words");
+    scene.wait(0.2);
+    let written = scene.at("field").size.width;
+    assert!(written > empty, "{empty:?} wide before, {written:?} after");
 }
