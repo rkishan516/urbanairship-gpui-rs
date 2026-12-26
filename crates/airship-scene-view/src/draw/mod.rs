@@ -32,8 +32,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use airship_layout::model::{
-    Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind,
-    ToggleStyle, View, ViewKind,
+    Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind, View,
+    ViewKind,
 };
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, DrawnText, FocusRing, Reach, round_clip};
@@ -477,10 +477,7 @@ impl SceneView {
                 matches!(view.kind, ViewKind::Checkbox(_) | ViewKind::RadioInput(_)),
                 Button::ring_after_press,
             )
-            .when(
-                matches!(&view.kind, ViewKind::Toggle(it) if matches!(it.style, ToggleStyle::Checkbox { .. })),
-                Button::square_content,
-            )
+            .when_some(self.figure_of(view), Button::figure)
             .on_press(cx.listener(if is_control {
                 Self::take_press
             } else {

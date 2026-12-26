@@ -12,12 +12,17 @@ use gpui::{
     MouseDownEvent, MouseUpEvent, Pixels, Point, Window, WindowId, point,
 };
 
+use crate::round_clip::Reach;
+
 /// What is known of the presses in one window.
 #[derive(Default)]
 struct Presses {
     /// The layers of which one has taken the event that is under way.
     taken_in: Weak<()>,
     last: Option<Point<Pixels>>,
+    /// Whether an element has the event that is outside of its bounds, and so maybe also outside
+    /// of its layer.
+    is_beyond: bool,
 }
 
 thread_local! {
@@ -34,6 +39,30 @@ fn presses<R>(window: &Window, with: impl FnOnce(&mut Presses) -> R) -> R {
 #[doc(hidden)]
 pub fn is_covered(window: &Window) -> bool {
     presses(window, |presses| presses.taken_in.strong_count() > 0)
+}
+
+/// Lets the layers around an element with this `reach` take the presses that it has outside of its
+/// bounds. The element calls it before it paints, so that its own listeners run first.
+pub(crate) fn listen_beyond(reach: Reach, window: &mut Window) {
+    let mask = window.content_mask().bounds;
+    let is_beyond = move |at: Point<Pixels>| mask.contains(&at) && reach.is_beyond(at);
+    let note = |presses: &mut Presses, is_beyond: bool| {
+        presses.is_beyond |= is_beyond && presses.taken_in.strong_count() == 0;
+    };
+    let is_pressed = is_beyond.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+        if phase.bubble() && event.button == MouseButton::Left {
+            presses(window, |all| note(all, is_pressed(event.position)));
+        }
+    });
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+        if phase.bubble() && event.button == MouseButton::Left {
+            presses(window, |all| {
+                let is_hit = is_beyond(event.position) || all.last.is_some_and(&is_beyond);
+                note(all, is_hit);
+            });
+        }
+    });
 }
 
 /// Elements over each other, of which the topmost under the pointer takes a press with the left
@@ -118,9 +147,10 @@ impl Layer {
                 DispatchPhase::Capture => {
                     presses.taken_in = Weak::new();
                     presses.last = Some(event.position);
+                    presses.is_beyond = false;
                 }
                 DispatchPhase::Bubble => {
-                    let is_hit = area.contains(&event.position);
+                    let is_hit = presses.is_beyond || area.contains(&event.position);
                     pass(&token, is_lowest, is_hit, &mut presses.taken_in);
                 }
             });
@@ -131,11 +161,14 @@ impl Layer {
                 return;
             }
             presses(window, |presses| match phase {
-                DispatchPhase::Capture => presses.taken_in = Weak::new(),
+                DispatchPhase::Capture => {
+                    presses.taken_in = Weak::new();
+                    presses.is_beyond = false;
+                }
                 DispatchPhase::Bubble => {
                     // A click is only for what is under the press and under the release.
                     let was_hit = presses.last.is_some_and(|press| area.contains(&press));
-                    let is_hit = was_hit || area.contains(&event.position);
+                    let is_hit = presses.is_beyond || was_hit || area.contains(&event.position);
                     pass(&token, is_lowest, is_hit, &mut presses.taken_in);
                 }
             });

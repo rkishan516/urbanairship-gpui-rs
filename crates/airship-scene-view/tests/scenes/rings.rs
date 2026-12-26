@@ -302,6 +302,39 @@ fn the_ring_of_a_toggle_goes_around_its_square_figure(cx: &mut TestAppContext) {
     }
 }
 
+/// It is 32 points wide and high in every size of the toggle, and nothing cuts it.
+#[gpui::test]
+fn the_ring_of_a_toggle_goes_around_a_switch_that_is_larger(cx: &mut TestAppContext) {
+    const RING: u32 = 0x101010;
+    const SWITCH: u32 = 0xaa0000;
+    let colors = json!({ "on": hex("#00aa00"), "off": hex("#aa0000") });
+    let toggle = json!({
+        "type": "toggle", "identifier": "own",
+        "style": { "type": "switch", "toggle_colors": colors },
+    });
+    let border = json!({ "radius": 12, "stroke_width": 2, "stroke_color": hex("#0000ff") });
+    let square = merged(border.clone(), json!({ "radius": 0 }));
+    for (border, inset) in [(json!({}), 0.), (square, 2.), (border, 2.)] {
+        let case = border.to_string();
+        let view = merged(toggle.clone(), json!({ "border": border }));
+        let below = sized(json!(180), json!(150), label("Below"));
+        let view = list("vertical", vec![sized(json!(24), json!(24), view), below]);
+        let mut scene = Scene::settled(cx, full(form(vec![view])));
+        let own = scene.at("own").origin;
+        let at = |x: f32, y: f32| own + point(px(inset + x), px(inset + y));
+        // Over the right side of the border, and beyond it.
+        for x in [21., 27.] {
+            assert_eq!(scene.color_at(at(x, 16.)), SWITCH, "{case}: {x}");
+        }
+        scene.press("tab");
+        for (x, y) in [(32.5, 16.), (16., 32.5)] {
+            let is_ring =
+                scene.color_at(at(x, y)) == RING || scene.paths_at(at(x, y)).contains(&RING);
+            assert!(is_ring, "{case}: {x}, {y}");
+        }
+    }
+}
+
 #[gpui::test]
 fn the_ring_of_a_button_that_is_off_is_as_pale_as_the_button(cx: &mut TestAppContext) {
     let off = json!({ "enabled": ["form_validation"], "background_color": hex("#336699") });

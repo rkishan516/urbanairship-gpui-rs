@@ -7,7 +7,7 @@ use gpui::{
 use crate::focus::{clickable, control_focus, disable, shown_on_focus, shows_focus_ring};
 use crate::focus_ring::FocusRing;
 use crate::layers::is_covered;
-use crate::round_clip::{Reach, round_clip};
+use crate::round_clip::{Figure, Reach, round_clip};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -30,7 +30,7 @@ pub struct Button {
     focus: Option<FocusHandle>,
     focus_ring: FocusRing,
     is_marked_by_press: bool,
-    has_square_content: bool,
+    figure: Option<Figure>,
     hover: Option<Restyle>,
     pressed: Option<Restyle>,
     on_click: Option<ClickHandler>,
@@ -51,7 +51,7 @@ impl Button {
             focus: None,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             is_marked_by_press: false,
-            has_square_content: false,
+            figure: None,
             hover: None,
             pressed: None,
             on_click: None,
@@ -95,11 +95,11 @@ impl Button {
         self
     }
 
-    /// What the button holds is as high as the inside of the button is wide. The ring goes around
-    /// both.
+    /// What the button draws and can be pressed on, also outside of its bounds. The ring goes
+    /// around both. It needs [`uncut_content`](Self::uncut_content) to lie over the border.
     #[doc(hidden)]
-    pub fn square_content(mut self) -> Self {
-        self.has_square_content = true;
+    pub fn figure(mut self, figure: Figure) -> Self {
+        self.figure = Some(figure);
         self
     }
 
@@ -195,7 +195,7 @@ impl RenderOnce for Button {
         let clipped = |base| {
             round_clip(base)
                 .focus_ring(ring)
-                .square_content(self.has_square_content)
+                .figure(self.figure)
                 .reach(reach.clone())
                 .uncut_content(self.uncut)
                 .veil(self.veil)

@@ -3,7 +3,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Button, FocusRing, text_baseline};
+use airship_ui::{Button, Figure, FocusRing, text_baseline};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Canvas, Context, Corners, Edges, ElementId, Hsla, Pixels,
     Point, Role, SharedString, TextAlign, Toggled, Window, canvas, div, fill, point, prelude::*,
@@ -42,7 +42,7 @@ impl SceneView {
                         px(0.)
                     };
                     let figure = switch(is_on, color, |area| (area.origin, px(1.)));
-                    let figure = figure.flex_none().size(px(32.)).mb(below);
+                    let figure = figure.flex_none().size(SWITCH_SIDE).mb(below);
                     figure.into_any_element()
                 } else {
                     slot = as_square(slot);
@@ -94,6 +94,20 @@ impl SceneView {
             frame.name = Name::Else(name);
         }
         self.frame(view, slot, frame, cx)
+    }
+
+    /// A toggle in a controller has none, its shapes fit in it.
+    pub(super) fn figure_of(&self, view: &View) -> Option<Figure> {
+        let ViewKind::Toggle(toggle) = &view.kind else {
+            return None;
+        };
+        Some(match toggle.style {
+            ToggleStyle::Checkbox { .. } => Figure::Filling,
+            ToggleStyle::Switch { .. } => Figure::Fixed {
+                side: SWITCH_SIDE,
+                is_at_right: self.is_rtl(),
+            },
+        })
     }
 
     pub(super) fn draw_toggle_layout(
@@ -235,6 +249,9 @@ impl SceneView {
 
 /// The Web SDK has no limit. This one keeps a layout from taking all of the memory.
 const MOST_SCORES: usize = 500;
+
+/// Of the figure of a `toggle` with the style `switch`.
+const SWITCH_SIDE: Pixels = px(32.);
 
 /// A number of a score where the Web SDK has it. Its baseline is half the height of an "x" and a
 /// twentieth of the square below the middle. The Web SDK ignores the `kerning` of the number.
