@@ -290,3 +290,41 @@ fn margins_meet_in_a_column_without_lengths(cx: &mut TestAppContext) {
     assert_near(&red, &[[0., 3., 16.8, 16.8], [0., 49.6, 16.8, 16.8]]);
     assert_near(&blue, &[[0., 27.8, 16.8, 16.8]]);
 }
+
+fn columns(items: Vec<Value>) -> Value {
+    let gap = json!({ "type": "fixed", "space": 4 });
+    let columns = json!({ "type": "fixed", "count": 2 });
+    let config = json!({ "columns": columns, "column_spacing": gap });
+    json!({ "type": "grid_layout", "config": config, "items": items })
+}
+
+/// A grid of 2 has no room for two columns and what is between them. In one of 40 each has 18.
+#[gpui::test]
+fn an_item_keeps_its_width_in_a_grid_without_room_for_columns(cx: &mut TestAppContext) {
+    for (wide, seen_wide) in [(2, 90.), (40, 18.)] {
+        let grid = columns(vec![block(json!(90), json!(10), "#FF0000")]);
+        let [red, _] = seen(cx, sized(json!(wide), json!("auto"), grid));
+        assert_eq!(red.len(), 1);
+        assert_eq!(red[0][2], seen_wide, "in a grid {wide} wide");
+    }
+}
+
+/// Such a grid is as wide as the nearest box whose width is known, here the message.
+#[gpui::test]
+fn a_grid_in_a_box_of_unknown_width_is_as_wide_as_the_message(cx: &mut TestAppContext) {
+    let grid = || {
+        columns(vec![
+            auto(filled("#FF0000", label("Ok"))),
+            auto(filled("#0000FF", label("Ok"))),
+        ])
+    };
+    let whole = |view| sized(json!("100%"), json!("auto"), view);
+    let part = list("horizontal", vec![whole(container(vec![whole(grid())]))]);
+    let button = json!({ "type": "button_layout", "identifier": "grid", "view": grid() });
+    let button = list("horizontal", vec![auto(button)]);
+    for view in [auto(part), whole(button)] {
+        let [red, blue] = seen(cx, view);
+        assert_near(&red, &[[65.6, 0., 16.8, 16.8]]);
+        assert_near(&blue, &[[217.6, 0., 16.8, 16.8]]);
+    }
+}

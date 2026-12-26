@@ -41,6 +41,8 @@ pub struct Told {
     pub stated_height: Dimension,
     /// Whether the view around has a stated width.
     pub has_wide_parent: bool,
+    /// Whether the width of the view around is known. A part of an unknown width is not.
+    pub is_width_around_known: bool,
     /// Whether the height of the view around is known.
     pub has_high_parent: bool,
     /// Whether it can be as high as it likes, in a scroll layout.
@@ -64,6 +66,7 @@ impl Told {
             stated_width: width,
             stated_height: height,
             has_wide_parent: true,
+            is_width_around_known: true,
             has_high_parent: height != Dimension::Auto,
             is_scrolled: false,
             is_scroll_content: false,
@@ -94,6 +97,13 @@ enum Script {
     },
     /// As wide as what is in this box.
     WidthOf { grid: usize, around: usize },
+    /// No wider than their columns, if there is room for columns.
+    Cells {
+        grid: usize,
+        count: usize,
+        /// The items with a width in points, and that width.
+        items: Vec<(usize, f32)>,
+    },
     /// No higher than what the window leaves.
     Window { scroll: usize, below: Vec<Below> },
     /// The least heights of the items of a column.
@@ -216,8 +226,16 @@ impl WebTree {
         }
         let whole = Dimension::Percent(100.);
         Self::build(state, ways, |builder| {
-            let own = builder.cell(own, Told::root(whole, whole), true, true);
-            builder.add(stack(true), vec![own])
+            let cell = builder.cell(own, Told::root(whole, whole), true);
+            let around = builder.add(stack(true), vec![cell]);
+            if let Dimension::Points(width) = own.size.width {
+                builder.web.scripts.push(Script::Cells {
+                    grid: around,
+                    count: 1,
+                    items: vec![(cell, within_reach(width))],
+                });
+            }
+            around
         })
     }
 
@@ -347,6 +365,20 @@ impl Script {
             Self::WidthOf { grid, around } => {
                 let inside = places[*around].width - tree.layout(*around).padding.across();
                 has_changed |= set(&mut tree.layout_mut(*grid).width, Length::Points(inside));
+            }
+            Self::Cells { grid, count, items } => {
+                let own = tree.layout(*grid);
+                let gaps = own.gap * (count - 1) as f32;
+                let inside = places[*grid].width - own.padding.across();
+                let column = (inside - gaps) / *count as f32;
+                for (item, width) in items {
+                    let own = tree.layout_mut(*item);
+                    let most = match column > 0. {
+                        true => (column - own.margin.across()).max(0.),
+                        false => f32::INFINITY,
+                    };
+                    has_changed |= set(&mut own.width, Length::Points(width.min(most)));
+                }
             }
             Self::Window { scroll, below } => {
                 let mut free = window - top - places[*scroll].y;
@@ -599,7 +631,13 @@ impl<'a> Builder<'a> {
             ViewKind::ScrollLayout(it) => self.scroll_across(view, it, told),
             _ => match within(view) {
                 Some(content) if self.shown(content) => {
-                    let inside = self.view(content, told);
+                    let is_button = matches!(view.kind, ViewKind::Button(_));
+                    let inside = Told {
+                        is_width_around_known: told.is_width_around_known
+                            && !(is_button && told.width == Dimension::Auto),
+                        ..told
+                    };
+                    let inside = self.view(content, inside);
                     let layout = Layout {
                         width: FULL,
                         height: FULL,
@@ -799,6 +837,7 @@ impl<'a> Builder<'a> {
                 stated_width: width,
                 stated_height: height,
                 has_wide_parent: false,
+                is_width_around_known: false,
                 has_high_parent: told.height != Dimension::Auto,
                 is_scrolled: false,
                 is_scroll_content: false,
@@ -844,9 +883,7 @@ impl<'a> Builder<'a> {
             .iter()
             .all(|item| matches!(item.size.width, Dimension::Percent(part) if part != 100.));
         let first_grid = self.grids.len();
-        let cells = items
-            .iter()
-            .map(|item| self.cell(*item, told, has_width, false));
+        let cells = items.iter().map(|item| self.cell(*item, told, has_width));
         let cells = cells.collect();
         let layout = Layout {
             padding: self.edges(view),
@@ -861,7 +898,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The box around an item of a container, or of a grid.
-    fn cell(&mut self, item: Item<'a>, around: Told, has_width: bool, is_in_grid: bool) -> usize {
+    fn cell(&mut self, item: Item<'a>, around: Told, has_width: bool) -> usize {
         let Size { width, height, .. } = item.size;
         let is_free = around.stated_width == Dimension::Auto;
         let is_whole = matches!(width, Dimension::Percent(part) if part == 100.);
@@ -898,10 +935,6 @@ impl<'a> Builder<'a> {
             } else {
                 FULL
             },
-            max_width: match width {
-                Dimension::Points(_) if is_in_grid => Length::Room,
-                _ => Length::Auto,
-            },
             align_items: Align::Center,
             justify: Align::Center,
             align_self: Some(down(item.position.vertical)),
@@ -928,6 +961,7 @@ impl<'a> Builder<'a> {
             stated_width: width,
             stated_height: height,
             has_wide_parent: !is_free,
+            is_width_around_known: around.width != Dimension::Auto,
             has_high_parent: around.height != Dimension::Auto,
             is_scrolled: around.is_scrolled && height == Dimension::Auto,
             is_scroll_content: false,
@@ -1236,6 +1270,7 @@ impl<'a> Builder<'a> {
             stated_width: width,
             stated_height: height,
             has_wide_parent,
+            is_width_around_known: around.told.width != Dimension::Auto,
             has_high_parent,
             is_scrolled: is_scrolled && height == Dimension::Auto,
             is_scroll_content: false,
@@ -1253,6 +1288,7 @@ impl<'a> Builder<'a> {
         let GridColumns::Fixed { count } = config.columns else {
             return self.leaf(view, told);
         };
+        let count = count.clamp(1, 100) as usize;
         let gap = within_reach(config.column_spacing.least());
         let row_gap = within_reach(config.row_spacing.least());
         let order = self.state.item_order(view.id);
@@ -1269,8 +1305,12 @@ impl<'a> Builder<'a> {
         };
         let grids = std::mem::take(&mut self.grids);
         let mut cells = Vec::new();
+        let mut stated = Vec::new();
         for item in items {
-            let own = self.cell(Item::of(item), inside, true, true);
+            let own = self.cell(Item::of(item), inside, true);
+            if let Dimension::Points(width) = item.size.width {
+                stated.push((own, within_reach(width)));
+            }
             let own = self.add(stack(true), vec![own]);
             self.know_width(own, 0);
             let layout = Layout {
@@ -1281,7 +1321,7 @@ impl<'a> Builder<'a> {
             cells.push(self.add(layout, vec![own]));
         }
         let layout = Layout {
-            kind: Kind::Grid(count.clamp(1, 100) as usize),
+            kind: Kind::Grid(count),
             width: FULL,
             height: if told.height == Dimension::Auto {
                 Length::Auto
@@ -1295,8 +1335,17 @@ impl<'a> Builder<'a> {
         };
         let id = self.add(layout, cells);
         self.web.boxes.insert(view.id, id);
+        self.web.scripts.push(Script::Cells {
+            grid: id,
+            count,
+            items: stated,
+        });
         self.grids = grids;
-        if told.width == Dimension::Auto && (!told.has_wide_parent || told.is_scroll_content) {
+        let is_free = matches!(
+            told.stated_width,
+            Dimension::Auto | Dimension::Percent(100.)
+        ) || told.width == Dimension::Auto;
+        if is_free && (!told.is_width_around_known || told.is_scroll_content) {
             self.grids.push(id);
         }
         id

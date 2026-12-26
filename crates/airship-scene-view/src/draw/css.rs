@@ -15,8 +15,6 @@ pub enum Length {
     /// Of the box around, where 1 is all of it.
     Part(f32),
     MaxContent,
-    /// What the margins leave of the box around.
-    Room,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -492,7 +490,7 @@ impl<'a> Solver<'a> {
                 most: width,
             },
             Length::MaxContent => self.wish(id).map_most(),
-            Length::Auto | Length::Part(_) | Length::Room => self.wish(id),
+            Length::Auto | Length::Part(_) => self.wish(id),
         };
         let content = wish.most;
         let least = match layout.min_width {
@@ -511,7 +509,6 @@ impl<'a> Solver<'a> {
     fn least_in_stack(&mut self, id: usize) -> f32 {
         let layout = *self.layout(id);
         let least = match (layout.width, layout.min_width) {
-            (Length::Points(_), _) if layout.max_width == Length::Room => 0.,
             (Length::Points(_), _) | (_, Length::Auto) => return self.wish_outside(id).least,
             (_, Length::Points(least)) => least,
             _ => 0.,
@@ -538,7 +535,6 @@ impl<'a> Solver<'a> {
             Length::Points(width) => Some(width),
             Length::Part(part) => Some(part * whole),
             Length::MaxContent => Some(self.wish(id).most),
-            Length::Room => Some(whole - self.layout(id).margin.across()),
         }
     }
 
@@ -567,7 +563,7 @@ impl<'a> Solver<'a> {
         let points = |length| match length {
             Length::Points(height) => Some(height),
             Length::Part(part) => whole.map(|whole| part * whole),
-            Length::Auto | Length::MaxContent | Length::Room => None,
+            Length::Auto | Length::MaxContent => None,
         };
         let least = points(layout.min_height)
             .unwrap_or(0.)
@@ -846,7 +842,7 @@ impl<'a> Solver<'a> {
             let part = |length| match length {
                 Length::Points(height) => Some(height),
                 Length::Part(part) => whole.map(|whole| part * whole),
-                Length::Auto | Length::MaxContent | Length::Room => None,
+                Length::Auto | Length::MaxContent => None,
             };
             let said = part(own.height);
             let content = |solver: &mut Self| {
