@@ -507,3 +507,26 @@ fn a_round_button_that_is_off_fades_as_one_picture(cx: &mut TestAppContext) {
         assert_eq!(shown, [0x9E9EFF, 0xFF9E9E, 0xFF9E9E, 0xFF9E9E], "{name}");
     }
 }
+
+/// They are infinite as one of GPUI's lengths.
+#[gpui::test]
+fn a_radius_and_a_border_without_measure_are_as_large_as_can_be(cx: &mut TestAppContext) {
+    let view = |radius: f64, width: f64| {
+        let border = json!({ "radius": radius, "stroke_width": width, "stroke_color": hex(BLUE) });
+        let top = json!({ "horizontal": "start", "vertical": "top" });
+        let half = sized(json!("100%"), json!("50%"), empty(RED));
+        let half = merged(half, json!({ "position": top }));
+        let half = json!({ "type": "container", "items": [half], "border": border });
+        in_square(half)
+    };
+    for (radius, width) in [(100., 10.), (1e39, 10.), (1e308, 10.)] {
+        let mut scene = Scene::settled(cx, view(radius, width));
+        let shown = [12., 20., 28., 40.].map(|inset| is_red(&mut scene, inset));
+        assert_eq!(shown, [false, false, false, true], "{radius}");
+    }
+    for width in [1e6, 1e39, 1e308] {
+        let mut scene = Scene::settled(cx, view(0., width));
+        let center = scene.at("panel").center();
+        assert_eq!(scene.color_at(center), 0x0000FF, "{width}");
+    }
+}

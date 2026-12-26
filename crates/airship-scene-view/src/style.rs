@@ -20,8 +20,12 @@ pub(crate) fn hsla(color: Rgba) -> Hsla {
     .into()
 }
 
+/// The longest length in Edge.
+const LONGEST: f64 = 33_554_428.;
+
+/// A larger number than the longest length can be infinite as one of GPUI's.
 pub(crate) fn points(value: f64) -> Pixels {
-    px(value as f32)
+    px(value.clamp(-LONGEST, LONGEST) as f32)
 }
 
 /// How long one side of an element is.
