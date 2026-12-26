@@ -1,19 +1,15 @@
-use std::collections::HashMap;
-
 use airship_layout::model::{
     ColumnWidth, Grid, GridColumns, GridConfig, GridItem, GridSpacing, HorizontalPosition,
     ItemConfig, NodeId, PercentHeightBasis, Position, VerticalPosition, View,
 };
 use airship_layout::scene::SceneEvent;
-use gpui::{AnyElement, Context, StyleRefinement, Window, canvas, point, prelude::*};
+use gpui::{AnyElement, Context, Window, canvas, point, prelude::*};
 
 use super::rows::{Cell, Part, Row, RowHeight, Rows};
+use super::web_tree::is_plain;
 use super::{Frame, hugs};
 use crate::scene_view::SceneView;
-use crate::style::{self, Extent, Slot};
-
-/// How wide each grid was drawn last.
-pub(crate) type GridWidths = HashMap<NodeId, f32>;
+use crate::style::{self, Extent, Sides, Slot};
 
 /// The columns that fit into the width of a grid.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -126,8 +122,8 @@ impl SceneView {
             .grid_config(view.id)
             .unwrap_or(&grid.config)
             .clone();
-        let room = match (self.grid_widths.get(&view.id), slot.width) {
-            (Some(width), _) => *width,
+        let room = match (self.grid_widths.get(view.id), slot.width) {
+            (Some(width), _) => width,
             (None, Extent::Points(width)) => width,
             (None, _) => self.state.environment().window.width as f32,
         };
@@ -164,6 +160,17 @@ impl SceneView {
         let least = GridSpacing::Fixed {
             space: config.row_spacing.least(),
         };
+
+        if is_plain(&self.state, view.id, grid) {
+            let mut children = self.draw_backdrops(view.id, &grid.backgrounds, inside, cx);
+            children.push(self.measure_grid(view.id, cx));
+            for place in places.iter().flatten() {
+                let item = &grid.items[place.item];
+                let slot = Slot::new(item.size, Slot::FILL);
+                children.extend(self.draw(&item.view, slot, window, cx));
+            }
+            return self.frame(view, slot, Frame::column(children), cx);
+        }
 
         let mut rows = Vec::new();
         if let Some(header) = &grid.header {
@@ -245,7 +252,7 @@ impl SceneView {
     fn draw_cell(
         &mut self,
         item: &GridItem,
-        mut slot: Slot,
+        slot: Slot,
         (left, width): (f32, f32),
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -258,17 +265,11 @@ impl SceneView {
             }),
             _ => None,
         };
-        if part.is_some() {
-            slot.height = Extent::Part(1.);
-        }
-        let content = self.draw_in_place(&item.view, slot, item.margin, window, cx)?;
-        let cell = StyleRefinement::default().flex().w_full();
-        let mut cell = style::place(cell, item.position, self.is_rtl());
-        if part.is_some() {
-            cell = cell.h_full();
-        }
+        let is_rtl = self.is_rtl();
+        let mut inside = slot;
+        inside.corners = Sides::without_margin(item.margin, is_rtl).corners(slot.corners);
         Some(Cell {
-            content: content.within(cell).finish(),
+            content: self.draw_grid_cell(item, inside, width, window, cx)?,
             left,
             width,
             down: style::down(item.position.vertical),
@@ -279,7 +280,7 @@ impl SceneView {
     /// An element without height that tells the scene how wide the grid is.
     fn measure_grid(&self, node: NodeId, cx: &mut Context<Self>) -> AnyElement {
         let scene = cx.weak_entity();
-        let known = self.grid_widths.get(&node).copied();
+        let known = self.grid_widths.get(node);
         canvas(
             move |bounds, window, cx| {
                 let width = f32::from(bounds.size.width);

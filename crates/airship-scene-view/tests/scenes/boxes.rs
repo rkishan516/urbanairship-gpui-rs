@@ -256,7 +256,7 @@ fn a_view_has_the_shadow_that_the_layout_names(cx: &mut TestAppContext) {
 
 /// The places are the ones that the Web SDK gives to the same boxes.
 #[gpui::test]
-fn a_box_that_its_border_makes_larger_grows_to_all_sides(cx: &mut TestAppContext) {
+fn a_box_that_its_border_makes_larger_grows_to_the_bottom(cx: &mut TestAppContext) {
     let mut drawn = |width: i32, height: i32, stroke: i32| {
         let border = json!({ "stroke_width": stroke, "stroke_color": hex("#000000") });
         let card = |view: Value| merged(view, json!({ "border": border }));
@@ -275,6 +275,6 @@ fn a_box_that_its_border_makes_larger_grows_to_all_sides(cx: &mut TestAppContext
         (red[0], blue[0][1])
     };
     assert_eq!(drawn(40, 30, 8), ([0., 50., 40., 30.], 80.));
-    assert_eq!(drawn(40, 30, 20), ([0., 45., 40., 40.], 80.));
-    assert_eq!(drawn(60, 30, 20), ([0., 45., 60., 40.], 80.));
+    assert_eq!(drawn(40, 30, 20), ([0., 50., 40., 40.], 80.));
+    assert_eq!(drawn(60, 30, 20), ([0., 50., 60., 40.], 80.));
 }

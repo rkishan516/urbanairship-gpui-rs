@@ -1,10 +1,12 @@
 use airship_layout::model::{PagerIndicator, StoryIndicator, StorySource, StoryStyle, View};
 use airship_ui::{FocusRing, focus_ring_layer};
-use gpui::{AnyElement, Context, Corners, ElementId, Window, div, prelude::*, px, relative};
+use gpui::{
+    AnyElement, Context, Corners, DefiniteLength, ElementId, Window, div, prelude::*, px, relative,
+};
 
 use super::{Frame, Name, graphic, hugs, part_id};
 use crate::scene_view::{SceneView, Under, note_front};
-use crate::style::{self, Slot};
+use crate::style::{self, Extent, Slot};
 
 /// A dot is as high as its view, but never higher than this.
 const LARGEST_DOT: f32 = 32.;
@@ -127,6 +129,10 @@ impl SceneView {
             .durations
             .get(position.index)
             .is_some_and(Option::is_some);
+        let high = |part: f32| match slot.height {
+            Extent::Hug => DefiniteLength::from(px(BAR * part)),
+            _ => relative(part),
+        };
         let segments = shown.map(|segment| {
             let duration = position.durations.get(segment).copied().flatten();
             let is_current = segment == position.index;
@@ -143,7 +149,7 @@ impl SceneView {
                 .relative()
                 .flex_1()
                 .min_w_0()
-                .h(relative(if is_current { 1. } else { thin }))
+                .h(high(if is_current { 1. } else { thin }))
                 .bg(track_color)
                 .child(bar.bg(progress_color))
                 .into_any_element()
@@ -156,9 +162,6 @@ impl SceneView {
         } else {
             layout.flex_row()
         };
-        if hugs(slot.height) {
-            frame.layout = frame.layout.h(px(BAR));
-        }
         frame.name = Name::Inside;
         self.frame(view, slot, frame, cx)
     }

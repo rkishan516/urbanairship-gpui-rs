@@ -88,7 +88,7 @@ impl SceneView {
         let mut frame = Frame::column(children);
         frame.layout = if hugs(slot.height) {
             let mut layout = self.text_style(&appearance, cx);
-            layout.refine(&style::clip(slot.cell_of_words()));
+            layout.refine(&style::clip(StyleRefinement::default().flex().flex_col()));
             layout
         } else {
             self.words_layout(&appearance, slot, cx)
@@ -216,14 +216,24 @@ impl SceneView {
                 .refine(&style::clip(StyleRefinement::default()));
             area
         };
+        let words = match slot.has_one_row {
+            true => words.flex_none(),
+            false => words,
+        };
+        let in_row = |mut area: Div| {
+            if slot.has_one_row {
+                area.style().refine(&self.words_row(content.appearance));
+            }
+            area
+        };
         let words = match (hugs(slot.height), cuts) {
             (true, false) => words.into_any_element(),
             (true, true) => clipped(div()).child(words).into_any_element(),
-            (false, false) => clipped(div().h_full())
+            (false, false) => in_row(clipped(div().h_full()))
                 .child(words.fill_height())
                 .into_any_element(),
             (false, true) => {
-                let rows = clipped(div().min_h_0()).child(words.fill_height());
+                let rows = in_row(clipped(div().min_h_0())).child(words.fill_height());
                 let area = div().min_w_0().h_full().flex().flex_col().justify_center();
                 area.child(rows).into_any_element()
             }
@@ -245,8 +255,11 @@ impl SceneView {
         let end = icon("icon_end", content.icon_end, false);
         let words = start.into_iter().chain([words]).chain(end);
         if slot.fits_content() || is_in_cell {
-            let row = div().min_w_0().children(words);
-            let mut row = row.when(is_in_cell, |row| row.my_auto());
+            let row = div().children(words);
+            let mut row = match is_in_cell {
+                true => row.flex_none().my_auto(),
+                false => row.min_w_0(),
+            };
             row.style().refine(&self.words_row(content.appearance));
             return [row.into_any_element()].into_iter().chain(aside).collect();
         }
@@ -457,7 +470,7 @@ fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedS
 }
 
 /// How high a row is in parts of the font size.
-fn line_height(appearance: &TextAppearance) -> f64 {
+pub(super) fn line_height(appearance: &TextAppearance) -> f64 {
     let multiplier = appearance.line_height_multiplier;
     multiplier.map_or(LINE_HEIGHT, |it| it.clamp(0.1, 10.))
 }

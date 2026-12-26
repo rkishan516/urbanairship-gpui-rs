@@ -1,0 +1,239 @@
+//! Views of automatic size in each other. The places are the ones that the Web SDK gives to the
+//! same scenes, with the letters of the test font, which are 0.6 of the font size wide.
+
+use gpui::TestAppContext;
+use serde_json::{Value, json};
+
+use crate::sample::*;
+use crate::support::{Scene, layout};
+
+const RED: u32 = 0xff0000;
+const BLUE: u32 = 0x0000ff;
+
+fn auto(view: Value) -> Value {
+    sized(json!("auto"), json!("auto"), view)
+}
+
+fn filled(color: &str, view: Value) -> Value {
+    merged(view, json!({ "background_color": hex(color) }))
+}
+
+fn block(width: Value, height: Value, color: &str) -> Value {
+    sized(width, height, empty(color))
+}
+
+fn container(items: Vec<Value>) -> Value {
+    json!({ "type": "container", "items": items })
+}
+
+fn at_start(item: Value) -> Value {
+    let start = json!({ "horizontal": "start", "vertical": "top" });
+    merged(item, json!({ "position": start }))
+}
+
+/// Where the red and the blue boxes are, for `item` at the start of a message of 300 by 200.
+fn seen(cx: &mut TestAppContext, item: Value) -> [Vec<[f32; 4]>; 2] {
+    let size = json!({ "size": { "width": 300, "height": 200 } });
+    let scene = modal(size, json!({}), container(vec![at_start(item)]));
+    let mut scene = Scene::settled(cx, layout(&scene));
+    [RED, BLUE].map(|color| scene.boxes("panel", color))
+}
+
+#[track_caller]
+fn assert_near(boxes: &[[f32; 4]], wanted: &[[f32; 4]]) {
+    let near = |(a, b): (&[f32; 4], &[f32; 4])| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 0.5);
+    let are_near = boxes.len() == wanted.len() && boxes.iter().zip(wanted).all(near);
+    assert!(are_near, "{boxes:?}, not {wanted:?}");
+}
+
+/// A text of 126 counts with its words, though it is told to be as wide as the row. A container
+/// whose own size is known gives a row of automatic width all of its room.
+#[gpui::test]
+fn a_row_of_automatic_width_ends_after_its_words(cx: &mut TestAppContext) {
+    let words = filled("#0000FF", label("Some words here"));
+    let row = list(
+        "horizontal",
+        vec![
+            block(json!(80), json!(18), "#FF0000"),
+            sized(json!("100%"), json!("auto"), words),
+        ],
+    );
+    let [red, blue] = seen(cx, auto(container(vec![at_start(auto(row.clone()))])));
+    assert_near(&red, &[[0., 0., 80., 18.]]);
+    assert_near(&blue, &[[80., 0.5, 126., 17.]]);
+
+    let [_, blue] = seen(cx, auto(row.clone()));
+    assert_near(&blue, &[[80., 0.5, 220., 17.]]);
+
+    let size = json!({ "width": "auto", "height": "auto" });
+    let banner = banner(
+        "bottom",
+        json!({ "default_placement": { "size": size, "position": { "vertical": "bottom", "horizontal": "center" } } }),
+        row,
+    );
+    let mut scene = Scene::settled(cx, layout(&banner));
+    assert_eq!(f32::from(scene.at("panel").size.width), 206.);
+}
+
+/// The browser takes the room for a scroll bar only from what is as wide as the scroll area.
+#[gpui::test]
+fn a_scroll_area_of_automatic_size_is_as_wide_as_its_words(cx: &mut TestAppContext) {
+    let words = filled("#0000FF", label("Some words"));
+    let column = list(
+        "vertical",
+        vec![block(json!("100%"), json!(20), "#FF0000"), auto(words)],
+    );
+    let row = list("horizontal", vec![auto(column)]);
+    let area = json!({ "type": "scroll_layout", "direction": "vertical", "view": row });
+    let [red, blue] = seen(cx, auto(area));
+    assert_near(&red, &[[0., 0., 84., 20.]]);
+    assert_near(&blue, &[[0., 20., 84., 17.]]);
+}
+
+/// 45, 45 and 79 share the 79 that the margins leave of 90, each by its own size.
+#[gpui::test]
+fn parts_of_a_row_in_a_row_give_way_by_their_sizes(cx: &mut TestAppContext) {
+    let long = merged(
+        sized(json!("100%"), json!("auto"), label("Donaudampfschifffahrt")),
+        json!({ "margin": { "start": 3, "end": 8 } }),
+    );
+    let inner = list(
+        "horizontal",
+        vec![
+            block(json!("50%"), json!(26), "#FF0000"),
+            sized(json!("50%"), json!("auto"), filled("#0000FF", label("Ok"))),
+            long,
+        ],
+    );
+    let row = list(
+        "horizontal",
+        vec![
+            block(json!("100%"), json!(20), "#FFFFFF"),
+            merged(
+                sized(json!(90), json!("auto"), inner),
+                json!({ "margin": { "start": 3, "end": 8 } }),
+            ),
+        ],
+    );
+    let [red, blue] = seen(cx, sized(json!("100%"), json!("auto"), row));
+    let columns =
+        |boxes: &[[f32; 4]]| -> Vec<_> { boxes.iter().map(|it| [it[0], it[2]]).collect() };
+    assert_eq!(columns(&red), [[202., 21.]]);
+    assert_eq!(columns(&blue), [[223., 21.]]);
+}
+
+/// Two boxes of 33.3 fill a column of 66.6, whatever their sum is in binary.
+#[gpui::test]
+fn a_full_column_has_no_room_for_a_text(cx: &mut TestAppContext) {
+    let column = list(
+        "vertical",
+        vec![
+            block(json!("100%"), json!(33.3), "#FF0000"),
+            block(json!("100%"), json!(33.3), "#FF0000"),
+            sized(
+                json!("100%"),
+                json!("auto"),
+                filled("#0000FF", label("Some words")),
+            ),
+        ],
+    );
+    let [_, blue] = seen(cx, sized(json!("100%"), json!(66.6), column));
+    assert_eq!(blue, [[0.; 4]; 0]);
+}
+
+/// The Web SDK keeps words in one row where the height in points has no room for two, here of
+/// 5.6 each, though the row ends behind the edge of what is around it.
+#[gpui::test]
+fn words_in_a_low_box_stay_in_one_row(cx: &mut TestAppContext) {
+    let mut width_in = |height: Value| {
+        let text = "Some words that go on for longer";
+        let mut words = label(text);
+        words["text_appearance"]["line_height_multiplier"] = json!(0.4);
+        let area = container(vec![at_start(sized(json!("auto"), height, words))]);
+        let size = json!({ "size": { "width": 150, "height": 100 } });
+        let mut scene = Scene::settled(cx, layout(&modal(size, json!({}), area)));
+        f32::from(scene.at(text).size.width).round()
+    };
+    assert_eq!(width_in(json!(10)), 269.);
+    assert_eq!(width_in(json!(40)), 150.);
+}
+
+/// What is in a button too low for it keeps its height and starts at the top. The column cuts it.
+#[gpui::test]
+fn the_view_in_a_button_that_gives_way_keeps_its_height(cx: &mut TestAppContext) {
+    let button = |id: &str| {
+        let words = json!({ "horizontal": "center", "vertical": "center" });
+        let words = merged(auto(label("Some words")), json!({ "position": words }));
+        auto(json!({
+            "type": "button_layout",
+            "identifier": id,
+            "view": filled("#0000FF", container(vec![words])),
+        }))
+    };
+    let column = list("vertical", vec![button("one"), button("two")]);
+    let [_, blue] = seen(cx, sized(json!(100), json!(20), column));
+    assert_near(&blue, &[[8., 0., 84., 17.], [8., 10., 84., 10.]]);
+}
+
+/// A button in the corner makes the message no lower than what lies under it.
+#[gpui::test]
+fn a_message_under_a_close_button_is_as_high_as_its_content(cx: &mut TestAppContext) {
+    let close = json!({
+        "type": "image_button", "identifier": "close", "button_click": ["dismiss"],
+        "image": { "type": "icon", "icon": "close", "color": hex("#000000"), "scale": 0.4 },
+    });
+    let mut high = |lines: usize| {
+        let text = vec!["row"; lines].join("\n");
+        let inner = list(
+            "vertical",
+            vec![
+                block(json!("100%"), json!(120), "#FF0000"),
+                sized(json!("100%"), json!("auto"), label(&text)),
+            ],
+        );
+        let area = json!({ "type": "scroll_layout", "direction": "vertical", "view": inner });
+        let column = list(
+            "vertical",
+            vec![
+                sized(json!("100%"), json!("100%"), area),
+                block(json!("100%"), json!(50), "#0000FF"),
+            ],
+        );
+        let corner = json!({ "position": { "horizontal": "end", "vertical": "top" } });
+        let view = container(vec![
+            at_start(sized(json!("100%"), json!("100%"), column)),
+            merged(sized(json!(40), json!(40), close.clone()), corner),
+        ]);
+        let size = json!({ "size": { "width": "90%", "height": "auto" } });
+        let mut scene = Scene::open(cx, layout(&modal(size, json!({}), view)));
+        scene.resize_window(480., 640.);
+        scene.wait(0.5);
+        let high = f32::from(scene.at("panel").size.height);
+        let below = scene.boxes("panel", BLUE);
+        assert_near(&below, &[[0., high - 50., 432., 50.]]);
+        high
+    };
+    let low = high(4);
+    assert!((low - 237.2).abs() <= 0.5, "120, 67.2 and 50, not {low}");
+    assert_eq!(high(60), 640.);
+}
+
+/// What scrolls is as high as its content, and the rest goes to the lower edge.
+#[gpui::test]
+fn a_low_column_of_automatic_height_fills_the_window(cx: &mut TestAppContext) {
+    let inner = list(
+        "vertical",
+        vec![block(json!("100%"), json!(120), "#FF0000")],
+    );
+    let area = json!({ "type": "scroll_layout", "direction": "vertical", "view": inner });
+    let column = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!("100%"), filled("#FF0000", area)),
+            block(json!("100%"), json!(50), "#0000FF"),
+        ],
+    );
+    let [red, blue] = seen(cx, sized(json!("90%"), json!("auto"), column));
+    assert_near(&red, &[[0., 0., 270., 120.]]);
+    assert_near(&blue, &[[0., 150., 270., 50.]]);
+}

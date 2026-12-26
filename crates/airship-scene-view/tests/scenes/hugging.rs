@@ -63,19 +63,20 @@ fn a_text_deep_in_boxes_of_automatic_width_is_no_wider_than_the_first(cx: &mut T
     let down = |view| json!({ "type": "scroll_layout", "direction": "vertical", "view": view });
     let words = || red(label(LONG));
     let long_button = merged(button("go", json!({})), json!({ "label": label(LONG) }));
+    // The browser leaves room for a scroll bar of 15 beside a text that is wider than its room.
     let nested = [
-        (column(column(column(words()))), 33.6),
-        (row(column(words())), 33.6),
-        (stack(vec![hugging(column(words()))]), 33.6),
-        (column(stack(vec![hugging(words())])), 33.6),
-        (column(tap(words())), 33.6),
-        (column(down(column(words()))), 33.6),
-        (column(red(long_button)), 57.6),
+        (column(column(column(words()))), 480., 33.6),
+        (row(column(words())), 480., 33.6),
+        (stack(vec![hugging(column(words()))]), 480., 33.6),
+        (column(stack(vec![hugging(words())])), 480., 33.6),
+        (column(tap(words())), 480., 33.6),
+        (column(down(column(words()))), 465., 33.6),
+        (column(red(long_button)), 480., 57.6),
     ];
-    for (view, high) in nested {
+    for (view, wide, high) in nested {
         let said = view.to_string();
         let [left, _, width, height] = red_box(cx, view);
-        assert_eq!([left, width], [0., 480.], "{said}");
+        assert_eq!([left, width], [0., wide], "{said}");
         assert!((height - high).abs() < 1., "{height}, not {high}: {said}");
     }
 }
@@ -253,7 +254,8 @@ fn in_a_stack(
     [(x - left).trunc(), width.trunc()]
 }
 
-/// The word is 92.4 wide, the row of words 84.
+/// The word is 92.4 wide, the row of words 84. The Web SDK keeps the words in one row where the
+/// height in points has no room for two.
 #[gpui::test]
 fn what_is_too_wide_for_a_stack_goes_past_the_edges_that_its_place_leaves(cx: &mut TestAppContext) {
     let word = || sized(json!("auto"), json!("auto"), label("Unbreakable"));
@@ -268,15 +270,13 @@ fn what_is_too_wide_for_a_stack_goes_past_the_edges_that_its_place_leaves(cx: &m
             [word_left, 92.],
             "{place}"
         );
-        for height in [json!(20), json!("50%")] {
-            assert_eq!(
-                in_a_stack(cx, place, words(height), "Some words"),
-                [words_left, 84.],
-                "{place}"
-            );
-        }
+        assert_eq!(
+            in_a_stack(cx, place, words(json!(20)), "Some words"),
+            [words_left, 84.],
+            "{place}"
+        );
     }
-    for height in ["auto", "100%"] {
+    for height in ["auto", "50%", "100%"] {
         let [_, width] = in_a_stack(cx, "center", words(json!(height)), "Some words");
         assert!(width <= 60., "in two rows, not {width} wide");
     }
@@ -294,13 +294,14 @@ fn icon(scale: f64) -> Value {
     json!({ "type": "icon_view", "icon": icon })
 }
 
-/// A browser makes a drawing without a size 300 wide, and no wider than its room.
+/// A browser makes a drawing without a size 300 wide, and no wider than its room. In a room 150
+/// wide it is 75 high at half the scale, and half as wide as that.
 #[gpui::test]
 fn an_icon_of_automatic_size_fills_its_room(cx: &mut TestAppContext) {
     let expected = [
         (480, 1., [300., 300.]),
         (150, 1., [150., 150.]),
-        (150, 0.5, [150., 75.]),
+        (150, 0.5, [37.5, 75.]),
         (150, 2., [150., 150.]),
     ];
     for (room, scale, size) in expected {

@@ -6,7 +6,7 @@ mod button;
 mod choice;
 mod composite;
 mod container;
-mod glyph_room;
+mod css;
 mod gradient;
 mod graphic;
 mod grid;
@@ -16,14 +16,13 @@ mod image;
 mod indicator;
 mod input;
 mod label;
-mod least;
 mod list;
-mod nest;
 mod pager;
 mod pager_controller;
+mod placed;
 mod rows;
-mod share_row;
 mod squares;
+mod web_tree;
 
 pub(crate) use container::can_scroll;
 
@@ -43,12 +42,12 @@ use gpui::{
 };
 
 pub(crate) use composite::Composite;
-pub(crate) use grid::GridWidths;
 pub(crate) use host::Hosted;
 pub(crate) use image::RetainedImage;
 pub(crate) use input::Controls;
 pub(crate) use label::LabelRuns;
 pub(crate) use pager::PagerMotion;
+pub(crate) use placed::GridWidths;
 
 use self::list::as_list;
 use crate::paint_order::{Mark, mark_of, shows_itself};
@@ -137,7 +136,7 @@ impl SceneView {
         let takes_clicks = is_control(view) || self.state.is_tappable(view.id);
         let was_in_control = self.texts.is_in_control;
         self.texts.is_in_control |= takes_clicks;
-        let element = self.draw_kind(view, slot, window, cx);
+        let element = self.draw_placed(view, slot, window, cx);
         self.texts.is_in_control = was_in_control;
         element
     }
@@ -236,7 +235,6 @@ impl SceneView {
             behind: self.behind_content(view, slot),
             ..slot
                 .within_wrapper()
-                .less_high(self.borders(view))
                 .with_corners(self.inner_corners(view, slot))
         }
     }

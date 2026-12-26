@@ -293,11 +293,7 @@ fn fields_without_a_width_shrink_in_a_list(cx: &mut TestAppContext) {
         ["name", "notes", "size"].map(|field| width(&mut scene, field))
     };
     assert_eq!(widths("vertical", 150), [142.; 3]);
-    // The browser gives each the same share. Here the wider ones keep a little more.
-    let shares = widths("horizontal", 300);
-    let sum: f32 = shares.iter().sum();
-    assert!((sum - 276.).abs() < 1., "{shares:?}");
-    assert!(shares.iter().all(|share| *share > 70.), "{shares:?}");
+    assert_eq!(widths("horizontal", 300), [92.; 3]);
 }
 
 #[gpui::test]

@@ -7,10 +7,10 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{ImageFit, ImageState, RemoteImage};
 use gpui::{
-    AnyElement, Context, Entity, Role, SharedString, StyleRefinement, Subscription, div, prelude::*,
+    AnyElement, App, Context, Entity, Pixels, Role, SharedString, Size, StyleRefinement,
+    Subscription, div, prelude::*,
 };
 
-use super::glyph_room::GlyphRoom;
 use super::{Frame, Name, filling, graphic, hugs, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Slot};
@@ -81,6 +81,12 @@ pub(crate) struct RetainedImage {
     entity: Entity<RemoteImage>,
     picture: Picture,
     _loaded: Subscription,
+}
+
+impl RetainedImage {
+    pub fn natural_size(&self, cx: &App) -> Option<Size<Pixels>> {
+        self.entity.read(cx).natural_size()
+    }
 }
 
 impl SceneView {
@@ -253,17 +259,14 @@ impl SceneView {
 
     pub(super) fn draw_glyph(&self, node: NodeId, icon: &Icon, slot: Slot) -> AnyElement {
         let mut glyph = graphic::glyph(icon, &self.state);
-        let has_free_side = hugs(slot.width) || hugs(slot.height);
-        let room = has_free_side.then(|| GlyphRoom::new(slot, glyph.scale));
         if hugs(slot.height) {
             // Its scale is in the height.
             glyph.scale = 1.;
         }
         let glyph = graphic::Layer::Glyph(glyph);
-        filling(slot)
-            .apply(div())
+        div()
+            .size_full()
             .relative()
-            .children(room)
             .child(graphic::stack(part_id(node, "icon"), vec![glyph]))
             .into_any_element()
     }
