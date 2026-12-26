@@ -303,7 +303,7 @@ impl RenderOnce for RichText {
                             });
                         }
                     });
-                stops.push(clickable(stop, move |click, window, cx| {
+                stops.push(clickable(stop, Some(focus), move |click, window, cx| {
                     // Space scrolls, as in a browser.
                     let is_space = matches!(click, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Space);
                     if !is_space {
@@ -365,6 +365,9 @@ impl RenderOnce for RichText {
                         window.defer(cx, move |_, cx| {
                             end.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                         });
+                    } else {
+                        // It ends the press of the left button, as in a browser.
+                        end.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                     }
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {

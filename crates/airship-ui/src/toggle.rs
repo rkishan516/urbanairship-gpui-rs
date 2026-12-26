@@ -234,7 +234,9 @@ impl RenderOnce for Toggle {
         base.track_focus(&focus)
             .cursor_pointer()
             .when_some(self.on_change.filter(|_| changes), |base, on_change| {
-                clickable(base, move |_, window, cx| on_change(&wanted, window, cx))
+                clickable(base, Some(focus), move |_, window, cx| {
+                    on_change(&wanted, window, cx)
+                })
             })
             .child(control)
             .children(self.label)

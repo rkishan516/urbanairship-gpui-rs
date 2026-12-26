@@ -1,6 +1,8 @@
 //! What a press does on a control that is inside something that can be tapped.
 
-use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
+use gpui::{
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, point, px,
+};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -68,6 +70,20 @@ const OUTER: [&str; 7] = [
     "checkbox_toggle_layout",
     "radio_input_toggle_layout",
     "score_toggle_layout",
+];
+
+/// What presses a control in Edge.
+const PRESSES: [&str; 10] = [
+    "enter",
+    "shift-enter",
+    "ctrl-enter",
+    "alt-enter",
+    "ctrl-shift-enter",
+    "space",
+    "shift-space",
+    "ctrl-space",
+    "alt-space",
+    "ctrl-shift-space",
 ];
 
 fn inner_button(extra: Value) -> Value {
@@ -355,6 +371,38 @@ fn a_score_keeps_the_press_on_its_numbers(cx: &mut TestAppContext) {
     }
 }
 
+/// In Edge a click is on what both ends of the press are in. Two numbers are two views there.
+#[gpui::test]
+fn a_press_from_number_to_number_is_a_click_on_what_the_score_is_in(cx: &mut TestAppContext) {
+    let numbers = json!({
+        "type": "number_range", "start": 1, "end": 3, "spacing": 20, "bindings": bindings(),
+    });
+    let score = || view("score", "inner", json!({ "style": numbers }));
+    let ends = [
+        ("score-1", "score-2", true),
+        ("score-3", "score-1", true),
+        ("score-2", "score-2", false),
+        ("score-2", "Around", true),
+        ("Around", "score-2", true),
+    ];
+    for outer in ["label_button", "button_layout", "linear_layout"] {
+        for (from, to, runs) in ends {
+            for is_sent in [false, true] {
+                let layout = nested_above(outer, score(), submit());
+                let mut scene = Scene::settled(cx, full(layout));
+                if is_sent {
+                    scene.hand_in();
+                }
+                let start = scene.at(from).center();
+                let end = scene.at(to).center();
+                scene.drag(start, end - start);
+                let what = format!("{from} to {to} in {outer}, sent: {is_sent}");
+                assert_eq!(ran(&mut scene), (runs, false), "{what}");
+            }
+        }
+    }
+}
+
 #[gpui::test]
 fn what_takes_no_tap_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContext) {
     let in_pager = |below: Value| {
@@ -393,7 +441,7 @@ fn what_takes_no_tap_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_key_is_for_the_one_that_has_the_focus(cx: &mut TestAppContext) {
     let layout = || nested("button_layout", inner_button(json!({})));
-    for key in ["enter", "space"] {
+    for key in PRESSES {
         let mut scene = Scene::settled(cx, full(layout()));
         has_focus(&mut scene, "inner label");
         scene.press(key);
@@ -413,11 +461,11 @@ fn a_key_on_a_button_that_is_off_is_for_what_it_is_in(cx: &mut TestAppContext) {
     ];
     for inner in inners {
         for outer in OUTER {
-            for (key, with_ctrl) in [("enter", "ctrl-enter"), ("space", "ctrl-space")] {
+            for key in PRESSES {
                 let mut scene = Scene::settled(cx, full(nested(outer, inner.clone())));
                 has_focus(&mut scene, "inner label");
-                scene.press(with_ctrl);
-                assert_eq!(ran(&mut scene), (false, false), "{with_ctrl} in {outer}");
+                scene.press("ctrl-a cmd-enter");
+                assert_eq!(ran(&mut scene), (false, false), "no press in {outer}");
                 scene.press(key);
                 assert_eq!(
                     ran(&mut scene),
@@ -447,6 +495,119 @@ fn a_key_on_a_button_that_is_off_is_for_what_it_is_in(cx: &mut TestAppContext) {
     has_focus(&mut scene, "inner label");
     scene.press("enter");
     assert_eq!(ran(&mut scene), (false, true), "on one that is in it");
+}
+
+/// In the Web SDK a container takes enter from a label button in it, but no space. A button that is
+/// a real one of the browser makes a click of both.
+#[gpui::test]
+fn a_container_leaves_space_on_a_label_button_that_is_off(cx: &mut TestAppContext) {
+    for (inner, is_native) in buttons_that_are_off(json!(["form_validation"])) {
+        let place = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+        let item = merged(sized(json!("100%"), json!("100%"), inner.clone()), place);
+        let outer = merged(
+            view("container", "outer", tapped("outer")),
+            json!({ "items": [item] }),
+        );
+        let said = |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
+        let needed = text_input("needed", "text", json!({ "required": true }));
+        let outer = list("vertical", vec![sized(json!("100%"), json!(80), outer)]);
+        let layout = with_state(form(vec![said("outer"), said("inner"), outer, needed]));
+        for key in PRESSES {
+            let mut scene = Scene::settled(cx, full(layout.clone()));
+            has_focus(&mut scene, "inner label");
+            scene.press(key);
+            let runs = is_native || key.ends_with("enter");
+            assert_eq!(ran(&mut scene), (runs, false), "{key} on {inner}");
+        }
+    }
+}
+
+/// A button for each way the Web SDK draws one, and whether that is a real one of the browser.
+fn buttons_that_are_off(enabled: Value) -> [(Value, bool); 2] {
+    let off = json!({ "enabled": enabled });
+    let words = json!({ "view": label("Inner"), "content_description": "inner label" });
+    let words = merged(words, tapped("inner"));
+    [
+        (inner_button(off.clone()), false),
+        (view("button_layout", "inner", merged(words, off)), true),
+    ]
+}
+
+/// Holds `key` for as many repeats as given.
+fn hold(scene: &mut Scene<'_>, key: &'static str, repeats: usize) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    for ix in 0..=repeats {
+        scene.cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: ix > 0,
+            prefer_character_input: false,
+        });
+    }
+    scene.cx.simulate_event(KeyUpEvent { keystroke });
+    scene.cx.run_until_parked();
+}
+
+/// The first press of a held key is one click on what the button is in. What a browser makes of the
+/// rest is a click of a real button: one for each repeat of enter, one at the end of space.
+#[gpui::test]
+fn a_key_held_on_a_button_that_is_off(cx: &mut TestAppContext) {
+    let runs = |is_native: bool, key: &str, repeats: usize| match key {
+        _ if !is_native || repeats == 0 => 1,
+        "space" => 2,
+        _ => 1 + repeats,
+    };
+    for (inner, is_native) in buttons_that_are_off(json!(["form_validation"])) {
+        for key in ["enter", "space"] {
+            for repeats in [0, 1, 2, 5] {
+                let mut scene =
+                    Scene::settled(cx, full(nested("basic_toggle_layout", inner.clone())));
+                has_focus(&mut scene, "inner label");
+                hold(&mut scene, key, repeats);
+                let is_on = scene.named("Around inner label")["toggled"].clone();
+                let expected = runs(is_native, key, repeats) % 2 == 1;
+                let case = format!("{key}, {repeats} repeats, on {inner}");
+                let expected = if expected { "True" } else { "False" };
+                assert_eq!(is_on, json!(expected), "{case}");
+                assert_eq!(ran(&mut scene), (true, false), "{case}");
+            }
+        }
+    }
+}
+
+/// The outer view is all that the form still needs, so that its press turns the inner button on.
+#[gpui::test]
+fn a_press_that_turns_the_button_on_does_not_press_it_too(cx: &mut TestAppContext) {
+    for (inner, is_native) in buttons_that_are_off(json!(["form_validation"])) {
+        for key in ["enter", "space", "shift-enter", "shift-space"] {
+            for repeats in [0, 3] {
+                let around = list(
+                    "vertical",
+                    vec![label("Around"), inner.clone()]
+                        .into_iter()
+                        .map(|view| sized(json!("100%"), json!(40), view))
+                        .collect(),
+                );
+                let around = json!({ "required": true, "view": around });
+                let around = view(
+                    "basic_toggle_layout",
+                    "outer",
+                    merged(tapped("outer"), around),
+                );
+                let around = sized(json!("100%"), json!(80), around);
+                let said =
+                    |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
+                let views = vec![said("outer"), said("inner"), list("vertical", vec![around])];
+                let mut scene = Scene::settled(cx, full(with_state(form(views))));
+                has_focus(&mut scene, "inner label");
+                hold(&mut scene, key, repeats);
+                let case = format!("{key}, {repeats} repeats, on {inner}");
+                let goes_on = is_native && repeats > 0;
+                assert_eq!(ran(&mut scene), (true, goes_on), "{case}");
+                hold(&mut scene, key, 0);
+                assert_eq!(ran(&mut scene), (true, true), "{case}, and once more");
+            }
+        }
+    }
 }
 
 /// A key on the outer one works after a click that the inner one has kept.

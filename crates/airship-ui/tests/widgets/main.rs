@@ -66,6 +66,19 @@ pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
 }
 
+/// Presses the left mouse button, and the `other` one before the left one goes up.
+pub fn press_with(
+    cx: &mut VisualTestContext,
+    at: gpui::Point<gpui::Pixels>,
+    other: gpui::MouseButton,
+) {
+    let none = gpui::Modifiers::none();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, none);
+    cx.simulate_mouse_down(at, other, none);
+    cx.simulate_mouse_up(at, other, none);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, none);
+}
+
 /// Moves focus without a key or a click, as the app or assistive technology can.
 pub fn focus(cx: &mut VisualTestContext, handle: &gpui::FocusHandle) {
     cx.update(|window, cx| window.focus(handle, cx));

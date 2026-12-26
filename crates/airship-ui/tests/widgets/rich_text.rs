@@ -4,7 +4,7 @@ use gpui::{
     SharedString, Styled, TestAppContext, VisualTestContext, div, point, px, relative, rgb, size,
 };
 
-use crate::{Stage, press, stage};
+use crate::{Stage, press, press_with, stage};
 
 /// Every character is 6 px wide at this size in GPUI's test text system.
 const FONT: f32 = 10.;
@@ -144,6 +144,17 @@ fn each_link_is_one_tab_stop(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.focus_next(cx));
     press(cx, "enter tab enter tab enter");
     assert_eq!(opened(&stage, cx), ["a", "b", "a"]);
+}
+
+/// As in a browser: enter opens a link whatever is held with it, space never does.
+#[gpui::test]
+fn enter_opens_a_link_whatever_is_held_with_it(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![link("one", "a", false)], false);
+    cx.update(|window, cx| window.focus_next(cx));
+    press(cx, "space shift-space ctrl-space alt-space");
+    assert!(opened(&stage, cx).is_empty());
+    press(cx, "shift-enter ctrl-enter alt-enter ctrl-shift-enter");
+    assert_eq!(opened(&stage, cx), ["a"; 4]);
 }
 
 #[gpui::test]
@@ -949,4 +960,17 @@ fn a_text_that_fits_exactly_stays_in_one_row(cx: &mut TestAppContext) {
         }
     }
     assert!(wrong.is_empty(), "{} wrong: {wrong:?}", wrong.len());
+}
+
+/// In Edge the left button ends without a click once another button went down and up.
+#[gpui::test]
+fn the_release_of_another_mouse_button_opens_no_link(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![link("a link", "a", false)], false);
+    let at = point(px(10.), px(8.));
+    for other in [MouseButton::Right, MouseButton::Middle] {
+        press_with(cx, at, other);
+        assert!(opened(&stage, cx).is_empty(), "{other:?}");
+    }
+    cx.simulate_click(at, Modifiers::none());
+    assert_eq!(opened(&stage, cx), ["a"]);
 }

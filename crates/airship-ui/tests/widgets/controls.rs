@@ -1,11 +1,11 @@
 use airship_ui::{Button, FocusScope, Select, TextInput, Toggle, track_presses};
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, FocusHandle, Focusable, Global,
-    InteractiveElement, IntoElement, KeyBinding, Modifiers, ParentElement, Styled, TestAppContext,
-    VisualTestContext, Window, actions, div, point, prelude::FluentBuilder, px,
+    InteractiveElement, IntoElement, KeyBinding, Modifiers, MouseButton, ParentElement, Styled,
+    TestAppContext, VisualTestContext, Window, actions, div, point, prelude::FluentBuilder, px,
 };
 
-use crate::{Stage, click, focus, press, stage};
+use crate::{Stage, click, focus, press, press_with, stage};
 
 #[derive(Default)]
 struct Controls {
@@ -110,6 +110,63 @@ fn the_keyboard_operates_every_enabled_control_in_order(cx: &mut TestAppContext)
     });
     press(cx, "shift-tab space");
     stage.read_with(cx, |stage, _| assert!(!stage.state.enabled));
+}
+
+/// As in a browser, also with other keys held.
+#[gpui::test]
+fn enter_and_space_press_a_control_whatever_is_held_with_them(cx: &mut TestAppContext) {
+    let (stage, cx) = controls(cx);
+    click(cx, "save");
+    let presses = |stage: &Entity<Stage<Controls>>, cx: &VisualTestContext| {
+        stage.read_with(cx, |stage, _| stage.state.presses.len())
+    };
+    let keys = [
+        "shift-enter",
+        "ctrl-enter",
+        "alt-enter",
+        "ctrl-shift-enter",
+        "shift-space",
+        "ctrl-space",
+        "alt-space",
+        "ctrl-shift-space",
+    ];
+    for (ix, key) in keys.into_iter().enumerate() {
+        press(cx, key);
+        assert_eq!(presses(&stage, cx), ix + 2, "{key}");
+    }
+    let count = presses(&stage, cx);
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("shift-enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    press(cx, "cmd-enter ctrl-a");
+    assert_eq!(presses(&stage, cx), count, "a held key is no new press");
+
+    press(cx, "tab ctrl-space");
+    assert!(stage.read_with(cx, |stage, _| stage.state.agreed));
+    press(cx, "shift-enter tab alt-enter");
+    stage.read_with(cx, |stage, _| {
+        assert!(!stage.state.agreed);
+        assert_eq!(stage.state.choice, 1);
+    });
+}
+
+/// In Edge the left button ends without a click once another button went down and up.
+#[gpui::test]
+fn the_release_of_another_mouse_button_is_no_click(cx: &mut TestAppContext) {
+    let (stage, cx) = controls(cx);
+    for other in [MouseButton::Right, MouseButton::Middle] {
+        for selector in ["save", "agree", "choice-2", "enabled"] {
+            let at = cx.debug_bounds(selector).expect("it is drawn").center();
+            press_with(cx, at, other);
+        }
+        stage.read_with(cx, |stage, _| {
+            let state = &stage.state;
+            assert!(!state.agreed && !state.enabled, "{other:?}");
+            assert_eq!((state.choice, state.presses.len()), (0, 0), "{other:?}");
+        });
+    }
 }
 
 struct Switching {

@@ -195,7 +195,7 @@ impl SceneView {
         id: ElementId,
         cx: &mut Context<Self>,
     ) -> Button {
-        note_front_button(Button::new(id), node, Under::Control, cx)
+        note_front_button(Button::new(id), node, Under::Number(score), cx)
             .role(Role::RadioButton)
             .aria_label(score.to_string())
             .debug_selector(|| format!("score-{score}"))

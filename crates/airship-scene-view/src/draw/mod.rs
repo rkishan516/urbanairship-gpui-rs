@@ -438,6 +438,9 @@ impl SceneView {
             .when(matches!(view.kind, ViewKind::Button(_)), |button| {
                 let focus = self.button_focus(node, cx);
                 let button = button.stop_when_disabled().focus_handle(&focus);
+                let button = button.on_key_up(cx.listener(move |this, event, window, cx| {
+                    this.end_key_on(node, event, window, cx);
+                }));
                 button.on_key_down(cx.listener(move |this, event, window, cx| {
                     if focus.is_focused(window) {
                         this.pass_key_on(node, event, window, cx);
@@ -590,7 +593,7 @@ pub(crate) fn ends_clicks_when_off(view: &View, under: Under) -> bool {
         | ViewKind::Toggle(_)
         | ViewKind::Dropdown(_) => true,
         // Beside its numbers a score is no control.
-        ViewKind::Score(_) => under == Under::Control,
+        ViewKind::Score(_) => matches!(under, Under::Number(_)),
         _ => false,
     }
 }
