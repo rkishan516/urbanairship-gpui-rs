@@ -89,7 +89,7 @@ impl SceneView {
         let is_label = matches!(button.content, ButtonContent::Label { .. });
         if self.state.is_enabled(view.id) {
             return match own.filter(|_| is_label) {
-                Some(own) => fill_border(element, own),
+                Some(own) => fill_border(element, own).bg(over(own, own)),
                 None => element,
             };
         }
@@ -101,7 +101,7 @@ impl SceneView {
         let element = element.when_some(fill, |element, fill| {
             let element = element.bg(fill);
             if is_label {
-                fill_border(element, fill)
+                fill_border(element, white())
             } else {
                 element
             }
@@ -181,8 +181,9 @@ impl SceneView {
     }
 }
 
-/// The Web SDK paints the fill of a label button below its border too, unlike that of any other
-/// view, and fades the two as one.
+/// The Web SDK has two boxes for a label button. The outer one has the border over the fill, and the
+/// inner one, inside the border, has the fill once more. If the button takes no input, the outer
+/// one is white, and what is in it is faded as one.
 fn fill_border(mut element: airship_ui::Button, fill: Hsla) -> airship_ui::Button {
     if let Some(color) = &mut element.style().border_color {
         *color = over(fill, *color);
