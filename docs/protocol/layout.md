@@ -301,12 +301,14 @@ two messages share nothing. Measured in the Web SDK 2.25.2:
   again with its values. So a trigger that waits for a key to be absent fires at once. If it is inside the
   controller or before it, what it sets begins the state, and the `initial_state` is lost. If the controller is on
   a page, triggers on the pages of a pager beside it or in it come too late to see the empty state.
+  One case differs: with that controller on a page, web lets the triggers around the pager go first, and what they
+  set begins the state before those on the page look. Here both see the empty state.
 - A trigger works only while its view is built: its own `visibility` does not count, but it waits while something
   around it is hidden or its page is not built yet. When it is built again it can fire again.
 - Of triggers that fire together, one inside another comes first and then the order in the message counts.
-- The pages of a pager that is new are built a step after what is around it, and those of a pager on them another
-  step later. A trigger there looks at what the earlier steps left behind. A page that a turn builds comes at once,
-  so its triggers fire together with the others. The values of the first controller reach all triggers built until
+- The first time that a pager is built its pages come a step after what is around it, and those of a pager on them
+  another step later. A trigger there looks at what the earlier steps left behind. A page that a turn builds comes
+  at once, and so do the pages of a pager that was hidden, so their triggers fire together with the others. The values of the first controller reach all triggers built until
   a step after it at the same time.
 
 ```json
@@ -748,7 +750,9 @@ error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10
 `retry` says otherwise. When the host cannot supply the credentials, answer
 `AsyncViewError::Client`, and also for an empty address, which stands for a `request` without a usable `url`.
 The content of a page is asked for as soon as the page is built, which is while the page before it still
-shows, as on web.
+shows, as on web. Triggers in the content count in the order of the message like all others.
+Web stops waiting for an answer or for the next try when the view is hidden, and asks anew when it shows again.
+Here the request and the tries go on, and the content that shows in the end is the same.
 Content of an unknown type leaves the place empty. Content with a view that cannot be read takes the
 scene away when that view would show, as on web.
 

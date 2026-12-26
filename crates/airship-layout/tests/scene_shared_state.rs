@@ -5,7 +5,7 @@
 mod support;
 
 use airship_layout::model::ViewKind;
-use airship_layout::scene::{AsyncViewPhase, SceneEvent};
+use airship_layout::scene::{AsyncViewPhase, SceneEffect, SceneEvent};
 use serde_json::{Value, json};
 use support::stage::{Stage, black, button, column, key_equals, label, setter};
 
@@ -704,4 +704,89 @@ fn content_on_a_page_is_asked_for_once_the_page_is_built() {
     assert_eq!(phase(&stage), Some(AsyncViewPhase::Idle));
     stage.tap("t next");
     assert_eq!(phase(&stage), Some(AsyncViewPhase::Loading));
+}
+
+/// A page's trigger waits for what a trigger beside the pager sets, so the later step tells them
+/// apart.
+#[test]
+fn only_the_first_time_that_a_pager_is_built_its_pages_are_late() {
+    let key = |key: &str, value: Value| json!({ "type": "set", "key": key, "value": value });
+    let views = vec![
+        acting("show", key("shown", json!(true))),
+        acting("hide", key("shown", json!(false))),
+        acting("clear q", key("q", Value::Null)),
+        acting("clear r", key("r", Value::Null)),
+        shown_when(
+            column(vec![
+                pager(
+                    "t",
+                    vec![once(blank(), absent("q"), "r", json!(1)), blank()],
+                ),
+                once(blank(), absent("never"), "q", json!(1)),
+            ]),
+            key_equals("shown", json!(true)),
+        ),
+    ];
+    let (mut stage, _) = opened(vec![holding(k("A"), views)]);
+    for (showing, r) in [Value::Null, json!(1), json!(1)].into_iter().enumerate() {
+        stage.tap("show");
+        assert_eq!(stage.state("outside")["q"], json!(1), "{showing}");
+        assert_eq!(stage.state("outside")["r"], r, "{showing}");
+        for button in ["hide", "clear q", "clear r"] {
+            stage.tap(button);
+        }
+    }
+}
+
+#[test]
+fn triggers_in_content_that_loads_late_fire_in_the_order_of_the_message() {
+    let on_x = || key_equals("k", json!("X"));
+    let late = |identifier: &str| {
+        json!({
+            "type": "async_view_controller", "identifier": identifier,
+            "request": { "type": "content", "url": "https://example.com/late" },
+            "placeholder": blank(),
+        })
+    };
+    let around = || once(blank(), on_x(), "q", json!("around"));
+    for (views, q) in [
+        (vec![late("late"), around()], "around"),
+        (vec![around(), late("late")], "inner"),
+    ] {
+        let (mut stage, _) = opened(
+            [
+                vec![acting(
+                    "x",
+                    json!({ "type": "set", "key": "k", "value": "X" }),
+                )],
+                views,
+            ]
+            .concat(),
+        );
+        let controller = stage.id("late");
+        stage.send(SceneEvent::AsyncViewLoaded {
+            controller,
+            content: once(late("inner"), on_x(), "q", json!("inner")),
+        });
+        stage.tap("x");
+        assert_eq!(stage.state("outside")["q"], json!(q));
+    }
+}
+
+/// Such as one that a host kept while its message was off the screen.
+#[test]
+fn a_copy_that_is_displayed_asks_for_the_content_that_was_loading() {
+    let (mut stage, _) = opened(vec![json!({
+        "type": "async_view_controller", "identifier": "late",
+        "request": { "type": "content", "url": "https://example.com/late" },
+        "placeholder": blank(),
+    })]);
+    stage.scene = stage.scene.clone();
+    stage.take();
+    stage.send(SceneEvent::Displayed);
+    let asks = stage.take();
+    let asks = asks
+        .iter()
+        .filter(|it| matches!(it, SceneEffect::LoadAsyncView { .. }));
+    assert_eq!(asks.count(), 1);
 }
