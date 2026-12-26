@@ -14,18 +14,30 @@ pub(super) struct Run {
     pub(super) cells: Range<usize>,
 }
 
-/// Where a line goes on with its next row.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Wraps {
-    AfterBlanks,
-    InWord,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Side {
     Left,
     Right,
     Inside,
+}
+
+impl Side {
+    fn other(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+            Self::Inside => Self::Inside,
+        }
+    }
+
+    /// From a run to the one beside it on this side.
+    fn step(self) -> isize {
+        match self {
+            Self::Left => -1,
+            Self::Right => 1,
+            Self::Inside => 0,
+        }
+    }
 }
 
 impl Run {
@@ -38,6 +50,27 @@ impl Run {
             Side::Right
         }
     }
+
+    fn offset_at(&self, side: Side) -> usize {
+        if (side == Side::Left) == self.level.is_ltr() {
+            self.range.start
+        } else {
+            self.range.end
+        }
+    }
+}
+
+fn next(runs: &[Run], ix: usize, step: isize) -> Option<usize> {
+    ix.checked_add_signed(step).filter(|ix| *ix < runs.len())
+}
+
+/// The last of the runs beside `from` that belong to each other.
+fn last(runs: &[Run], from: usize, step: isize, belongs: impl Fn(Level) -> bool) -> usize {
+    let mut at = from;
+    while let Some(ix) = next(runs, at, step).filter(|ix| belongs(runs[*ix].level)) {
+        at = ix;
+    }
+    at
 }
 
 /// The runs of a row, both from left to right.
@@ -75,79 +108,69 @@ pub(super) fn caret(runs: &[Run], offset: usize, base: Level) -> Option<(usize, 
     let ix = runs.iter().position(touches)?;
     let own = runs[ix].level;
     let side = runs[ix].side_of(offset);
-    let (outward, inward, other) = match side {
-        Side::Left => (-1, 1, Side::Right),
-        Side::Right => (1, -1, Side::Left),
-        Side::Inside => return Some((ix, side)),
-    };
-    let next = |ix: usize, step| ix.checked_add_signed(step).filter(|ix| *ix < runs.len());
-    let last = |from: usize, step: isize, belongs: &dyn Fn(Level) -> bool| {
-        let mut at = from;
-        while let Some(ix) = next(at, step).filter(|ix| belongs(runs[*ix].level)) {
-            at = ix;
-        }
-        at
-    };
-    let beside = next(ix, outward);
-    let level = beside.map(|ix| runs[ix].level);
+    if side == Side::Inside {
+        return Some((ix, side));
+    }
+    let (outward, inward) = (side.step(), -side.step());
+    let beside = next(runs, ix, outward).map(|ix| (ix, runs[ix].level));
     Some(if own.is_rtl() == base.is_rtl() {
-        match beside.zip(level).filter(|(_, level)| *level < own) {
+        let is_outer = |level: Level| level < own && level.is_rtl() != own.is_rtl();
+        match beside.filter(|(_, level)| is_outer(*level)) {
             None => (ix, side),
             Some((beside, level)) => {
-                let first = next(last(ix, inward, &|it| it > level), inward);
-                if first.is_some_and(|ix| runs[ix].level == level) {
+                let words = last(runs, ix, inward, |it| it > level);
+                let after = next(runs, words, inward);
+                if after.is_some_and(|ix| runs[ix].level == level) {
                     (ix, side)
                 } else {
-                    let ix = last(beside, outward, &|it| it >= level);
-                    let is_same_way = runs[ix].level.is_rtl() == own.is_rtl();
-                    (ix, if is_same_way { other } else { side })
+                    (last(runs, beside, outward, |it| it >= level), side)
                 }
             }
         }
     } else {
-        match beside.zip(level) {
+        match beside {
             Some((_, level)) if level == own => (ix, side),
-            Some((beside, level)) if level > own => (last(beside, outward, &|it| it > own), side),
-            _ => (last(ix, inward, &|it| it >= own), other),
+            Some((beside, level)) if level > own => {
+                (last(runs, beside, outward, |it| it > own), side)
+            }
+            _ => (last(runs, ix, inward, |it| it >= own), side.other()),
         }
     })
 }
 
-/// The places from which and to which a drag selects. If one is at an end of words that run
-/// against the paragraph and the other inside them, the browser selects what lies between the two
-/// on the screen, which goes on to the other end of those words. Words that wrap have one end on
-/// the row, which is that of its blanks if it has some.
-pub(super) fn dragged(
-    runs: &[Run],
-    (from, to): (usize, usize),
-    base: Level,
-    wraps: Option<Wraps>,
-) -> (usize, usize) {
-    let row_end = runs.iter().map(|run| run.range.end).max();
-    let against = runs.chunk_by(|a, b| (a.level > base) == (b.level > base));
-    let against = against.filter(|words| words[0].level > base);
-    for words in against {
-        let start = words.iter().map(|run| run.range.start).min();
-        let end = words.iter().map(|run| run.range.end).max();
-        let Some((start, end)) = start.zip(end) else {
-            continue;
-        };
-        let wraps = wraps.filter(|_| Some(end) == row_end);
-        let is_end = |at: usize| {
-            at == start && wraps != Some(Wraps::AfterBlanks)
-                || at == end && wraps != Some(Wraps::InWord)
-        };
-        let is_inside = |at: usize| {
-            let is_in = |run: &Run| run.range.start < at && at < run.range.end;
-            words.iter().any(is_in)
-        };
-        let other_end = |at: usize| start + end - at;
-        if is_end(from) && is_inside(to) {
-            return (other_end(from), to);
+/// The places from which and to which a drag selects. If one is at an edge of words inside others
+/// and the other one in those words, the browser selects what lies between the two on the screen.
+/// The place at the edge is then the one that the words have there, and not the one of the text
+/// around them.
+pub(super) fn dragged(runs: &[Run], (from, to): (usize, usize), base: Level) -> (usize, usize) {
+    // Where the caret is drawn, taken as the edge of the inner words if it is at one.
+    let edge = |offset: usize| {
+        let (ix, side) = caret(runs, offset, base)?;
+        let beside = next(runs, ix, side.step()).filter(|_| side != Side::Inside);
+        Some(match beside.map(|beside| (beside, runs[beside].level)) {
+            Some((beside, level)) if level > runs[ix].level => (beside, side.other()),
+            Some((_, level)) if level == runs[ix].level => (ix, Side::Inside),
+            _ => (ix, side),
+        })
+    };
+    let (Some(start), Some(end)) = (edge(from), edge(to)) else {
+        return (from, to);
+    };
+    let is_in_words_of = |(ix, side): (usize, Side), other: usize| {
+        let level = runs[ix].level;
+        runs[other].level >= level && last(runs, other, side.step(), |it| it >= level) == ix
+    };
+    let place = |(ix, side): (usize, Side)| runs[ix].offset_at(side);
+    if start == end {
+        return (from, to);
+    }
+    if start.1 != Side::Inside {
+        let is_opposite = end.1 == start.1.other() && runs[end.0].level >= runs[start.0].level;
+        if !is_opposite && is_in_words_of(start, end.0) {
+            return (place(start), to);
         }
-        if is_end(to) && is_inside(from) {
-            return (from, other_end(to));
-        }
+    } else if end.1 != Side::Inside && is_in_words_of(end, start.0) {
+        return (from, place(end));
     }
     (from, to)
 }
@@ -232,7 +255,7 @@ mod tests {
             ("boats", rtl, (0, 5), (0, 5)),
         ] {
             let runs = runs_of(text, base);
-            let found = dragged(&runs, dragged_to, base, None);
+            let found = dragged(&runs, dragged_to, base);
             assert_eq!(found, wanted, "{text:?} {base:?} {dragged_to:?}");
         }
     }

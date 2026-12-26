@@ -8,7 +8,8 @@ use gpui::{
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::cells::{Cells, Glyph, base_of, is_left_to_right, is_right_to_left};
+use super::cells::{Cells, Glyph, base_of, is_right_to_left};
+use crate::bidi::Levelled;
 use crate::rich_text::{break_points, is_in, joined, spaced, without_hanging_blanks};
 
 /// How much of what a field shows a page key moves past.
@@ -96,16 +97,6 @@ pub(super) struct TextShape {
     pub(super) is_rtl: bool,
 }
 
-/// Marks that DirectWrite takes for a letter of either direction and does not draw.
-const LEFT_TO_RIGHT: char = '\u{200e}';
-const RIGHT_TO_LEFT: char = '\u{200f}';
-/// Everything after it stands in a text from right to left.
-const FROM_RIGHT_TO_LEFT: char = '\u{202b}';
-
-fn mark(is_rtl: bool) -> char {
-    if is_rtl { RIGHT_TO_LEFT } else { LEFT_TO_RIGHT }
-}
-
 impl TextShape {
     /// How far the stops of tabs are from each other.
     fn tab(&self) -> Pixels {
@@ -133,17 +124,20 @@ impl TextShape {
         let ends = starts.iter().skip(1).copied().chain([line.len()]);
         let shape_part = |(start, end): (usize, usize)| {
             let row = &line.text[start..end];
-            let Marked { text, parts } = self.marked(&line.text, levels, start..end);
+            // The blanks at the end of a row are in the direction of the paragraph.
+            let mut levels = levels[start..end].to_vec();
+            levels[row.trim_end().len()..].fill(base_of(self.is_rtl));
+            let levelled = Levelled::new(row, &levels);
             let run = TextRun {
-                len: text.len(),
+                len: levelled.text.len(),
                 ..self.runs[0].clone()
             };
-            let shaped =
-                window
-                    .text_system()
-                    .shape_text(text.into(), self.font_size, &[run], None, None);
+            let text = levelled.text.clone().into();
+            let shaped = window
+                .text_system()
+                .shape_text(text, self.font_size, &[run], None, None);
             let mut part = shaped.ok()?.pop()?;
-            let mut layout = without_marks(&part.unwrapped_layout, &parts, row.len());
+            let mut layout = without_marks(&part.unwrapped_layout, &levelled, row.len());
             if self.letter_spacing != px(0.) {
                 let is_joined = |at| is_in(&joined, start + at);
                 layout = spaced(&layout, row, self.letter_spacing, is_joined);
@@ -163,75 +157,14 @@ impl TextShape {
         let parts: Option<Vec<_>> = ranges.map(shape_part).collect();
         parts.unwrap_or_else(|| vec![line])
     }
-
-    /// A row with marks around its words, so that it looks as it does inside of its line. GPUI has
-    /// the system lay out every text as one from left to right.
-    fn marked(&self, line: &str, levels: &[Level], row: Range<usize>) -> Marked {
-        let is_letter = |it: &char| is_right_to_left(*it) || is_left_to_right(*it);
-        let last_letter = |text: &str| text.chars().rev().find(is_letter);
-        let mut marked = Marked::default();
-        if self.is_rtl {
-            marked.text.push(FROM_RIGHT_TO_LEFT);
-        }
-        let mut letter = last_letter(&line[..row.start]);
-        let mut at = row.start;
-        for part in line[row].split_inclusive('\t') {
-            let words = part.trim_end();
-            if let Some(letter) = letter {
-                marked.text.push(mark(is_right_to_left(letter)));
-            }
-            marked.keep(words);
-            if let Some(last) = words.len().checked_sub(1) {
-                marked.text.push(mark(levels[at + last].is_rtl()));
-            }
-            // The system puts a tab where it stands in a text from left to right, but not a blank.
-            let blanks = &part[words.len()..];
-            if blanks.ends_with('\t') {
-                marked.text.push(mark(self.is_rtl));
-                marked.keep(&blanks.replace('\t', " "));
-                marked.text.push(mark(self.is_rtl));
-            } else {
-                marked.keep(blanks);
-            }
-            letter = last_letter(words).or(letter);
-            at += part.len();
-        }
-        if self.is_rtl {
-            marked.text.push(RIGHT_TO_LEFT);
-        }
-        marked
-    }
 }
 
-/// A row with marks between its parts.
-#[derive(Default)]
-struct Marked {
-    text: String,
-    /// Where each part of the row starts in `text`, and its place in the row.
-    parts: Vec<(usize, Range<usize>)>,
-}
-
-impl Marked {
-    fn keep(&mut self, part: &str) {
-        let start = self.parts.last().map_or(0, |(_, part)| part.end);
-        self.parts
-            .push((self.text.len(), start..start + part.len()));
-        self.text.push_str(part);
-    }
-}
-
-/// The layout of a row that was laid out as a [`Marked`] of these parts.
-fn without_marks(layout: &LineLayout, parts: &[(usize, Range<usize>)], len: usize) -> LineLayout {
-    let place = |index: usize| {
-        let after = parts.partition_point(|(start, _)| *start <= index);
-        let (start, part) = &parts[after.checked_sub(1)?];
-        let at = part.start + (index - start);
-        (at < part.end).then_some(at)
-    };
+/// The layout of a row that was laid out as `levelled`.
+fn without_marks(layout: &LineLayout, levelled: &Levelled, len: usize) -> LineLayout {
     let runs = layout.runs.iter().map(|run| {
         let glyphs = run.glyphs.iter().filter_map(|glyph| {
             Some(ShapedGlyph {
-                index: place(glyph.index)?,
+                index: levelled.place(glyph.index)?,
                 ..glyph.clone()
             })
         });
@@ -296,7 +229,8 @@ pub(super) struct TextLayout {
     font_size: Pixels,
     line_height: Pixels,
     baseline: Pixels,
-    is_wrapped: bool,
+    /// The width for the rows, if the text wraps.
+    wrap_width: Option<Pixels>,
     blank: Pixels,
     is_rtl: bool,
 }
@@ -323,7 +257,8 @@ impl TextLayout {
                 // A tab and the blanks in front of it are in the direction of the paragraph.
                 info.reordered_levels(&info.paragraphs[0], 0..line.text.len())
             });
-            if wrap_width.is_some() || shape.letter_spacing != px(0.) || line.text.contains('\t') {
+            let is_too_wide = wrap_width.is_some_and(|it| line.unwrapped_layout.width > it);
+            if is_too_wide || shape.letter_spacing != px(0.) || line.text.contains('\t') {
                 let wrap_width = wrap_width.filter(|_| levels.is_none());
                 space(&mut line, shape, wrap_width);
             }
@@ -367,7 +302,7 @@ impl TextLayout {
             font_size: shape.font_size,
             line_height: shape.line_height,
             baseline: shape.baseline,
-            is_wrapped: wrap_width.is_some(),
+            wrap_width,
             blank: shape.blank,
             is_rtl: shape.is_rtl,
         };
@@ -381,7 +316,8 @@ impl TextLayout {
         for ix in 0..self.rows.len() {
             let row = &self.rows[ix];
             // Blanks where a line wraps do not count, and at its end only as far as there is room.
-            let hanging = if self.is_wrapped && (self.is_rtl || align != TextAlign::Left) {
+            let hanging = if self.wrap_width.is_some() && (self.is_rtl || align != TextAlign::Left)
+            {
                 let blanks = self.blanks_at_end(row);
                 if row.wraps {
                     blanks
@@ -392,7 +328,7 @@ impl TextLayout {
                 px(0.)
             };
             let spare = width - (row.width - hanging);
-            let spare = if self.is_wrapped {
+            let spare = if self.wrap_width.is_some() {
                 spare
             } else {
                 spare.max(px(0.))
@@ -504,11 +440,15 @@ impl TextLayout {
     /// Whether the carets at both ends of `range` belong to text from right to left, or the
     /// paragraph runs so if only one of them does.
     pub(super) fn runs_from_right_to_left(&self, range: &Range<usize>) -> bool {
-        let is_rtl = |offset: usize| {
-            let row = &self.rows[self.row_of(offset.into())?];
-            self.cells(row).is_rtl_at(offset)
+        let is_rtl = |place: Place| {
+            let row = &self.rows[self.row_of(place)?];
+            self.cells(row).is_rtl_at(place.offset)
         };
-        match (is_rtl(range.start), is_rtl(range.end)) {
+        let end = Place {
+            offset: range.end,
+            at_row_end: true,
+        };
+        match (is_rtl(range.start.into()), is_rtl(end)) {
             (Some(start), Some(end)) if start == end => start,
             _ => self.is_rtl,
         }
@@ -516,7 +456,9 @@ impl TextLayout {
 
     /// The places from which and to which a drag selects.
     pub(super) fn dragged(&self, from: usize, to: Place) -> (usize, usize) {
-        self.row_of(to).map_or((from, to.offset), |ix| {
+        let row = self.row_of(from.into());
+        let row = row.filter(|_| row == self.row_of(to.offset.into()));
+        row.map_or((from, to.offset), |ix| {
             self.cells(&self.rows[ix]).dragged(from, to.offset)
         })
     }
@@ -532,8 +474,10 @@ impl TextLayout {
         height: Pixels,
     ) -> Place {
         let from = self.row_of(from).unwrap_or(0);
-        // A browser has its caret on whole pixels.
-        let x = x.floor();
+        // A browser has its caret on whole pixels, and at the end of a row still inside the field,
+        // where the blank after the row is not.
+        let last = self.wrap_width.map(|width| width - px(1.));
+        let x = last.map_or(x, |last| x.min(last)).floor();
         let page = ((height * PAGE / self.line_height) as usize).max(1);
         let is_wanted = |ix: &usize| match leap {
             Leap::Row => true,
@@ -702,13 +646,18 @@ impl TextLayout {
 }
 
 fn glyphs_of<'a>(line: &'a Line, row: &'a Row) -> impl Iterator<Item = &'a ShapedGlyph> {
+    let (first, last) = (row.glyphs.start, row.glyphs.end);
     let runs = line.part.unwrapped_layout.runs.iter().enumerate();
-    let glyphs = runs.flat_map(|(ix, run)| {
-        let glyphs = run.glyphs.iter().enumerate();
-        glyphs.map(move |(at, glyph)| ((ix, at), glyph))
-    });
-    let is_in_row = |(at, _): &(_, _)| (row.glyphs.start..row.glyphs.end).contains(at);
-    glyphs.filter(is_in_row).map(|(_, glyph)| glyph)
+    let runs = runs.take(last.0 + 1).skip(first.0);
+    runs.flat_map(move |(ix, run)| {
+        let from = if ix == first.0 { first.1 } else { 0 };
+        let to = if ix == last.0 {
+            last.1
+        } else {
+            run.glyphs.len()
+        };
+        &run.glyphs[from..to]
+    })
 }
 
 /// The glyphs of a line in the order of the text, each with the width of the text up to its end.
@@ -752,11 +701,10 @@ fn space(line: &mut WrappedLine, shape: &TextShape, wrap_width: Option<Pixels>) 
         let widened = with_tabs(&layout, &line.text, &starts, shape.tab(), false);
         layout = Arc::new(widened);
     }
-    let boundaries = starts.iter().filter_map(|at| glyph_at(&layout, *at));
-    let boundaries = boundaries.collect();
+    let boundaries = first_glyphs(&layout, &starts);
     **line = Arc::new(WrappedLineLayout {
         unwrapped_layout: layout,
-        wrap_boundaries: boundaries,
+        wrap_boundaries: boundaries.into_iter().collect(),
         wrap_width,
     });
 }
@@ -837,13 +785,18 @@ fn with_tabs(
     }
 }
 
-/// The first glyph of the text from `at` on.
-fn glyph_at(layout: &LineLayout, at: usize) -> Option<WrapBoundary> {
-    let mut runs = layout.runs.iter().enumerate();
-    runs.find_map(|(run_ix, run)| {
-        let glyph_ix = run.glyphs.iter().position(|glyph| glyph.index >= at)?;
-        Some(WrapBoundary { run_ix, glyph_ix })
-    })
+/// The first glyph of each row of a line from left to right.
+fn first_glyphs(layout: &LineLayout, starts: &[usize]) -> Vec<WrapBoundary> {
+    let mut starts = starts.iter().peekable();
+    let mut boundaries = Vec::with_capacity(starts.len());
+    for (run_ix, run) in layout.runs.iter().enumerate() {
+        for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+            while starts.next_if(|at| **at <= glyph.index).is_some() {
+                boundaries.push(WrapBoundary { run_ix, glyph_ix });
+            }
+        }
+    }
+    boundaries
 }
 
 /// How far along a row the text up to an offset reaches.

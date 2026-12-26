@@ -178,6 +178,7 @@ impl TextInput {
     /// Replaces the text and forgets the undo history. Emits no event.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.buffer.reset(text);
+        self.drag_on_from_caret();
         self.at_row_end = false;
         self.goal_x = None;
         // In a change handler the caret of what was typed is still to be shown.
@@ -350,6 +351,18 @@ impl TextInput {
         window.notify_text_selection_changed(&self.focus);
     }
 
+    /// Starts a drag that is under way anew, because what it started on is a place in the text
+    /// before the change.
+    fn drag_on_from_caret(&mut self) {
+        if let Some(selecting) = &mut self.selecting {
+            let caret = self.buffer.cursor();
+            *selecting = Selecting {
+                by: Granularity::Grapheme,
+                from: caret..caret,
+            };
+        }
+    }
+
     /// Runs an edit and reports it if the text changed.
     fn edit(
         &mut self,
@@ -364,6 +377,7 @@ impl TextInput {
         self.goal_x = None;
         self.selection_changed(window, cx);
         if changed {
+            self.drag_on_from_caret();
             window.notify_text_input_changed(&self.focus);
             cx.emit(TextInputEvent::Changed);
         }

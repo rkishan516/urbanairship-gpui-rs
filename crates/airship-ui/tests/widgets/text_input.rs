@@ -637,6 +637,156 @@ fn a_drag_after_a_double_click_selects_by_words(cx: &mut TestAppContext) {
     }
 }
 
+/// A drag goes on from the caret once the text has changed under it, as in Edge 159.
+#[gpui::test]
+fn a_drag_goes_on_after_the_text_got_shorter(cx: &mut TestAppContext) {
+    type Change = fn(&Entity<TextInput>, &mut VisualTestContext);
+    let changes: [(&str, Change, [usize; 2]); 6] = [
+        (
+            "backspace",
+            |_, cx| cx.simulate_keystrokes("backspace"),
+            [0, 4],
+        ),
+        ("cut", |_, cx| cx.simulate_keystrokes("ctrl-x"), [0, 4]),
+        (
+            "all gone",
+            |_, cx| cx.simulate_keystrokes("ctrl-a backspace"),
+            [0, 0],
+        ),
+        (
+            "undo",
+            |_, cx| cx.simulate_keystrokes("ctrl-z ctrl-z ctrl-z"),
+            [0, 0],
+        ),
+        (
+            "a shorter text",
+            |input, cx| input.update(cx, |input, cx| input.set_text("ab", cx)),
+            [0, 2],
+        ),
+        (
+            "no text",
+            |input, cx| input.update(cx, |input, cx| input.set_text("", cx)),
+            [0, 0],
+        ),
+    ];
+    let (_, input, cx) = form(cx, false);
+    for (name, change, wanted) in changes {
+        for click_count in 1..=3 {
+            input.update(cx, |input, cx| input.set_text("", cx));
+            cx.simulate_input("one two three");
+            cx.run_until_parked();
+            let (from, to) = (boundary(&input, 4, cx), boundary(&input, 7, cx));
+            cx.simulate_event(MouseDownEvent {
+                position: from,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+            change(&input, cx);
+            let start = point(px(1.), from.y);
+            cx.simulate_mouse_move(start, MouseButton::Left, Modifiers::none());
+            // A triple click has selected the whole line, so that nothing is left.
+            let wanted = if click_count == 3 && wanted == [0, 4] {
+                [0, 0]
+            } else {
+                wanted
+            };
+            assert_eq!(selection(&input, cx), wanted, "{name}, click {click_count}");
+            cx.simulate_mouse_up(start, MouseButton::Left, Modifiers::none());
+        }
+    }
+}
+
+/// No place that a field keeps outlives the text that it is a place in.
+#[gpui::test]
+fn random_edits_leave_no_place_outside_of_the_text(cx: &mut TestAppContext) {
+    const WORDS: [&str; 10] = [
+        "a",
+        "quiet ",
+        "\u{1f600}",
+        "e\u{301}",
+        "\u{5e9}\u{5dc}",
+        "\n",
+        "\t",
+        "(",
+        "",
+        "12 ",
+    ];
+    const KEYS: [&str; 20] = [
+        "backspace",
+        "delete",
+        "ctrl-backspace",
+        "ctrl-z",
+        "ctrl-z",
+        "ctrl-y",
+        "ctrl-a",
+        "ctrl-x",
+        "ctrl-v",
+        "left",
+        "shift-right",
+        "up",
+        "shift-down",
+        "home",
+        "shift-end",
+        "ctrl-home",
+        "ctrl-end",
+        "pagedown",
+        "ctrl-shift-left",
+        "escape",
+    ];
+    let mut seed = 7_u64;
+    let mut next = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    for multi_line in [false, true] {
+        let (_, input, cx) = form(cx, multi_line);
+        input.update(cx, |input, cx| input.set_style(|it| it.h(px(60.)), cx));
+        for step in 0..1500 {
+            let at = point(px(next(220) as f32), px(next(80) as f32));
+            let words: String = (0..next(5)).map(|_| WORDS[next(WORDS.len())]).collect();
+            match next(12) {
+                0 | 1 => cx.simulate_event(MouseDownEvent {
+                    position: at,
+                    button: MouseButton::Left,
+                    click_count: 1 + next(3),
+                    ..Default::default()
+                }),
+                2..=4 => cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none()),
+                5 => cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none()),
+                6 => input.update(cx, |input, cx| input.set_text(&words, cx)),
+                7 => cx.simulate_input(&words),
+                8 => {
+                    let range = (next(3) == 0).then(|| next(9)..next(30));
+                    let chosen = (next(2) == 0).then(|| next(4)..next(9));
+                    cx.update(|window, cx| {
+                        input.update(cx, |input, cx| {
+                            input.replace_and_mark_text_in_range(range, &words, chosen, window, cx)
+                        })
+                    });
+                }
+                9 => input.update(cx, |input, cx| {
+                    input.set_max_length((next(2) == 0).then(|| next(12)), cx)
+                }),
+                _ => cx.simulate_keystrokes(KEYS[next(KEYS.len())]),
+            }
+            let text = text(&input, cx);
+            let length = text.encode_utf16().count();
+            let [start, end] = selection(&input, cx);
+            let marked =
+                cx.update(|window, cx| input.update(cx, |it, cx| it.marked_text_range(window, cx)));
+            let marked = marked.unwrap_or(0..0);
+            assert!(
+                start <= end && end <= length && marked.start <= marked.end && marked.end <= length,
+                "step {step}: {start}..{end}, {marked:?} in {text:?}"
+            );
+        }
+    }
+}
+
 /// The keys go the way that they point in a text from right to left, as in Edge 159. What they
 /// delete does not change.
 #[cfg(windows)]
@@ -916,6 +1066,30 @@ fn a_frame_costs_the_same_with_all_of_a_long_text_selected(cx: &mut TestAppConte
             assert!(selected < limit, "{name}: {plain:?}, then {selected:?}");
         }
     }
+}
+
+/// Each row used to look for its letters in all of the line.
+#[gpui::test]
+fn a_letter_typed_into_a_wrapped_line_costs_as_much_as_the_line_is_long(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, true);
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.h(px(60.)).text_center(), cx);
+    });
+    let mut letter = |len: usize| {
+        let words = "quiet boats and lanterns ";
+        input.update(cx, |input, cx| {
+            input.set_text(&words.repeat(len / words.len()), cx);
+        });
+        let typed = (0..8).map(|_| {
+            let start = Instant::now();
+            cx.simulate_input("x");
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            start.elapsed()
+        });
+        typed.min().expect("8 letters")
+    };
+    let (short, long) = (letter(5_000), letter(40_000));
+    assert!(long < short * 16, "{short:?}, then {long:?}");
 }
 
 #[gpui::test]

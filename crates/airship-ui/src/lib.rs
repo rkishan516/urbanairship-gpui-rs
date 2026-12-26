@@ -5,6 +5,7 @@
 //! [`init`], which binds keys in key contexts that only these widgets use, and
 //! lets tab into a [`FocusScope`] while nothing has focus.
 
+mod bidi;
 mod button;
 mod color;
 mod focus;
