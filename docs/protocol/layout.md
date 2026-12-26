@@ -22,11 +22,12 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 - `unsupported_views()` lists the views that this version cannot show. Refuse the message if
   `stopping_views_in(environment, seed)` lists any. `stopping_views()` does not know the window, on which it
   can depend what is hidden. Leave the place of the others empty and show the rest, as web does. Empty
-  stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`, and
-  a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
-  label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an
-  item of a layout no `view`. A label counts as it is after its `view_overrides`: an override that
-  applies when the message opens can give it the `text` or `text_appearance` that it lacks.
+  stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`,
+  and a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message.
+  Web shows nothing of it if a label has no `text` or `text_appearance`, media no `url`, a `text_input`
+  no `text_appearance`, or an item of a layout no `view`. A label counts as it is after its
+  `view_overrides`: an override can give it the `text` or `text_appearance` that it lacks. Once no
+  override does so any more, the message is taken away like one that comes to an unreadable view.
   A `score` needs both of its `bindings`, and a `text_appearance` in `unselected` if it has numbers.
   Without the one in `selected` web takes the message away when a number is picked. Here it stays.
 - Such a view does no harm while it is hidden, or on a page behind the next one, because web builds only
@@ -240,9 +241,18 @@ A value of a wrong kind is read as web reads it:
 | `toggle_colors`, a `placeholder` or `columns` that is no object | one that is empty |
 | a list in the place of a view, or as the `text` of a label | an empty place, the texts in a row |
 
-This shows a few scenes of which web shows nothing. For example, it leaves out an item that is null or no
-object, an item of a `container` without a `size` and an option of a dropdown that is null, it shows a label
-whose colour has no `default`, and it takes the options of a dropdown as a bare list, as Android does.
+The other way round, this shows many broken scenes of which web shows nothing. Examples, not the whole list:
+
+- A colour whose `default` is missing or no object, or whose `hex` is no text, in a label, a shadow or a
+  border. The part looks as it does without a colour, and the shadow is left out.
+- An item of a list that is null or no object, such as a view, a shape or a country of a phone number, an
+  item of a `container` without a `size`, or `items` that is no list. What cannot be read is left out.
+- The options of a dropdown as a bare list, which Android reads too.
+- A gesture, a behaviour, a predicate or a value matcher that is unknown.
+- `selectors`, `view_overrides` or `shapes` of a wrong kind, and a radio button whose `bindings` are empty.
+
+Of 1150 varied scenes that `tests/fixtures/web_outcomes.json` samples, web showed 646, and so does this. It
+also shows 127 of the 504 others.
 
 ## State and predicates
 
@@ -604,8 +614,8 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 ## Deviations and limits
 
 - A view inside 31 others is the deepest that is read (`View::MAX_DEPTH`). What is below it counts
-  as a view this version cannot show, so that no layout can use up the stack. Web has no such limit and shows
-  columns that are 33 deep. Here 32 views in each other take up to 809 KB in a debug build, and the main
+  as a view this version cannot show, so that no layout can use up the stack. Web has no such limit and
+  shows columns that are 33 deep. Here 32 views in each other take up to 809 KB in a debug build, and the main
   thread of Windows has 1 MB. The deepest sample has 18 views on top of each other. The views around an async view count for its content too.
 - Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one:
   - A form goes out once, also when two different buttons submit it while it is being checked. Web
