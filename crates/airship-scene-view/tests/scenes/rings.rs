@@ -344,6 +344,21 @@ fn the_rows_of_a_label_cut_the_ring_of_a_link(cx: &mut TestAppContext) {
     }
 }
 
+/// The cut is at whole pixels, wherever the last letter ends.
+#[gpui::test]
+fn the_ring_of_a_link_does_not_show_behind_the_end_of_its_row(cx: &mut TestAppContext) {
+    for word in ["l", "li", "lin", "link", "links"] {
+        let words = label(&format!("[{word}](https://example.com)"));
+        let view = list("vertical", vec![sized(json!("100%"), json!("auto"), words)]);
+        let mut scene = Scene::settled(cx, modal_of(view));
+        scene.press("tab");
+        let lines = scene.lines_in_sight(0x101010);
+        let ends = lines.iter().map(|[_, _, right, _]| *right);
+        let end = ends.reduce(f32::max).expect("a ring");
+        assert_eq!(end, end.round(), "{word}: {lines:?}");
+    }
+}
+
 /// The Web SDK has an `<input>` in each of the first ones, and a browser marks those.
 #[gpui::test]
 fn a_click_gives_a_ring_to_a_choice_and_not_to_a_button(cx: &mut TestAppContext) {
