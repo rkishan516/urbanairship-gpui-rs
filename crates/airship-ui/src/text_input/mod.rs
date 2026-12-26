@@ -180,7 +180,8 @@ impl TextInput {
         self.buffer.reset(text);
         self.at_row_end = false;
         self.goal_x = None;
-        self.reveal = Some(Reveal::InField);
+        // In a change handler the caret of what was typed is still to be shown.
+        self.reveal.get_or_insert(Reveal::InField);
         cx.notify();
     }
 

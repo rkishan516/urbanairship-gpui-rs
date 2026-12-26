@@ -1,7 +1,7 @@
 //! How far the areas around a text field scroll to its caret, against what Edge 159 does with
 //! fields in Segoe UI of 20 px with rows of 30 px.
 
-use airship_ui::{FocusScope, ScrollArea, ScrollState, ScrollbarWidth, TextInput};
+use airship_ui::{FocusScope, ScrollArea, ScrollState, ScrollbarWidth, TextInput, TextInputEvent};
 use gpui::{
     AppContext, Axis, ClipboardItem, Entity, EntityInputHandler, Focusable, IntoElement, Modifiers,
     ParentElement, Styled, TestAppContext, VisualTestContext, div, point, px,
@@ -182,6 +182,32 @@ fn an_area_scrolls_to_the_caret_of_a_line_when_that_is_used() {
     });
     let letter = |cx: &mut VisualTestContext| cx.simulate_input("x");
     wrong.push(page.check("a letter too many", down(50., 234.), cx, letter));
+    report(wrong);
+}
+
+/// An app can correct what is typed, such as to capital letters.
+#[test]
+fn an_area_scrolls_to_the_caret_when_the_app_sets_the_text_in_its_change_handler() {
+    let mut cx = crate::kerning::directwrite();
+    let (page, cx) = page(&mut cx, false, [200., 40.], "boats");
+    let _handler = cx.update(|_, cx| {
+        cx.subscribe(&page.input, |input, event, cx| {
+            if matches!(event, TextInputEvent::Changed) {
+                input.update(cx, |input, cx| {
+                    let text = input.text().to_uppercase();
+                    input.set_text(&text, cx);
+                });
+            }
+        })
+    });
+    let mut wrong = Vec::new();
+    for (from, to) in [(50., 234.), (300., 300.), (700., 407.)] {
+        cx.simulate_keystrokes("end");
+        let letter = |cx: &mut VisualTestContext| cx.simulate_input("x");
+        wrong.push(page.check("a letter", down(from, to), cx, letter));
+        let undo = |cx: &mut VisualTestContext| cx.simulate_keystrokes("ctrl-z");
+        wrong.push(page.check("undo", down(from, from), cx, undo));
+    }
     report(wrong);
 }
 
