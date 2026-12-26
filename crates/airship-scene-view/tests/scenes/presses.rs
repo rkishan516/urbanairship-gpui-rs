@@ -266,12 +266,11 @@ fn toggle(size: (f32, f32), style: Value, border: Value) -> Value {
         "type": "toggle", "identifier": "own", "content_description": "own",
         "style": style, "border": border,
     });
-    let form = |view| {
-        let form =
-            json!({ "type": "form_controller", "identifier": "f", "submit": "submit_event" });
-        merged(form, json!({ "view": view }))
-    };
     form(under(vec![placed(json!(size.0), json!(size.1), toggle)]))
+}
+
+fn form(view: Value) -> Value {
+    json!({ "type": "form_controller", "identifier": "f", "submit": "submit_event", "view": view })
 }
 
 fn switch_style() -> Value {
@@ -359,4 +358,53 @@ fn a_press_that_begins_or_ends_on_the_rest_of_a_figure_is_none_on_what_is_below(
     assert_eq!(taps(&mut scene), [""; 0]);
     scene.click_at(start + beside);
     assert_eq!(taps(&mut scene), ["under"]);
+}
+
+/// Chromium was asked for each of these places. The figure is 32 points high, and its toggle 16.
+#[gpui::test]
+fn what_comes_after_a_toggle_keeps_presses_from_its_figure(cx: &mut TestAppContext) {
+    let next = [
+        ("words", label("Words"), json!({}), false),
+        (
+            "nothing to see",
+            json!({ "type": "empty_view" }),
+            json!({}),
+            false,
+        ),
+        (
+            "words with a gap before",
+            label("Words"),
+            json!({ "margin": { "top": 12 } }),
+            true,
+        ),
+    ];
+    for style in [switch_style(), box_style()] {
+        for (name, view, place, is_for_toggle) in &next {
+            let own = json!({
+                "type": "toggle", "identifier": "own", "content_description": "own",
+                "style": style,
+            });
+            let view = merged(sized(json!("100%"), json!(40), view.clone()), place.clone());
+            let items = vec![sized(json!(40), json!(16), own), view];
+            let mut scene = Scene::settled(cx, full(form(list("vertical", items))));
+            let start = scene.at("own").origin;
+            let mut is_on_after_click = |down: f32| {
+                scene.wait(0.1);
+                scene.click_at(start + point(px(16.), px(down)));
+                let toggled = scene.named("own")["toggled"].to_string().to_lowercase();
+                toggled.contains("true")
+            };
+            let case = format!("{name} after a {}", style["type"]);
+            assert_eq!(
+                is_on_after_click(26.),
+                *is_for_toggle,
+                "below the toggle, {case}"
+            );
+            assert_ne!(
+                is_on_after_click(8.),
+                *is_for_toggle,
+                "on the toggle, {case}"
+            );
+        }
+    }
 }
