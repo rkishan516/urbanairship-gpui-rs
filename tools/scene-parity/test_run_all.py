@@ -14,6 +14,7 @@ import http.server
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -582,6 +583,74 @@ class RunAll(unittest.TestCase):
 
         self.assertEqual(done.returncode, 2, done.stderr)
         self.assertIn("gone.json is not there", done.stderr)
+
+
+# Starts a program that would stay for a minute and says its process id. Python does not stand in
+# here: the one from the Microsoft Store starts outside of every job.
+PARENT = ["powershell.exe", "-NoProfile", "-Command",
+          "$child = Start-Process -PassThru -NoNewWindow -RedirectStandardOutput NUL ping.exe "
+          "'-n 60 127.0.0.1'; [Console]::WriteLine($child.Id); "]
+
+
+@unittest.skipUnless(sys.platform == "win32", "elsewhere nothing but the program itself is ended")
+class Ending(unittest.TestCase):
+    def setUp(self):
+        self.running = run_all.Running()
+        self.addCleanup(self.running.stop_all)
+
+    def is_there(self, pid):
+        listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                                capture_output=True, text=True, timeout=60)
+        return f'"{pid}"' in listed.stdout
+
+    def parent(self, then):
+        process = self.running.start([*PARENT[:-1], PARENT[-1] + then],
+                                     stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        return process, int(process.stdout.readline())
+
+    def test_a_slow_taskkill_does_not_hold_up_the_end(self):
+        process, child = self.parent("Start-Sleep 60")
+        run = subprocess.run
+
+        def slow(command, **options):
+            if command[0] == "taskkill":
+                time.sleep(15)
+            return run(command, **options)
+
+        begun = time.monotonic()
+        with mock.patch.object(run_all.subprocess, "run", slow):
+            self.running.stop(process)
+
+        self.assertLess(time.monotonic() - begun, 10)
+        self.assertFalse(self.is_there(child))
+
+    def test_what_a_program_left_behind_ends_with_it(self):
+        process, child = self.parent("")
+        self.assertEqual(process.wait(timeout=30), 0)
+        self.assertTrue(self.is_there(child))
+
+        self.running.stop(process)
+
+        self.assertFalse(self.is_there(child))
+
+    def test_nothing_stays_when_the_run_itself_is_ended(self):
+        command = [*PARENT[:-1], PARENT[-1] + "Start-Sleep 60"]
+        script = (f"import os, sys, time\nsys.path.insert(0, {str(HERE)!r})\nimport run_all\n"
+                  f"print(os.getpid(), flush=True)\nrun_all.Running().start({command!r})\n"
+                  "time.sleep(60)\n")
+        run = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(run.wait, 60)
+        self.addCleanup(run.stdout.close)
+        itself, child = int(run.stdout.readline()), int(run.stdout.readline())
+        self.assertTrue(self.is_there(child))
+
+        os.kill(itself, signal.SIGTERM)
+
+        deadline = time.monotonic() + 20
+        while self.is_there(child) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertFalse(self.is_there(child))
 
 
 if __name__ == "__main__":

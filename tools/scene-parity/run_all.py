@@ -17,7 +17,6 @@ import argparse
 import ctypes
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -87,21 +86,67 @@ def built(package, *target):
     raise Refusal(f"cargo built no {name}")
 
 
-def end_with_children(pid):
-    """Ends a program of Windows with all that it started, which has its output files open too."""
-    said = subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True,
-                          check=False).stdout
-    kernel = ctypes.WinDLL("kernel32")
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    may_wait_for = 0x00100000
-    # It names each program that it ended and the parent of it, and does not wait for their end.
-    for ended in set(map(int, re.findall(rb"\d+", said))) - {os.getpid()}:
-        handle = kernel.OpenProcess(may_wait_for, False, ended)
-        if handle:
-            kernel.WaitForSingleObject(handle, 5000)
-            kernel.CloseHandle(handle)
+class Job:
+    """A job of Windows: a program and all that it starts, also what outlives it. Windows ends them
+    when this process ends, whatever ends it."""
+
+    KILL_ON_JOB_CLOSE = 0x2000
+    CREATE_SUSPENDED = 0x4
+    BASIC_ACCOUNTING, EXTENDED_LIMITS = 1, 9
+
+    class Limits(ctypes.Structure):
+        _fields_ = [("times", ctypes.c_int64 * 2), ("flags", wintypes.DWORD),
+                    ("sizes", ctypes.c_size_t * 2), ("processes", wintypes.DWORD),
+                    ("affinity", ctypes.c_size_t), ("classes", wintypes.DWORD * 2),
+                    ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+
+    class Accounting(ctypes.Structure):
+        _fields_ = [("times", ctypes.c_int64 * 4), ("faults", wintypes.DWORD),
+                    ("total", wintypes.DWORD), ("active", wintypes.DWORD),
+                    ("terminated", wintypes.DWORD)]
+
+    def __init__(self):
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel.CreateJobObjectW.restype = wintypes.HANDLE
+        self.handle = wintypes.HANDLE(self.done(self.kernel.CreateJobObjectW(None, None)))
+        limits = self.Limits(flags=self.KILL_ON_JOB_CLOSE)
+        self.done(self.kernel.SetInformationJobObject(
+            self.handle, self.EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)))
+
+    @staticmethod
+    def done(answer):
+        if not answer:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return answer
+
+    def start(self, command, **options):
+        """Starts a program that can start nothing before it is in the job."""
+        process = subprocess.Popen(command, creationflags=self.CREATE_SUSPENDED, **options)
+        handle = wintypes.HANDLE(int(process._handle))
+        try:
+            self.done(self.kernel.AssignProcessToJobObject(self.handle, handle))
+            if ctypes.WinDLL("ntdll").NtResumeProcess(handle) != 0:
+                raise OSError(f"{command[0]} does not start")
+        except OSError:
+            process.kill()
+            process.wait()
+            raise
+        return process
+
+    def end(self, seconds=30):
+        """Ends all that is in the job and waits for it, because an ending program still has its
+        output files open."""
+        self.done(self.kernel.TerminateJobObject(self.handle, 1))
+        now, deadline = self.Accounting(), time.monotonic() + seconds
+        while True:
+            self.done(self.kernel.QueryInformationJobObject(
+                self.handle, self.BASIC_ACCOUNTING, ctypes.byref(now), ctypes.sizeof(now), None))
+            if now.active == 0 or time.monotonic() > deadline:
+                break
+            time.sleep(0.02)
+        self.kernel.CloseHandle(self.handle)
+        if now.active:
+            raise Refusal(f"{now.active} programs did not end within {seconds} seconds")
 
 
 class Running:
@@ -109,31 +154,33 @@ class Running:
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.processes = set()
+        self.jobs = {}
         self.is_over = False
 
     def start(self, command, **options):
         with self.lock:
             if self.is_over:
                 raise Refusal("the run was stopped")
-            process = subprocess.Popen(command, **options)
-            self.processes.add(process)
+            job = Job() if sys.platform == "win32" else None
+            process = job.start(command, **options) if job else subprocess.Popen(command, **options)
+            self.jobs[process] = job
         return process
 
     def stop(self, process):
-        if process.poll() is None:
-            if sys.platform == "win32":
-                end_with_children(process.pid)
+        """Ends a program, and on Windows all that it started, also when it has ended itself."""
+        with self.lock:
+            job = self.jobs.pop(process, None)
+        if job:
+            job.end()
+        elif process.poll() is None:
             process.kill()
         process.wait()
-        with self.lock:
-            self.processes.discard(process)
 
     def stop_all(self):
         """Ends what still runs. Nothing starts after this."""
         with self.lock:
             self.is_over = True
-            left = list(self.processes)
+            left = list(self.jobs)
         for process in left:
             self.stop(process)
 
