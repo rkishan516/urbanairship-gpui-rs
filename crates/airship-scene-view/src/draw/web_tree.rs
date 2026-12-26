@@ -29,6 +29,8 @@ pub struct Ways {
     pub is_rtl: bool,
     /// How wide a scroll bar is.
     pub bar: f32,
+    /// How many pixels of the screen are one of the layout.
+    pub scale: f32,
 }
 
 /// What a view is told about its size.
@@ -657,7 +659,12 @@ impl<'a> Builder<'a> {
 
     fn border(&self, view: &View) -> f32 {
         let border = self.state.border(view.id);
-        within_reach(border.and_then(|it| it.stroke_width).unwrap_or(0.).max(0.))
+        let width = within_reach(border.and_then(|it| it.stroke_width).unwrap_or(0.));
+        if width <= 0. {
+            return 0.;
+        }
+        // A browser draws whole pixels of the screen, and at least one.
+        (width * self.ways.scale).floor().max(1.) / self.ways.scale
     }
 
     fn edges(&self, view: &View) -> Sides {

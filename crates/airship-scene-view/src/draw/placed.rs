@@ -539,8 +539,9 @@ impl SceneView {
         }
     }
 
-    fn ways(&self) -> Ways {
+    fn ways(&self, window: &Window) -> Ways {
         Ways {
+            scale: window.scale_factor(),
             is_rtl: self.is_rtl(),
             bar: match self.host_style.scrollbar_width {
                 ScrollbarWidth::Auto => 15.,
@@ -558,7 +559,7 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let told = Told::root(dimension(slot.width), dimension(slot.height));
-        let web = WebTree::new(&self.state, view, told, self.ways());
+        let web = WebTree::new(&self.state, view, told, self.ways(window));
         self.draw_tree(web, view, (slot, slot), Self::draw_placed, window, cx)
     }
 
@@ -571,7 +572,7 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let web = WebTree::of_cell(&self.state, item, width, self.ways());
+        let web = WebTree::of_cell(&self.state, item, width, self.ways(window));
         let room = Slot {
             width: Extent::Points(width),
             height: match slot.height {

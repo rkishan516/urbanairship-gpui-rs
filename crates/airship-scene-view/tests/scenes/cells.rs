@@ -576,6 +576,18 @@ fn a_scroll_layout_as_long_as_its_content_has_no_bar(cx: &mut TestAppContext) {
     }
 }
 
+/// The screen of the test has two pixels for each of the layout.
+#[gpui::test]
+fn a_border_takes_whole_pixels_of_the_screen(cx: &mut TestAppContext) {
+    for (stroke, width) in [(3., 3.), (1.4, 1.), (0.7, 0.5), (0.1, 0.5), (0., 0.)] {
+        let border = json!({ "stroke_width": stroke, "stroke_color": hex("#00FF00") });
+        let view = stack(vec![at_start(red(json!(40), json!(20)))]);
+        let view = merged(view, json!({ "border": border }));
+        let [red, _] = seen(cx, cell(json!("auto"), json!("auto"), view));
+        assert_eq!(red, [[width, width, 40., 20.]], "a border of {stroke}");
+    }
+}
+
 #[gpui::test]
 fn content_counts_in_whole_pixels_for_a_bar(cx: &mut TestAppContext) {
     for (high, content, has_bar) in [
