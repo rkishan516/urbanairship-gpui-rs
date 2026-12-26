@@ -69,6 +69,7 @@ impl TextSpan {
 }
 
 type LinkHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+type LinkKeyHandler = Rc<dyn Fn(KeyboardButton, &mut Window, &mut App)>;
 
 /// A paragraph of styled spans with clickable links.
 ///
@@ -88,6 +89,7 @@ pub struct RichText {
     focus_ring: FocusRing,
     cuts_ring: bool,
     on_link: Option<LinkHandler>,
+    on_link_key: Option<LinkKeyHandler>,
     has_fixed_links: bool,
     has_links_in_control: bool,
     alert: Option<SharedString>,
@@ -110,6 +112,7 @@ impl RichText {
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             cuts_ring: false,
             on_link: None,
+            on_link_key: None,
             has_fixed_links: false,
             has_links_in_control: false,
             alert: None,
@@ -194,11 +197,21 @@ impl RichText {
         self
     }
 
-    /// Leaves a click on a link to the control around the text. The handler of
-    /// [`on_link`](Self::on_link) only gets those of the keyboard then.
+    /// Leaves a click on a link to the control around the text, and its keys to the handler of
+    /// [`on_link_key`](Self::on_link_key).
     #[doc(hidden)]
     pub fn links_in_control(mut self, is_in_control: bool) -> Self {
         self.has_links_in_control = is_in_control;
+        self
+    }
+
+    /// Hears of enter and space on a link, also where nothing comes of them, before the link opens.
+    #[doc(hidden)]
+    pub fn on_link_key(
+        mut self,
+        handler: impl Fn(KeyboardButton, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_link_key = Some(Rc::new(handler));
         self
     }
 
@@ -299,6 +312,8 @@ impl RenderOnce for RichText {
                     focused_link = Some((ix, self.focus_ring));
                 }
                 let on_link = on_link.clone();
+                let on_key = self.on_link_key.clone();
+                let is_in_control = self.has_links_in_control;
                 let target = link.target.clone();
                 let words = drawn.clone();
                 let scale = window.scale_factor();
@@ -323,13 +338,19 @@ impl RenderOnce for RichText {
                             });
                         }
                     });
-                stops.push(clickable(stop, Some(focus), Repeats::Nothing, move |click, window, cx| {
+                let click = move |click: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let ClickEvent::Keyboard(click) = click else {
+                        return;
+                    };
+                    if let Some(on_key) = &on_key {
+                        on_key(click.button, window, cx);
+                    }
                     // Space scrolls, as in a browser.
-                    let is_space = matches!(click, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Space);
-                    if !is_space {
+                    if click.button == KeyboardButton::Enter && !is_in_control {
                         on_link(&target, window, cx)
                     }
-                }));
+                };
+                stops.push(clickable(stop, Some(focus), Repeats::Nothing, click));
             }
         }
 

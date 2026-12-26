@@ -1025,3 +1025,13 @@ impl Scene<'_> {
         })
     }
 }
+
+impl Scene<'_> {
+    /// The role of what has the focus.
+    pub fn focused_role(&mut self) -> String {
+        let tree = self.accessibility();
+        let node = tree["gpui_focus"].as_str().unwrap_or_default();
+        let role = &tree["nodes"][node]["aria"]["role"];
+        role.as_str().unwrap_or_default().to_owned()
+    }
+}
