@@ -449,6 +449,32 @@ fn a_text_between_margins_that_fill_the_column_shows_in_full(cx: &mut TestAppCon
     }
 }
 
+/// The fixed heights fill these columns to the pixel. The Web SDK then shows the text in full,
+/// unless something of `auto` height keeps a part of its own, here the button.
+#[gpui::test]
+fn a_text_gives_way_to_a_button_that_just_fits(cx: &mut TestAppContext) {
+    let fixed = |height: u32| sized(json!("100%"), json!(height), empty("#FFFFFF"));
+    let go = || sized(json!("100%"), json!("auto"), button("go", json!({})));
+    let around = || {
+        let column = list("vertical", vec![fixed(24)]);
+        sized(json!("100%"), json!("auto"), column)
+    };
+    for (what, items, expected) in [
+        ("fixed heights", vec![fixed(24), fixed(36)], 16.8),
+        ("a button", vec![go(), fixed(36)], 0.),
+        ("a button that does not fit", vec![go(), fixed(37)], 16.8),
+        ("a column", vec![around(), fixed(36)], 0.),
+    ] {
+        let text = sized(json!("100%"), json!("auto"), label("One"));
+        let items = [vec![text], items].concat();
+        let low = sized(json!(300), json!(60), list("vertical", items));
+        let mut scene = scene(cx, list("vertical", vec![low]));
+        let height = scene.at("One").size.height.as_f32();
+        let is_as_high = (height - expected).abs() <= 0.6;
+        assert!(is_as_high, "beside {what}: {height}, not {expected}");
+    }
+}
+
 /// Each gives way by a part of its whole height, the padding of the buttons included, until the
 /// buttons are down to their padding. The Web SDK shows a text of 22 above buttons of 24.
 #[gpui::test]

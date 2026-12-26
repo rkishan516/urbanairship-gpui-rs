@@ -319,17 +319,23 @@ impl SceneView {
     }
 
     /// Whether the items that keep their height leave nothing of the column for the others. The Web
-    /// SDK then shows the others in full.
+    /// SDK then shows the others in full. If the items fit to the pixel, it does so only if none of
+    /// `auto` height is among them.
     fn is_full(&self, column: &LinearLayout, shown: &[usize], inside: Slot) -> bool {
         let Some(room) = inside.known_height() else {
             return false;
         };
+        let mut has_auto = false;
         let kept = shown.iter().map(|index| {
             let item = &column.items[*index];
             let is_width_auto = item.size.width == Dimension::Auto;
             let least = match item.size.height {
                 Dimension::Points(height) => Least::Points(height.max(0.)),
-                Dimension::Auto => self.least_at_top(&item.view, is_width_auto),
+                Dimension::Auto => {
+                    let least = self.least_at_top(&item.view, is_width_auto);
+                    has_auto |= matches!(least, Least::Points(_));
+                    least
+                }
                 Dimension::Percent(_) => return 0.,
             };
             let margins = item.margin.top + item.margin.bottom;
@@ -339,7 +345,9 @@ impl SceneView {
             }
         });
         let gaps = column.spacing.max(0.) * shown.len().saturating_sub(1) as f64;
-        kept.sum::<f64>() + gaps >= f64::from(room)
+        let kept = kept.sum::<f64>() + gaps;
+        let room = f64::from(room);
+        kept > room || kept == room && !has_auto
     }
 
     fn frame_of_linear(
