@@ -41,7 +41,7 @@ use crate::draw::{
 use crate::event::SceneViewEvent;
 use crate::host_style::HostStyle;
 use crate::paint_order::PaintOrder;
-use crate::presentation::{BannerMotion, exit_duration};
+use crate::presentation::BannerMotion;
 use crate::services::SceneServices;
 
 /// How a scene starts.
@@ -504,7 +504,7 @@ impl SceneView {
         let duration = if cx.reduce_motion() || !window.is_visible() {
             Duration::ZERO
         } else {
-            exit_duration(&self.state)
+            self.state.exit_duration()
         };
         if duration.is_zero() {
             self.close(cx);
