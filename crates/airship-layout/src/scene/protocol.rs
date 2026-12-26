@@ -52,7 +52,7 @@ pub enum SceneEvent {
     },
     ScoreSelected {
         input: NodeId,
-        score: i64,
+        score: f64,
     },
     /// A swipe across a pager, named after the way the pointer moves.
     PagerSwiped {

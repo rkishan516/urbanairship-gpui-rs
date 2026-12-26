@@ -364,7 +364,7 @@ fn a_field_is_as_high_as_its_view(cx: &mut TestAppContext) {
         text_input("mobile", "sms", locales),
     ];
     let views = views.map(|view| sized(json!(300), json!(60), view));
-    let mut scene = Scene::open(cx, full(form(vec![list("vertical", views.into())])));
+    let layout = full(form(vec![list("vertical", views.into())]));
     for (field, name) in [
         ("name", "Name"),
         ("age", "Age"),
@@ -373,10 +373,11 @@ fn a_field_is_as_high_as_its_view(cx: &mut TestAppContext) {
         ("mobile", "Country code"),
     ] {
         for from_edge in [3., 57.] {
+            let mut cx = cx.clone();
+            let mut scene = Scene::open(&mut cx, layout.clone());
             let position = scene.at(field).origin + point(px(12.), px(from_edge));
             scene.click_at(position);
             assert_eq!(scene.focused(), name, "{from_edge} px below the top");
-            scene.press("escape");
         }
     }
 }

@@ -24,7 +24,7 @@ async fn a_survey_reports_its_pages_and_answers() {
     let score = scene.view("crossing_score");
     scene.send(SceneEvent::ScoreSelected {
         input: score,
-        score: 4,
+        score: 4.,
     });
     scene.tap("work");
     scene.wait(10);

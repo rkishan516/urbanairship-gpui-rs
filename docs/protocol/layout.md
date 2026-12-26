@@ -254,7 +254,7 @@ A value of a wrong kind is read as web reads it:
 | `position` of a modal: absent, or an unknown word | the centre, or `start` and `top` |
 | `submit` of a form: `""`, `false` or `0`, or anything else | a child form, or a form that reports by itself |
 | `toggle_colors`, a `placeholder` or `columns` that is no object | one that is empty |
-| `start` or `end` of a `score`: a text, null, a boolean, a list with one item | the number that JavaScript makes of it. A score with more numbers than fit into a list stops the message. |
+| `start` or `end` of a `score`: a text, null, a boolean, a list with one item | the number that JavaScript makes of it. A score counts from `start` in ones up to `end`, also from a fraction: 0.5 to 3 is 0.5, 1.5 and 2.5. A score with more numbers than fit into a list stops the message. |
 | `identifier` of a page: a number, a boolean, a list, an object | that value as JSON text. Web reports the value itself. |
 | a list in the place of a view, or as the `text` of a label | an empty place, the texts in a row |
 
@@ -489,13 +489,22 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   part of those of the form around it. Web 2.25.2 loses them if both end at once.
 - With `immediate` an edit of a text makes the form `validating` too. Any other edit takes it back to
   `pending_validation`, and a button that was waiting does nothing more.
+- An `immediate` form with an edited text gets its verdict after the usual second here, whatever lies on
+  the page. Web 2.25.2 leaves it `validating` until a button with `form_validate` is shown or the page
+  turns. So with a text inside a pager web mostly runs `on_valid` once, after the turn, and sometimes
+  twice. Here it runs twice, at the verdict and at the turn.
 - `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.
-  A `toggle` runs none of them, a `basic_toggle_layout` only `on_edit`.
+  A `toggle` runs none of them, a `basic_toggle_layout` only `on_edit`. Of a signal the `outcomes` and
+  `state_actions` run. Its `actions` and `behaviors` do nothing, as on web.
 - Once there is a verdict, each page turn, forward or back, runs `on_valid` or `on_error` again for the
   inputs inside that pager, on every page up to the new one (with `branching` on the pages of the way
   taken). A pager around the form does the same. Inputs beside the pager hear nothing, nor does anyone
   after the submission or when a turn ends on the page where it began. Web 2.25.2 does this only for
   the first pager of a form, here every pager does it.
+- An `on_valid` that turns the page brings the next verdict with it. In a pager that wraps, or beside a
+  page that turns back, this never ends on web, or only after some 130 rounds. Here a signal that follows
+  from another one runs once for each situation of the scene, so the pages go round once or twice and then
+  rest. A chain that ends by itself runs as on web.
 - `form_validation` turns a view off while an `on_demand` form is `validating` or `invalid`, and while
   an `immediate` form lacks an answer that it requires. After the submission it stays off. Where form
   controllers of one identifier differ in `validation_mode`, each view goes by that of the controller
@@ -562,8 +571,8 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
   lacks, is switched off, and comes back after the shorter one turned back, its page is viewed and runs
   its `automated_actions` here. Web 2.25.2 views it without them.
 - Where several pagers of one identifier are completed and a turn comes to their last page or leaves
-  it, the `page_history` of a page view names also the pages that were viewed in the same moment. In all
-  other turns it names those before it, as on web.
+  it, the `page_history` of a page view names also the pages that were viewed in the same moment, and its
+  `viewed_count` counts them. In all other turns both go by those before it, as on web.
 - Where a pager lies on a page of another one of its identifier, a turn that leaves that page takes the
   inner one away, and only the outer one reports a view. Web 2.25.2 reports the next page of the inner
   one too. It can also go on with the `automated_actions` of a pager whose page the user has left.
@@ -623,7 +632,8 @@ Web SDK 2.25.2 was measured with an empty `identifier`, null, a number, a switch
 
 Different from web:
 
-- Web sends a page or a pager named null, `5` or `true` as such a value. Here it is a text.
+- Web sends a page or a pager named null, `5` or `true` as such a value. Here it is a text. So is an
+  object, `{"a":1}`, which web calls `[object Object]` in the summary of a pager.
 - Something with the identifier `"undefined"` counts as without one. On web it is a name.
 - "Next" on web never leaves a page whose neighbour has the same identifier, or none like itself. Here
   it does.

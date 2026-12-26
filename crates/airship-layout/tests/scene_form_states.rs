@@ -69,8 +69,9 @@ fn field_status(stage: &Stage, name: &str) -> FieldStatus {
     stage.scene.field_status(stage.id(name)).unwrap()
 }
 
-fn choose_score(stage: &mut Stage, name: &str, score: i64) {
+fn choose_score(stage: &mut Stage, name: &str, score: impl Into<f64>) {
     let input = stage.id(name);
+    let score = score.into();
     stage.send(SceneEvent::ScoreSelected { input, score });
 }
 
@@ -973,6 +974,55 @@ fn a_score_takes_no_number_after_the_submission() {
 }
 
 #[test]
+fn a_score_that_starts_at_a_fraction_reports_fractions_and_whole_numbers_as_such() {
+    let look = json!({ "text_appearance": {} });
+    for (start, end, chosen, value, attribute) in [
+        (0.5, 3., Some(1.5), json!(1.5), "1.5"),
+        (
+            0.002,
+            9.,
+            Some(8.001999999999999),
+            json!(8.001999999999999),
+            "8.001999999999999",
+        ),
+        (0., 2.5, Some(2.), json!(2), "2"),
+        (0.5, 3., None, json!(null), ""),
+    ] {
+        let rating = json!({
+            "type": "score", "identifier": "stars", "attribute_name": { "channel": "rate" },
+            "style": {
+                "type": "number_range", "start": start, "end": end,
+                "bindings": { "selected": look, "unselected": look },
+            },
+        });
+        let mut stage = Stage::new(form("on_demand", vec![rating, save()]));
+        let stars = stage.id("stars");
+        if let Some(it) = chosen {
+            choose_score(&mut stage, "stars", it);
+        }
+        for beside in [start - 1., start + 0.1, end + 0.5, f64::NAN] {
+            choose_score(&mut stage, "stars", beside);
+            assert_eq!(
+                stage.scene.score(stars),
+                chosen,
+                "{start} to {end}, {beside}"
+            );
+        }
+        stage.tap_and_validate("save");
+        assert_eq!(
+            answers(&stage, "stars")["stars"]["value"].to_string(),
+            value.to_string()
+        );
+        let sent = stage.effects.iter().find_map(|it| match it {
+            SceneEffect::SetAttributes(changes) => Some(&changes[0].value),
+            _ => None,
+        });
+        let expected = chosen.map(|_| AttributeValue::Text(attribute.into()));
+        assert_eq!(sent, expected.as_ref(), "{start} to {end}");
+    }
+}
+
+#[test]
 fn every_change_of_an_answer_runs_on_edit() {
     for mode in MODES {
         let views = vec![
@@ -1514,4 +1564,77 @@ fn an_attribute_gets_the_answer_as_it_was_typed() {
             is("stars", "1"),
         ]
     );
+}
+
+/// Four pages that stand below the inputs of a form, each of which turns them by `turn` as soon as
+/// it is right. The second page runs `at_two` when it shows.
+fn turning(mode: &str, inputs: &[&str], turn: &Value, at_two: &[Value]) -> Stage {
+    let turning = |name: &&str| {
+        let mut view = traced(text(name, "text", true));
+        let outcomes = view["on_valid"]["outcomes"].as_array_mut().unwrap();
+        outcomes.push(turn.clone());
+        view
+    };
+    let page = |name: &str, view: Value| json!({ "identifier": name, "view": view });
+    let first = column(inputs.iter().map(turning).collect());
+    let mut pages = vec![page("one", first)];
+    pages.extend(["two", "three", "four"].map(|name| page(name, label(name, json!({})))));
+    pages[1]["display_outcomes"] = json!(at_two);
+    let mut stage = Stage::new(form(
+        mode,
+        vec![
+            json!({
+                "type": "pager_controller", "identifier": "tour",
+                "view": column(vec![json!({ "type": "pager", "items": pages })]),
+            }),
+            check(),
+        ],
+    ));
+    for name in inputs {
+        stage.type_text(name, "a");
+    }
+    stage.wait(1.0);
+    if mode == "on_demand" {
+        stage.tap("check");
+    }
+    stage.wait(1.0);
+    stage
+}
+
+/// On the web that goes on for ever, or until the page gives up. Every turn brings a new verdict,
+/// and here one that was brought by another one counts once in the same situation.
+#[test]
+fn a_right_answer_that_turns_pages_in_a_circle_comes_to_rest() {
+    let step = |direction: &str, at_end: &str| {
+        json!({
+            "type": "pager_step_navigation", "direction": direction, "boundary_behavior": at_end,
+        })
+    };
+    let valid = |stage: &mut Stage| {
+        let ran = ran(stage).into_iter();
+        ran.filter(|it| it.ends_with("valid")).count()
+    };
+    let circles = [
+        ("around", step("next", "wrap"), vec![]),
+        (
+            "back from the page",
+            step("next", "ignore"),
+            vec![step("previous", "ignore")],
+        ),
+    ];
+    for mode in MODES {
+        for (inputs, to_the_end) in [(&["a"][..], 4), (&["a", "b"], 6)] {
+            let mut stage = turning(mode, inputs, &step("next", "ignore"), &[]);
+            let straight = valid(&mut stage);
+            assert_eq!(straight, to_the_end, "{mode}, {inputs:?}");
+            for (circle, turn, at_two) in &circles {
+                let what = format!("{mode}, {inputs:?}, {circle}");
+                let mut stage = turning(mode, inputs, turn, at_two);
+                let runs = valid(&mut stage);
+                assert!((2..=12 * inputs.len()).contains(&runs), "{what}: {runs}");
+                stage.wait(5.0);
+                assert_eq!(valid(&mut stage), 0, "{what}, later");
+            }
+        }
+    }
 }

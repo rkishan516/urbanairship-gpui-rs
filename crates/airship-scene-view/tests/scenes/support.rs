@@ -144,6 +144,8 @@ pub struct Page {
     scene: Option<Entity<SceneView>>,
     slot: Size<Length>,
     pub clicks: usize,
+    /// How often the wheel turned over it.
+    pub wheels: usize,
     pub has_host: bool,
     /// Whether the tab key finds one more place after the button.
     pub has_second_stop: bool,
@@ -157,6 +159,7 @@ impl Render for Page {
             .size_full()
             .text_size(self.text_size)
             .focus_scope()
+            .on_scroll(cx.listener(|this, _, _, _| this.wheels += 1))
             .children(self.has_host.then(|| {
                 Button::new("host")
                     .aria_label("Host")
@@ -224,6 +227,7 @@ impl<'a> Scene<'a> {
                 scene: None,
                 slot: size(px(600.).into(), px(400.).into()),
                 clicks: 0,
+                wheels: 0,
                 has_host: true,
                 has_second_stop: false,
                 text_size: px(16.),

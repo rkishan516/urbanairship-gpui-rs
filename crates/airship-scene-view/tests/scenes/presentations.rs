@@ -473,3 +473,77 @@ fn a_scene_keeps_what_the_user_did_when_the_window_changes(cx: &mut TestAppConte
     let answers = scene.answers().to_string();
     assert!(answers.contains("typed"), "{answers}");
 }
+
+/// What lies over the button of the page.
+const COVERS: [&str; 4] = ["nothing", "the panel", "a control", "a scroll area"];
+
+/// A scene that takes 2 s to go. Unless `cover` is nothing it starts in the corner of the window,
+/// where the page has its button.
+fn covering(kind: &str, cover: &str) -> Value {
+    let top = match cover {
+        "a control" => button("one", json!({})),
+        "a scroll area" => {
+            let tall = sized(json!("100%"), json!(900), empty("#EEEEEE"));
+            json!({ "type": "scroll_layout", "direction": "vertical", "view": list("vertical", vec![tall]) })
+        }
+        _ => empty("#FFFFFF"),
+    };
+    let close = button("no", json!({ "button_click": ["dismiss"] }));
+    let view = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(60), top),
+            sized(json!("100%"), json!(40), close),
+        ],
+    );
+    let corner = json!({ "horizontal": "start", "vertical": "top" });
+    let middle = json!({ "horizontal": "center", "vertical": "center" });
+    let placement = json!({
+        "size": { "width": 200, "height": 100 }, "background_color": hex("#FFFFFF"),
+        "position": if cover == "nothing" { middle } else { corner },
+        "shade_color": hex("#000000"), "web": { "ignore_shade": kind == "a modal without a shade" },
+        "transition": { "out": { "type": "fade", "duration_milliseconds": 2000 } },
+    });
+    if kind == "a banner" {
+        let placement = json!({ "default_placement": placement });
+        return banner("top", placement, view);
+    }
+    modal(placement, json!({ "dismiss_on_touch_outside": true }), view)
+}
+
+/// On the web a press or a turn of the wheel goes through all of a scene on its way out.
+#[gpui::test]
+fn what_leaves_lets_the_app_have_the_pointer_and_the_keys(cx: &mut TestAppContext) {
+    for kind in ["a modal", "a modal without a shade", "a banner"] {
+        for cover in COVERS {
+            let what = format!("{kind} with {cover} over the button");
+            let mut cx = cx.clone();
+            let mut scene = Scene::settled(&mut cx, layout(&covering(kind, cover)));
+            let host = scene.at("host").center();
+            let used = |scene: &mut Scene<'_>| {
+                scene.click_at(host);
+                scene.wheel(host, point(px(0.), px(-20.)));
+                scene
+                    .page
+                    .read_with(scene.cx, |page, _| (page.clicks, page.wheels))
+            };
+            if cover != "nothing" {
+                assert_eq!(used(&mut scene), (0, 0), "{what}, before");
+            }
+            scene.click("no");
+            scene
+                .page
+                .update(scene.cx, |page, _| (page.clicks, page.wheels) = (0, 0));
+            scene.press("enter");
+            for turn in 1..=3 {
+                assert_eq!(used(&mut scene), (1 + turn, turn), "{what}, turn {turn}");
+                assert!(alpha(&mut scene, "panel") > 0., "{what} still shows");
+                scene.wait(0.6);
+            }
+            assert!(!scene.is_dismissed(), "{what}");
+            scene.wait(0.4);
+            assert!(scene.is_dismissed(), "{what}");
+            assert_eq!(used(&mut scene), (5, 4), "{what}, after");
+        }
+    }
+}

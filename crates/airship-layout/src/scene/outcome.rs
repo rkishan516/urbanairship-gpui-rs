@@ -17,6 +17,8 @@ pub(super) struct Origin {
     pub field: Option<usize>,
     /// Identifier of the button that was tapped.
     pub button: Option<String>,
+    /// Whether it is an `on_valid` or `on_error`, or follows from one.
+    pub is_verdict: bool,
 }
 
 impl Origin {
@@ -65,6 +67,7 @@ impl SceneState {
             scope: node.map(|it| it.scope).unwrap_or_default(),
             field: node.and_then(|it| it.field),
             button: None,
+            is_verdict: false,
         }
     }
 

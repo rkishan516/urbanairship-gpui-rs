@@ -4,7 +4,7 @@ use airship_layout::scene::SceneEvent;
 use airship_ui::{FocusScope, over_pages, shade_over_pages};
 use gpui::{AnyElement, ClickEvent, Context, Role, Window, deferred, div, prelude::*};
 
-use super::{Panel, Room, over_window};
+use super::{Panel, Room};
 use crate::scene_view::SceneView;
 use crate::style;
 
@@ -85,7 +85,7 @@ impl SceneView {
         } else {
             layer.into_any_element()
         };
-        deferred(over_window(layer))
+        deferred(self.over_window(layer))
             .with_priority(PRIORITY)
             .into_any_element()
     }

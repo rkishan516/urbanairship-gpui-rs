@@ -222,12 +222,12 @@ impl SceneState {
     }
 
     /// The number chosen in a `score` view.
-    pub fn score(&self, node: NodeId) -> Option<i64> {
+    pub fn score(&self, node: NodeId) -> Option<f64> {
         match &self.input(node)?.1.input {
             Input::Choice {
                 selected: Some(selected),
                 is_score: true,
-            } => selected.value.as_i64(),
+            } => selected.value.as_f64(),
             _ => None,
         }
     }

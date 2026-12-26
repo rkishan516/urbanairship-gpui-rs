@@ -7,8 +7,8 @@ mod support;
 use airship_layout::environment::Environment;
 use airship_layout::model::{
     AirshipLayout, ConstrainedSize, Dimension, HorizontalPosition, LayoutColor, Palette, Position,
-    Presentation, Rgba, StorySource, StoryStyle, SwitchColors, ToggleStyle, VerticalPosition,
-    ViewKind, resolve_url,
+    Presentation, Rgba, ScoreStyle, StorySource, StoryStyle, SwitchColors, ToggleStyle,
+    VerticalPosition, ViewKind, resolve_url,
 };
 use serde_json::{Value, json};
 use support::stage::label;
@@ -654,14 +654,15 @@ fn score(start: Option<Value>, end: Option<Value>) -> ViewKind {
     read(json!({ "type": "score", "identifier": "it", "style": style }))
 }
 
+fn numbers(start: Option<Value>, end: Option<Value>) -> Vec<f64> {
+    let ViewKind::Score(score) = score(start, end) else {
+        panic!()
+    };
+    score.style.numbers().into_iter().flatten().collect()
+}
+
 #[test]
 fn the_ends_of_a_score_are_read_however_they_are_written() {
-    let numbers = |start: Option<Value>, end: Option<Value>| -> Vec<i64> {
-        let ViewKind::Score(score) = score(start, end) else {
-            panic!()
-        };
-        score.style.numbers().into_iter().flatten().collect()
-    };
     for (start, end, expected) in [
         (json!(0), json!(3), vec![0, 1, 2, 3]),
         (json!(1.0), json!(3.0), vec![1, 2, 3]),
@@ -694,10 +695,45 @@ fn the_ends_of_a_score_are_read_however_they_are_written() {
         (json!(0), json!(300), (0..=300).collect()),
     ] {
         let found = numbers(Some(start.clone()), Some(end.clone()));
+        let expected: Vec<_> = expected.into_iter().map(f64::from).collect();
         assert_eq!(found, expected, "{start} {end}");
     }
     assert!(numbers(None, Some(json!(3))).is_empty());
     assert!(numbers(Some(json!(0)), None).is_empty());
+}
+
+#[test]
+fn a_score_counts_in_ones_from_wherever_it_starts() {
+    for (start, end, expected) in [
+        (json!(0.5), json!(3), "0.5 1.5 2.5"),
+        (json!(0.5), json!(3.5), "0.5 1.5 2.5 3.5"),
+        (json!("0.5"), json!("3"), "0.5 1.5 2.5"),
+        (json!(-1.5), json!(1), "-1.5 -0.5 0.5"),
+        (json!(-0.5), json!(0.4), "-0.5"),
+        (json!(-0.0), json!(1), "0 1"),
+        (json!(1e-7), json!(2), "1e-7 1.0000001"),
+        (
+            json!(-0.9999999),
+            json!(1),
+            "-0.9999999 9.999999994736442e-8",
+        ),
+        (
+            json!(0.001),
+            json!(5),
+            "0.001 1.001 2.001 3.001 4.0009999999999994",
+        ),
+        (
+            json!(-0.001),
+            json!(4.999),
+            "-0.001 0.999 1.999 2.999 3.999",
+        ),
+        (json!(2.5), json!(0.5), ""),
+        (json!(0.5), json!(0.2), ""),
+    ] {
+        let found = numbers(Some(start.clone()), Some(end.clone()));
+        let found: Vec<_> = found.into_iter().map(ScoreStyle::text_of).collect();
+        assert_eq!(found.join(" "), expected, "{start} {end}");
+    }
 }
 
 #[test]

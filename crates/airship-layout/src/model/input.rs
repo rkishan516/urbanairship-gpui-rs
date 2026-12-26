@@ -1,6 +1,5 @@
 //! Form controllers and inputs.
 
-use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use serde::de::Error as _;
@@ -247,7 +246,7 @@ fn score_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ScoreStyle,
         }
     }
     let style: ScoreStyle = lossy::tagged(value, &[], "number_range").map_err(D::Error::custom)?;
-    if !has_look && style.numbers().is_some_and(|it| !it.is_empty()) {
+    if !has_look && style.numbers().is_some_and(|mut it| it.next().is_some()) {
         return Err(D::Error::custom("the numbers lack a text_appearance"));
     }
     Ok(style)
@@ -255,7 +254,7 @@ fn score_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ScoreStyle,
 
 /// The first and the last number of a score, if it has any. The Web SDK counts from `start` in a
 /// JavaScript loop, which reads texts as numbers, but compares two texts as texts.
-fn ends(start: &Value, end: &Value) -> Result<Option<(i64, i64)>, &'static str> {
+fn ends(start: &Value, end: &Value) -> Result<Option<(f64, f64)>, &'static str> {
     /// The most items of a JavaScript array.
     const MOST_ITEMS: f64 = u32::MAX as f64;
     /// From here on, one more is the same number.
@@ -275,7 +274,7 @@ fn ends(start: &Value, end: &Value) -> Result<Option<(i64, i64)>, &'static str> 
     if last - first >= MOST_ITEMS || last >= LARGEST || first <= -LARGEST {
         return Err("the score has no end of numbers");
     }
-    Ok((first.fract() == 0.).then_some((first as i64, last.floor() as i64)))
+    Ok(Some((first, last)))
 }
 
 /// What JavaScript compares and counts with. A list stands for the text of its only item.
@@ -339,9 +338,9 @@ pub enum ScoreStyle {
     /// See [`ScoreStyle::numbers`] for `start` and `end`.
     NumberRange {
         #[serde(default, deserialize_with = "lossy::field")]
-        start: Option<i64>,
+        start: Option<f64>,
         #[serde(default, deserialize_with = "lossy::field")]
-        end: Option<i64>,
+        end: Option<f64>,
         #[serde(default, deserialize_with = "length")]
         spacing: f64,
         bindings: Bindings,
@@ -353,10 +352,23 @@ pub enum ScoreStyle {
 
 impl ScoreStyle {
     /// The numbers to pick from. There are none in a layout that leaves out the
-    /// first or the last one, as on the web.
-    pub fn numbers(&self) -> Option<RangeInclusive<i64>> {
+    /// first or the last one, as on the web. Each is the one before and one more, so that a `start` of
+    /// 0.002 comes to 8.001999999999999, as in the loop of the Web SDK.
+    pub fn numbers(&self) -> Option<impl Iterator<Item = f64> + use<>> {
         let Self::NumberRange { start, end, .. } = self;
-        Some((*start)?..=(*end)?)
+        let end = (*end)?;
+        let numbers = std::iter::successors(Some((*start)?), |it| Some(it + 1.));
+        Some(numbers.take_while(move |it| *it <= end))
+    }
+
+    /// One of the numbers as JavaScript writes it, which the user sees and an attribute gets.
+    pub fn text_of(number: f64) -> String {
+        if number != 0. && number.abs() < 1e-6 {
+            format!("{number:e}")
+        } else {
+            // Without the sign of a zero.
+            (number + 0.).to_string()
+        }
     }
 }
 

@@ -136,7 +136,7 @@ impl SceneView {
         } = &score.style;
         // A layout from the server could ask for any number of them.
         let numbers = score.style.numbers().into_iter().flatten();
-        let numbers: Vec<i64> = numbers.take(MOST_SCORES).collect();
+        let numbers: Vec<f64> = numbers.take(MOST_SCORES).collect();
         let selected = self.state.score(view.id);
         let count = numbers.len();
         let mut font_size: f64 = 0.;
@@ -191,13 +191,13 @@ impl SceneView {
     fn score_button(
         &self,
         node: NodeId,
-        score: i64,
+        score: f64,
         id: ElementId,
         cx: &mut Context<Self>,
     ) -> Button {
         note_front_button(Button::new(id), node, Under::Number(score), cx)
             .role(Role::RadioButton)
-            .aria_label(score.to_string())
+            .aria_label(ScoreStyle::text_of(score))
             .debug_selector(|| format!("score-{score}"))
             .disabled(!self.state.is_enabled(node))
             // The score is dimmed as a whole.
@@ -238,11 +238,11 @@ const MOST_SCORES: usize = 500;
 
 /// A number of a score where the Web SDK has it. Its baseline is half the height of an "x" and a
 /// twentieth of the square below the middle. The Web SDK ignores the `kerning` of the number.
-fn digits(number: i64) -> Canvas<()> {
+fn digits(number: f64) -> Canvas<()> {
     let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
         let style = window.text_style();
         let size = style.font_size.to_pixels(window.rem_size());
-        let text = SharedString::from(number.to_string());
+        let text = SharedString::from(ScoreStyle::text_of(number));
         let runs = [style.to_run(text.len())];
         let fonts = window.text_system();
         let x_height = fonts.x_height(fonts.resolve_font(&style.font()), size);
@@ -342,6 +342,6 @@ fn as_square(slot: Slot) -> Slot {
     }
 }
 
-fn score_id(node: NodeId, score: i64) -> ElementId {
+fn score_id(node: NodeId, score: f64) -> ElementId {
     (part_id(node, "score"), score.to_string()).into()
 }

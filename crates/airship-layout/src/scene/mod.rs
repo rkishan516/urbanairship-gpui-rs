@@ -115,6 +115,10 @@ pub struct SceneState {
     queue: VecDeque<Work>,
     /// How much more work the event may lead to.
     steps_left: usize,
+    /// Whether what happens now follows from the signal of a verdict.
+    follows_verdict: bool,
+    /// The signals of verdicts that the event led to, each with its situation.
+    verdicts_seen: HashSet<u64>,
     /// Views of pages of completed pagers, with the state of the pager. The web
     /// SDK reports them after everything else that happens right now.
     completing_views: Vec<(usize, PageView, Origin)>,
@@ -193,6 +197,8 @@ impl SceneState {
             text_inference: None,
             queue: VecDeque::new(),
             steps_left: MAX_STEPS,
+            follows_verdict: false,
+            verdicts_seen: HashSet::new(),
             completing_views: Vec::new(),
             effects: Vec::new(),
             layout,
@@ -218,6 +224,8 @@ impl SceneState {
         let mut is_heard = false;
         self.is_page_clock = false;
         self.steps_left = MAX_STEPS;
+        self.follows_verdict = false;
+        self.verdicts_seen.clear();
         for event in events {
             let is_for_now = match &self.life {
                 Life::Open => true,
@@ -357,6 +365,7 @@ impl SceneState {
             if self.queue.is_empty() {
                 return;
             }
+            self.pass_on_verdict(0);
         }
         self.stop_short(&mut seen);
     }
@@ -367,8 +376,18 @@ impl SceneState {
                 return;
             };
             self.steps_left -= 1;
+            self.follows_verdict = work.origin.is_verdict;
+            let waiting = self.queue.len();
             self.run(work);
             self.settle();
+            self.pass_on_verdict(waiting);
+        }
+    }
+
+    /// Marks the work from this place of the queue on, which the last work led to.
+    fn pass_on_verdict(&mut self, first: usize) {
+        for work in self.queue.iter_mut().skip(first) {
+            work.origin.is_verdict |= self.follows_verdict;
         }
     }
 
@@ -445,8 +464,9 @@ impl SceneState {
         self.begin_opening();
     }
 
-    /// Stands for everything that decides what the `firing` triggers lead to.
-    fn situation(&self, firing: &[usize]) -> u64 {
+    /// Stands for everything that decides what `firing` leads to, which are triggers or the signal
+    /// of an input.
+    fn situation(&self, firing: impl Hash) -> u64 {
         let mut hasher = DefaultHasher::new();
         firing.hash(&mut hasher);
         for trigger in &self.triggers {

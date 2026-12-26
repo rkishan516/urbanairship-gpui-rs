@@ -94,7 +94,7 @@ fn act(scene: &SceneState, dice: &mut Dice) -> SceneEvent {
         },
         ViewKind::Score(_) => SceneEvent::ScoreSelected {
             input: node,
-            score: i64::try_from(dice.throw(11)).unwrap(),
+            score: f64::from(u32::try_from(dice.throw(11)).unwrap()),
         },
         ViewKind::Grid(_) => SceneEvent::GridResized {
             grid: node,
