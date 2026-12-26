@@ -11,7 +11,7 @@ use airship_layout::scene::SceneState;
 
 use crate::style;
 
-use super::css::{Align, Kind, Layout, Length, Measure, Place, Sides, Tree};
+use super::css::{Align, Kind, Layout, Length, Measure, Place, Sides, Tree, Wish};
 
 /// The room of a label button around its words, where a side follows from them.
 const PADDING: f32 = 12.;
@@ -271,6 +271,18 @@ impl WebTree {
         builder.web
     }
 
+    /// How wide the content wants to be.
+    pub fn wish(&mut self, measure: &mut dyn Measure) -> Wish {
+        self.start();
+        self.tree.wish(self.root, measure)
+    }
+
+    fn start(&mut self) {
+        for script in &self.scripts {
+            script.start(&mut self.tree);
+        }
+    }
+
     /// Where the boxes are in a room of this size, which starts `top` below the edge of a window
     /// that is `window` high.
     pub fn solve(
@@ -280,9 +292,7 @@ impl WebTree {
         measure: &mut dyn Measure,
     ) -> Vec<Place> {
         let is_part = |script: &&Script| matches!(script, Script::PartOfColumn { .. });
-        for script in self.scripts.iter().filter(is_part) {
-            script.start(&mut self.tree);
-        }
+        self.start();
         let mut places = self.tree.solve(self.root, width, height, measure);
         // The other scripts must not measure what is in a part before it has its width.
         for _ in 0..PASSES {
@@ -325,7 +335,6 @@ fn set(length: &mut Length, new: Length) -> bool {
 }
 
 impl Script {
-    /// Whether it changed something.
     /// The web starts with wide parts and makes them narrower until the column rests. From
     /// nothing, they come to the same width at once.
     fn start(&self, tree: &mut Tree) {
@@ -336,6 +345,7 @@ impl Script {
         }
     }
 
+    /// Whether it changed something.
     fn run(
         &self,
         tree: &mut Tree,

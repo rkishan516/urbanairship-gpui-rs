@@ -794,7 +794,7 @@ impl Outermost {
         let mut wish = Size::default();
         if !self.slot.width.is_known() {
             let mut gauge = plan.gauge(window, cx);
-            let most = plan.web.borrow().tree.wish(plan.root, &mut gauge).most;
+            let most = plan.web.borrow_mut().wish(&mut gauge).most;
             self.width = self.width.min(most);
             wish.width = px(most);
         }
