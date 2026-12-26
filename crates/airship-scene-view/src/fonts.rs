@@ -155,6 +155,9 @@ fn read_entry(entry: &str, names: &mut Vec<Name>) -> Option<End> {
         let (name, after) = match rest.strip_prefix('\'') {
             Some(quoted) => {
                 let (text, after) = quoted.split_once('\'')?;
+                if escapes_what_follows(text) {
+                    return None;
+                }
                 let name = Name {
                     text: text.to_owned(),
                     is_quoted: true,
@@ -184,8 +187,12 @@ fn read_entry(entry: &str, names: &mut Vec<Name>) -> Option<End> {
 
 /// Whether the text is one string of CSS between double quotes.
 fn fits_in_double_quotes(text: &str) -> bool {
-    let escapes = text.len() - text.trim_end_matches('\\').len();
-    !text.contains(['"', '\n', '\r', '\x0c']) && escapes.is_multiple_of(2)
+    !text.contains(['"', '\n', '\r', '\x0c']) && !escapes_what_follows(text)
+}
+
+fn escapes_what_follows(text: &str) -> bool {
+    let backslashes = text.len() - text.trim_end_matches('\\').len();
+    !backslashes.is_multiple_of(2)
 }
 
 /// A name without quotes, which is words with one blank between them.
@@ -442,6 +449,12 @@ mod tests {
             (&["\u{b}Georgia"], "Georgia"),
             (&["\u{feff}Georgia"], "Georgia"),
             (&["\u{a0}'Georgia'"], "Georgia"),
+            (
+                &["No Such", "\u{3000}Georgia", "Courier New"],
+                "Courier New",
+            ),
+            (&["\u{85}Georgia", "Courier New"], "Courier New"),
+            (&["No\\\\", "Georgia"], "Georgia"),
         ] {
             let chosen = chosen(families, System::Windows, WINDOWS);
             assert_eq!(chosen.as_deref(), Some(font), "{families:?}");
@@ -479,6 +492,11 @@ mod tests {
             &["revert-rule"],
             &["Georgia\n"],
             &["\nGeorgia"],
+            &["\rGeorgia"],
+            &["\u{c}Georgia"],
+            &["'Georgia\\'"],
+            &["'Georgia\\'", "Courier New"],
+            &["'No\\'", "Georgia"],
             &["Courier\nNew"],
             &["'No \"Such\"'", "Georgia"],
             &["Georgia\\"],
