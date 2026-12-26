@@ -329,6 +329,10 @@ fn is_step(outcome: &Outcome) -> bool {
     )
 }
 
+fn is_page_action(work: &Work) -> bool {
+    matches!(work.step, Step::Report(Report::PageActionRun(_)))
+}
+
 impl PagerItem {
     /// Seconds until the page ends by itself. `None` when it does not.
     pub fn duration(&self) -> Option<f64> {
@@ -540,6 +544,10 @@ impl SceneState {
             if self.has_ahead(index, |it| is_step(it) || is_change(it)) {
                 return false;
             }
+            // Actions of one moment are all reported from the page that ran them.
+            if self.queue.iter().any(is_page_action) {
+                return false;
+            }
             let state = &mut self.pager_states[index];
             if let Some(turn) = state.turn.take() {
                 has_met_end = turn.has_met_end;
@@ -711,7 +719,13 @@ impl SceneState {
             .collect();
         due.sort_by(|(_, left), (_, right)| left.delay.total_cmp(&right.delay));
         let origin = self.origin(self.pagers[index].node);
+        // What ends the page lets the others of its moment run, but no later
+        // ones. Those come with the next round if the page is still there.
+        let mut last_delay = f64::INFINITY;
         for (position, action) in due {
+            if action.delay > last_delay {
+                break;
+            }
             self.state_of_pager_mut(index)
                 .finished_actions
                 .insert(position);
@@ -722,7 +736,7 @@ impl SceneState {
             self.enqueue_report(ran, &origin);
             self.enqueue(&action.outcomes, &origin);
             if action.outcomes.iter().any(Outcome::ends_page) {
-                break;
+                last_delay = action.delay;
             }
         }
     }

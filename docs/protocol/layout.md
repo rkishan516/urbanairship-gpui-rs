@@ -334,6 +334,9 @@ the controller of checkboxes, radio buttons or a score, holds nothing back. This
   once.
 - A page that is left at once by its own `display_outcomes` or by a trigger is viewed and those actions
   run, but none of its `automated_actions`, also those without a delay. As on web.
+- `automated_actions` with the same `delay` all run, as on web, also when one of them turns the page or
+  closes the scene. Their page steps are one turn. Actions with a longer `delay` do not run once the
+  page was left.
 
 ### Triggers at open
 
