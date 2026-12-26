@@ -71,6 +71,11 @@ PICTURE_SHARE = 0.02
 CORNERS = ("top left", "top right", "bottom right", "bottom left")
 CORNER_SIDES = (12, 24, 48)
 CORNER_SHARE = 0.05
+# A focus ring is only this wide on both sides of the edge of its element, so a corner of it is too
+# little to show in the whole. Of the corners of equal rings no pixel was more than 23 off. With
+# rings one pixel rounder or partly covered, 9 to 33 percent were more than PICTURE_DISTANCE off.
+RING_REACH = 3
+RING_SHARE = 0.04
 # The smallest square of something else, outside all that is judged on its own, that is a mark. The
 # edge of a shape that lies a pixel off, and its corner with another curve, are thinner.
 MARK_SIDE = 5
@@ -517,6 +522,66 @@ def faults_of_pictures(pictures):
         elif node["corners"]:
             several = "s" if len(node["corners"]) > 1 else ""
             yield f'{name_of(node)} has another {" and ".join(node["corners"])} corner{several}'
+
+
+def compare_rings(trees, distance):
+    """Which round corners of each focus ring that a tree lists are not the same."""
+    found = []
+    for tree in trees:
+        owners = {node.get("path"): node for node in tree["nodes"]}
+        for ring in tree.get("rings") or []:
+            place = [ring.get(member) for member in ("x", "y", "w", "h")]
+            owner = owners.get(ring.get("path"), {})
+            radii = owner.get("radius")
+            if not (isinstance(radii, list) and len(radii) == 4
+                    and all(isinstance(value, (int, float)) for value in [*place, *radii])):
+                continue
+            corners = [
+                name for at, name in enumerate(CORNERS)
+                if is_another_corner(distance, place, at, radii[at], reach_of(ring))
+            ]
+            found.append({
+                "kind": owner.get("kind"), "text": owner.get("text"),
+                **dict(zip(("x", "y", "w", "h"), place)), "corners": corners,
+            })
+    return found
+
+
+def reach_of(ring):
+    """How far the pixels of a ring may lie from the edge of its element."""
+    if ring.get("style") == "auto":
+        return RING_REACH
+    lengths = [ring.get(member) for member in ("offset", "width")]
+    return 1 + abs(sum(value for value in lengths if isinstance(value, (int, float))))
+
+
+def is_another_corner(distance, place, at, radius, reach):
+    x, y, w, h = place
+    # A browser rounds its own ring on a square corner too.
+    radius = max(min(radius, w / 2, h / 2), RING_REACH)
+    is_right, is_low = at in (1, 2), at >= 2
+    middle = (x + w - radius if is_right else x + radius,
+              y + h - radius if is_low else y + radius)
+    size = math.ceil(radius + reach)
+    columns = range(math.floor(middle[0]), math.floor(middle[0]) + size) if is_right else range(
+        math.floor(middle[0]) - size, math.ceil(middle[0]))
+    rows = range(math.floor(middle[1]), math.floor(middle[1]) + size) if is_low else range(
+        math.floor(middle[1]) - size, math.ceil(middle[1]))
+    values = [
+        distance.getpixel((column, row))
+        for row in rows if 0 <= row < distance.height
+        for column in columns if 0 <= column < distance.width
+        if abs(math.hypot(column + 0.5 - middle[0], row + 0.5 - middle[1]) - radius) <= reach
+    ]
+    return sum(value > PICTURE_DISTANCE for value in values) > RING_SHARE * len(values)
+
+
+def faults_of_rings(rings):
+    for ring in rings:
+        if ring["corners"]:
+            several = "s" if len(ring["corners"]) > 1 else ""
+            yield (f'the focus ring of {name_of(ring)} has another '
+                   f'{" and ".join(ring["corners"])} corner{several}')
 
 
 def find_marks(trees, judged, reference, candidate):
@@ -1149,7 +1214,7 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = drawings = lines = small = marks = None
+    text = drawings = lines = small = rings = marks = None
     if trees:
         only_trees = [tree for _name, tree in trees]
         cut_texts(only_trees)
@@ -1161,6 +1226,7 @@ def main(argv=None):
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
         lines = compare_lines(line_places(only_trees, places, both), reference, candidate)
         small = compare_pictures(only_trees, text, reference, candidate)
+        rings = compare_rings(only_trees, distance)
         marks = find_marks(only_trees, ImageChops.lighter(text, icons), reference, candidate)
 
     pixels = size[0] * size[1]
@@ -1218,6 +1284,7 @@ def main(argv=None):
         above.extend(faults_of_drawings(drawings, options.max_ink_distance))
         above.extend(faults_of_lines(lines, options.max_ink_distance))
         above.extend(faults_of_pictures(small))
+        above.extend(faults_of_rings(rings))
         above.extend(faults_of_marks(marks, options.max_ink_distance))
         above.extend(faults_of_letters(ink))
     blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
@@ -1265,6 +1332,7 @@ def main(argv=None):
         "drawings": drawings,
         "lines": lines,
         "pictures": small,
+        "rings": rings,
         "marks": marks,
         "clusters": listed,
         "clusters_total": len(clusters),

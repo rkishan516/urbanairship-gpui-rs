@@ -911,6 +911,65 @@ class Pictures(unittest.TestCase):
         )
         self.assertEqual((code, report["pictures"][0]["corners"]), (0, []), err)
 
+    def test_a_focus_ring_with_other_round_corners_is_above(self):
+        """Measured on a card of 400x420 with a border of 3, whose ring the border covered at the
+        corners only: 0.33% of the picture, up to 208 off."""
+        size, card = (200, 160), (30, 30, 140, 100)
+        ring = ((1, (255, 255, 255)), (0, (16, 16, 16)))
+
+        def drawn(radius, border=None, over=(), follow=None):
+            """The lines of the ring one after the other, and then the border on the corners `over`."""
+            made = Image.new("RGB", (size[0] * 4, size[1] * 4), (22, 24, 29))
+            draw = ImageDraw.Draw(made)
+            x, y, w, h = card
+
+            def line(reach, round_by, width, colour, fill=None):
+                place = [4 * (x - reach), 4 * (y - reach),
+                         4 * (x + w + reach) - 1, 4 * (y + h + reach) - 1]
+                draw.rounded_rectangle(place, 4 * round_by, fill, colour, 4 * width)
+
+            line(0, radius, 1, (255, 255, 255), (255, 255, 255))
+            if border:
+                line(0, radius, 3, border)
+            for reach, colour in ring:
+                line(reach, max(radius if follow is None else follow, 3) + 1, 2, colour)
+            if over:
+                above = made.copy()
+                draw = ImageDraw.Draw(above)
+                line(0, radius, 3, border)
+                for left, top in over:
+                    part = [4 * (x + left * (w - radius)), 4 * (y + top * (h - radius))]
+                    part += [part[0] + 4 * radius, part[1] + 4 * radius]
+                    made.paste(above.crop(part), part)
+            return made.resize(size, Image.Resampling.BOX)
+
+        red = (224, 64, 32)
+        every = [(0, 0), (1, 0), (1, 1), (0, 1)]
+        for radius, one, other, told in (
+            (40, drawn(40, red), drawn(40, red, every), compare.CORNERS),
+            (12, drawn(12, red), drawn(12, red, every), compare.CORNERS),
+            (24, drawn(24, red), drawn(24, red, every[1:2]), ["top right"]),
+            (30, drawn(30), drawn(30, follow=32), compare.CORNERS),
+            (40, drawn(40, red), drawn(40, red), []),
+            (0, drawn(0, red), drawn(0, red), []),
+        ):
+            with self.subTest(radius=radius, told=told):
+                shown = tree(("container", *card, True))
+                shown["nodes"][0].update(path="0/1", radius=[radius] * 4, text=None)
+                shown["rings"] = [{
+                    "path": "0/1", **dict(zip("xywh", card)), "style": "auto", "width": 1,
+                    "offset": 0, "color": "#101010ff",
+                }]
+                code, report, err = self.compare(
+                    one, other, "--reference-tree", self.save("tree.json", shown),
+                    "--max-other-share", "0.05", "--max-ink-distance", "32",
+                )
+                self.assertEqual([it["corners"] for it in report["rings"]], [list(told)], err)
+                self.assertEqual(code, 1 if told else 0, err)
+                if told:
+                    self.assertIn(f'the focus ring of container 140x100 at 30,30 has another '
+                                  f'{" and ".join(told)} corner', err)
+
     def test_a_mark_that_no_node_names_is_above(self):
         shown = self.save("tree.json", tree(("label", 24, 12, 40, 12, True)))
         bar = (90, 20, 9, 40)
