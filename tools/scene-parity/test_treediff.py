@@ -295,6 +295,16 @@ class Trees(unittest.TestCase):
         self.assertEqual(report["nodes"]["paired"], 5)
         self.assertEqual([pair["text"] for pair in report["out_of_order"]], ["Continue"])
 
+    def test_equal_texts_in_another_order_are_paired_with_the_nearest(self):
+        rows = [node("label", text, 10, 10 + 30 * at, 50, 20)
+                for at, text in enumerate(("Tides", "Tides", "Sails", "Maps", "Ropes"))]
+        tides, more_tides, *others = rows
+
+        code, report, _err = self.diff(
+            tree(tides, more_tides, *others), tree(*others, more_tides, tides))
+
+        self.assertEqual((code, report["differing"]), (0, []))
+
     def two_boxes(self, first, second, **top):
         """A photo, two boxes over it in this order, and the words on them."""
         return tree(
@@ -469,6 +479,20 @@ class Trees(unittest.TestCase):
             [pair["differences"] for pair in report["differing"]],
             [{"y": {"reference": 110, "candidate": 140, "by": 30}}],
         )
+
+    def test_a_text_is_no_partner_of_the_same_text_on_a_hidden_page(self):
+        def pages(*nodes):
+            return tree(node("label", "Harbor", 10, 10, 50, 20), *nodes)
+
+        dot = node("container", None, 100, 60, 8, 8, background="#101820")
+        hidden = node("label", "Harbor", 170, 10, 50, 20, visible=False)
+        of_another_pager = node("label", "Harbor", 200, 14, 50, 20)
+
+        code, report, _err = self.diff(
+            pages(hidden, dot, of_another_pager), pages(of_another_pager, dot))
+
+        self.assertEqual((code, report["differing"]), (0, []))
+        self.assertEqual(len(report["hidden_only_reference"]), 1)
 
     def test_how_a_text_is_broken_into_lines_does_not_matter(self):
         reference = tree(node("label", "  Thanks for\n   booking. ", 80, 190, 320, 40))
