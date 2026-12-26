@@ -112,6 +112,8 @@ struct Segment {
     range: Option<Range<usize>>,
     /// Whether its letters follow each other to the left.
     is_rtl: bool,
+    /// Whether it is a tab or a `\r`.
+    is_gap: bool,
     level: Level,
     line: ShapedLine,
     line_height: Pixels,
@@ -138,6 +140,8 @@ struct Row {
     segments: Vec<Segment>,
     /// The blanks at which it wraps, which a press beside the words finds.
     blanks: Strip,
+    /// The same blanks as they are drawn. A link and its line go on over them.
+    hanging: Vec<Segment>,
     /// What is drawn behind the words, from the top left of the row.
     marks: Vec<PaintQuad>,
 }
@@ -268,7 +272,7 @@ impl Flow {
         for (ix, row) in broken.into_iter().enumerate() {
             if truncated && ix == last {
                 let segments = source.shape(row.range.clone(), false, window);
-                flow.push(source, row, segments, Strip::default(), window);
+                flow.push(source, row, segments, Default::default(), window);
                 flow.truncate(source, width, window);
             } else {
                 let segments = source.shape(row.words.clone(), !row.ends_line, window);
@@ -288,7 +292,7 @@ impl Flow {
         source: &Source,
         row: BrokenRow,
         segments: Vec<Segment>,
-        blanks: Strip,
+        (blanks, hanging): (Strip, Vec<Segment>),
         window: &Window,
     ) {
         let is_level = |it: &&Segment| it.raise == px(0.);
@@ -317,6 +321,7 @@ impl Flow {
             indent: px(0.),
             segments,
             blanks,
+            hanging,
         });
         self.size.height += height;
         self.size.width = self.size.width.max(shaped).max(row.width);
@@ -358,10 +363,18 @@ impl Flow {
         self.size
     }
 
-    /// The box around the rows, which is narrower than the text if no row fills the width.
-    pub(super) fn rows_box(&self) -> Bounds<Pixels> {
-        let rows = self.rows.iter();
-        let rows = rows.map(|it| Bounds::new(point(it.indent, it.y), size(it.width, it.height)));
+    /// The box around the rows, which is narrower than the text if no row fills its `width`. The
+    /// blanks at which a row wraps are in it as far as the text has room for them.
+    pub(super) fn rows_box(&self, width: Pixels) -> Bounds<Pixels> {
+        let rows = self.rows.iter().map(|it| {
+            let (words_end, blanks) = (it.indent + it.width, width_of(&it.hanging));
+            let (left, right) = if self.is_rtl {
+                (it.indent.min((it.indent - blanks).max(px(0.))), words_end)
+            } else {
+                (it.indent, words_end.max((words_end + blanks).min(width)))
+            };
+            Bounds::new(point(left, it.y), size(right - left, it.height))
+        });
         rows.reduce(|a, b| a.union(&b)).unwrap_or_default()
     }
 
@@ -372,8 +385,8 @@ impl Flow {
             .iter()
             .find(|row| position.y >= row.y && position.y < row.y + row.height)?;
         let x = position.x - row.indent;
-        // The last segment that starts before `x`. A shaped line takes any `x` before its own start.
-        let segment = row.segments.iter().rfind(|segment| segment.x <= x)?;
+        let is_under = |it: &&Segment| it.x <= x && x < it.x + it.line.width();
+        let segment = row.drawn().find(is_under)?;
         let offset = segment.range.as_ref()?.start + segment.line.index_for_x(x - segment.x)?;
         source.run_at(offset).link
     }
@@ -398,7 +411,7 @@ impl Flow {
     ) -> Vec<(usize, Bounds<Pixels>)> {
         let mut found = Vec::new();
         for row in &self.rows {
-            for segment in &row.segments {
+            for segment in row.drawn() {
                 for run in &source.runs {
                     let (Some(link), Some((left, right))) = (run.link, segment.extent(&run.range))
                     else {
@@ -546,7 +559,8 @@ impl Flow {
                     )),
                 }
             }
-            let words = shown().map(|(range, segment)| {
+            let words = row.painted().filter_map(|it| Some((it.range.clone()?, it)));
+            let words = words.map(|(range, segment)| {
                 let (text, layout) = (segment.line.text.clone(), Arc::clone(&segment.line));
                 let line = source.styled(text, range.start, layout, Some(color), window);
                 (row.baseline_of(segment), line)
@@ -572,13 +586,24 @@ impl Flow {
     /// Every segment with the place where its baseline starts.
     pub(super) fn segments(&self) -> impl Iterator<Item = (Point<Pixels>, &ShapedLine)> {
         self.rows.iter().flat_map(|row| {
-            let segments = row.segments.iter();
+            let segments = row.painted();
             segments.map(|it| (row.baseline_of(it), &it.line))
         })
     }
 }
 
 impl Row {
+    /// Its words and the blanks at which it wraps.
+    fn drawn(&self) -> impl Iterator<Item = &Segment> {
+        self.segments.iter().chain(&self.hanging)
+    }
+
+    /// The same without the tabs at which it wraps, under which a browser draws no line.
+    fn painted(&self) -> impl Iterator<Item = &Segment> {
+        let blanks = self.hanging.iter().filter(|it| !it.is_gap);
+        self.segments.iter().chain(blanks)
+    }
+
     fn baseline_of(&self, segment: &Segment) -> Point<Pixels> {
         let y = self.y + self.baseline - segment.raise;
         point(self.indent + segment.x, y)
@@ -624,7 +649,7 @@ impl Source {
     ) -> Vec<Segment> {
         let mut segments = Vec::new();
         let mut has_gaps = false;
-        let mut push = |text: &str, range, first: &Run, styles: &[TextRun], level, is_rtl| {
+        let mut push = |text: &str, range, first: &Run, styles: &[TextRun], level, kind| {
             let text = SharedString::from(text.to_owned());
             let mut segment = shape_segment(
                 text,
@@ -636,7 +661,8 @@ impl Source {
                 window,
             );
             segment.level = level;
-            segment.is_rtl = is_rtl;
+            segment.is_rtl = kind == PieceKind::RightToLeft;
+            segment.is_gap = kind == PieceKind::Gap;
             segments.push(segment);
         };
         // GPUI finds the colours of a line from left to right, so from right to left each style is
@@ -653,16 +679,16 @@ impl Source {
             };
             if piece.kind != PieceKind::LeftToRight {
                 let run = self.run_at(piece.range.start);
-                let (text, is_rtl) = match piece.kind {
-                    PieceKind::Mark(mark) => (mark.to_string(), false),
+                let text = match piece.kind {
+                    PieceKind::Mark(mark) => mark.to_string(),
                     PieceKind::Gap => {
                         has_gaps = true;
-                        (" ".to_owned(), false)
+                        " ".to_owned()
                     }
-                    _ => (self.text[piece.range.clone()].to_owned(), true),
+                    _ => self.text[piece.range.clone()].to_owned(),
                 };
                 let styles = [style(run, text.len())];
-                push(&text, piece.range, run, &styles, piece.level, is_rtl);
+                push(&text, piece.range, run, &styles, piece.level, piece.kind);
                 continue;
             }
             let runs = self.runs.iter();
@@ -677,7 +703,7 @@ impl Source {
                     part.end = next.end;
                 }
                 let text = &self.text[part.clone()];
-                push(text, part, first, &styles, piece.level, false);
+                push(text, part, first, &styles, piece.level, piece.kind);
             }
         }
         if has_gaps {
@@ -726,13 +752,18 @@ impl Source {
     }
 
     /// The blanks at which a row wraps, beside words that are `width` wide.
-    fn blanks_after(&self, row: &BrokenRow, width: Pixels, window: &Window) -> Strip {
+    fn blanks_after(
+        &self,
+        row: &BrokenRow,
+        width: Pixels,
+        window: &Window,
+    ) -> (Strip, Vec<Segment>) {
         let range = row.words.end..row.range.end;
         if range.is_empty() {
-            return Strip::default();
+            return Default::default();
         }
         let level = self.order.level_at(range.start);
-        let segments = self.shape_behind(width, range, false, window);
+        let mut segments = self.shape_behind(width, range, false, window);
         let room = width_of(&segments);
         let mut strip = Strip::of(&segments);
         if level.is_rtl() != self.order.is_rtl {
@@ -741,14 +772,18 @@ impl Source {
             for (left, right) in &mut strip.sides {
                 (*left, *right) = (room - *right, room - *left);
             }
+            for segment in &mut segments {
+                segment.x = room - segment.x - segment.line.width();
+            }
         }
         let start = if self.order.is_rtl { -room } else { width };
         for (left, right) in &mut strip.sides {
             *left += start;
             *right += start;
         }
+        segments.iter_mut().for_each(|it| it.x += start);
         strip.characters.iter_mut().for_each(|it| it.level = level);
-        strip
+        (strip, segments)
     }
 
     /// As much of a row as leaves room for an ellipsis, and the ellipsis. Like a browser, it cuts
@@ -1114,6 +1149,7 @@ fn shape_segment(
         x,
         range,
         is_rtl: false,
+        is_gap: false,
         level: Level::ltr(),
         line_height: run.line_height,
         letters,

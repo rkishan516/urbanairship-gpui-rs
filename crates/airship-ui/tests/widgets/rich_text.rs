@@ -319,7 +319,8 @@ fn the_ring_of_a_link_lies_around_its_letters(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_link_in_two_distant_rows_has_two_rings(cx: &mut TestAppContext) {
-    let first = [[21., 10., 57., 30.], [22., 11., 56., 29.]];
+    // The blank at which the row wraps is in the link.
+    let first = [[21., 10., 63., 30.], [22., 11., 62., 29.]];
     let second = [[-3., 50., 39., 70.], [-2., 51., 38., 69.]];
     let rings = [first, second].concat();
     assert_eq!(ring_of_link(cx, "terms of use", 40.), rings);
@@ -485,6 +486,34 @@ fn letter_spacing_does_not_part_an_accent_from_its_letter(cx: &mut TestAppContex
     let without = lines(cx).0[0].1;
     set_spacing(&stage, 5., cx);
     assert_eq!(lines(cx).0[0].1, without + 10.);
+}
+
+/// As in a browser, a line goes on under the blanks at which a row wraps, but not under a tab.
+#[gpui::test]
+fn the_blank_at_which_a_row_wraps_is_underlined(cx: &mut TestAppContext) {
+    for (text, first) in [
+        ("one two three four five", 114.),
+        ("one two three four\tfive", 108.),
+        ("one two three four \tfive", 114.),
+    ] {
+        let (_, cx) = page(cx, vec![underlined(text)], false);
+        let mut rows = [0., 0.];
+        for (top, width) in lines(cx).0 {
+            rows[usize::from(top > LINE)] += width;
+        }
+        assert_eq!(rows, [first, 24.], "{text:?}");
+    }
+}
+
+/// The blank at which a row wraps opens the link too. The row is 108 px long without it.
+#[gpui::test]
+fn a_link_is_open_to_a_click_on_the_blank_at_which_it_wraps(cx: &mut TestAppContext) {
+    for (text, is_link) in [("one two three four five", 1), ("one two three four", 0)] {
+        let spans = vec![link(text, "a", false), span(" and six")];
+        let (stage, cx) = page(cx, spans, false);
+        cx.simulate_click(point(px(111.), px(8.)), Modifiers::none());
+        assert_eq!(opened(&stage, cx).len(), is_link, "{text}");
+    }
 }
 
 /// 20 characters of 6 px fit in 120 px, and 13 of 9 px.

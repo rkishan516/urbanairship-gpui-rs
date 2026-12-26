@@ -234,6 +234,8 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 - The ring of a link lies 1 px further out, around the letters. Rows of a link that are close to each
   other have one line around all of them. The box around the rows of the text cuts it, so in a text of
   one row only its sides toward other words show.
+- The blank at which a row wraps belongs to the link: its ring, its line and the area for a click go on
+  over it. The line leaves out a tab there.
 - The figure of a toggle in the style of a checkbox is as high as the toggle is wide, and the ring goes
   around both. A checkbox and a radio button keep the ring around their own box.
 - A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes. A
