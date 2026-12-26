@@ -98,6 +98,10 @@ impl SceneState {
         };
         if let ViewKind::AsyncViewController(view) = &node.view.kind {
             let AsyncViewRequest::Content { url, auth } = &view.request;
+            if url.is_empty() {
+                self.async_views[index].phase = AsyncViewPhase::Failed(AsyncViewError::Client);
+                return;
+            }
             self.effects.push(SceneEffect::LoadAsyncView {
                 controller,
                 url: url.clone(),

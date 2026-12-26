@@ -351,6 +351,21 @@ fn a_failed_view_can_offer_to_try_again() {
 }
 
 #[test]
+fn a_view_without_an_address_fails_without_asking_the_host() {
+    let mut stage = Stage::new(async_view(json!({
+        "request": { "type": "content", "url": "" },
+        "placeholder": button("again", json!({ "button_click": ["async_view_retry"] })),
+    })));
+    assert_eq!(requests(&mut stage), 0);
+    assert_eq!(
+        stage.scene.async_view(stage.id("offer")),
+        Some(AsyncViewPhase::Failed(AsyncViewError::Client))
+    );
+    stage.tap("again");
+    assert_eq!(requests(&mut stage), 0);
+}
+
+#[test]
 fn content_that_is_no_view_counts_as_a_failure() {
     for content in [
         json!(null),
