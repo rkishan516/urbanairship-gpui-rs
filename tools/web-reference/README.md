@@ -94,7 +94,7 @@ The exit code is 0 when the run finished, 1 when the harness failed or lost a re
 
 ### What the tool does
 
-It starts headless Edge with a new profile and a DevTools connection, at 480x640 and device scale factor 1. It stops the browser by process id and removes the profile when the run ends, also after a failure or Ctrl+C.
+It starts headless Edge with a new profile and a DevTools connection, at 480x640 and device scale factor 1. It stops the browser by process id and removes the profile when the run ends, also after a failure or Ctrl+C. On a busy computer Windows can hold the files for longer than the 3 seconds that the tool tries. The last lines of the run then name the folder, and the next run into the same output directory removes it.
 
 When something kills `drive.mjs` itself, such as the time limit of a CI job or of a script that calls it, the browser goes on without a window and the folder `.edge-profile-*` stays in the output directory. To clean up on Windows, end the processes that name this folder and then delete it:
 
