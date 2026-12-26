@@ -345,9 +345,8 @@ impl Drop for Inside {
 /// cut by the round corners of those around it. Made by [`round_clip`].
 ///
 /// It lays out, paints and speaks like the element. Its background, border and
-/// shadow get the round corners that it shares with an outline around it. Where
-/// it lies across the edge of one, only a plain colour as background is cut.
-/// Text is never cut.
+/// shadow get the round corners that it shares with an outline around it, and
+/// are cut where it lies across the edge of one. Text is never cut.
 pub struct RoundClip<E> {
     element: E,
     ring: Option<Ring>,
