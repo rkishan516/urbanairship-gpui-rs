@@ -308,12 +308,31 @@ pub(crate) fn row_height(font: &Font, ascent: Pixels, descent: Pixels, size: Pix
 }
 
 /// The room that a font wants between two rows, in parts of its size. GPUI does not tell it.
+/// Measured with Edge 159 for all fonts of Windows 11. Those that are missing here want none.
 fn line_gap(font: &Font) -> f32 {
+    let is_light = font.weight <= FontWeight::LIGHT;
+    let is_bold = font.weight >= BOLD;
     match font.family.to_ascii_lowercase().as_str() {
         // From this weight on it is Arial Black, which has none.
         "arial" if font.weight >= FontWeight::EXTRA_BOLD => 0.,
         "arial" => 67. / 2048.,
         "times new roman" => 87. / 2048.,
+        "bahnschrift" => 0.2,
+        "cambria math" => 0.172,
+        "ebrima" => 0.028,
+        "gabriola" => 0.7,
+        "microsoft yahei" if is_light => 0.053,
+        "microsoft yahei light" => 0.053,
+        "microsoft yi baiti" => 0.026,
+        "mingliu-extb" | "mingliu_hkscs-extb" | "mingliu_mscs-extb" | "pmingliu-extb" => 0.199,
+        "mongolian baiti" => 0.09,
+        "nirmala text" => 0.862,
+        "simsun" | "nsimsun" => 0.141,
+        "segoe print" => 0.022,
+        "segoe script" if is_bold => 0.022,
+        "yu gothic" | "yu gothic light" | "yu gothic medium" => 0.315,
+        family if family.starts_with("bahnschrift ") => 0.2,
+        family if family.starts_with("sitka ") => 0.25,
         _ => 0.,
     }
 }
@@ -605,6 +624,14 @@ mod tests {
             ("Consolas", 400., 1884., 514., 20., 23.),
             ("Verdana", 400., 2059., 430., 14., 17.),
             ("Verdana", 400., 2059., 430., 20., 24.),
+            ("Yu Gothic Medium", 400., 2028., 608., 16., 26.),
+            ("Yu Gothic", 400., 2017., 619., 20., 32.),
+            ("Nirmala Text", 400., 1589., 459., 14., 26.),
+            ("Sitka Text", 600., 1550., 498., 20., 25.),
+            ("Bahnschrift", 300., 1626., 422., 20., 24.),
+            ("Gabriola", 400., 1401., 647., 16., 27.),
+            ("Microsoft YaHei", 300., 2081., 537., 20., 26.),
+            ("Segoe Script", 700., 2230., 1014., 20., 32.),
         ] {
             let [ascent, descent] = [ascent, descent].map(|it: f32| px(it / 2048. * size));
             let mut wanted = font(name);
