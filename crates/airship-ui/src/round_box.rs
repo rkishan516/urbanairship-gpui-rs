@@ -46,6 +46,35 @@ pub fn paint_box(
         return window.paint_quad(quad(bounds, radii, fill, border, border_color, style));
     }
     let (bounds, border) = on_pixels(bounds, border, window.scale_factor());
+    paint_paths(bounds, radii, fill, border, border_color, window);
+}
+
+/// Like [`paint_box`], but a side that lies between two pixels is soft and is not moved to one of
+/// them, as in an SVG.
+#[doc(hidden)]
+pub fn paint_shape_box(
+    bounds: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    fill: impl Into<Background>,
+    border: Edges<Pixels>,
+    border_color: Hsla,
+    window: &mut Window,
+) {
+    if is_on_pixels(bounds, border, window.scale_factor()) {
+        return paint_box(bounds, radii, fill, border, border_color, window);
+    }
+    let radii = fit_radii(radii, bounds.size);
+    paint_paths(bounds, radii, fill.into(), border, border_color, window);
+}
+
+fn paint_paths(
+    bounds: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    fill: Background,
+    border: Edges<Pixels>,
+    border_color: Hsla,
+    window: &mut Window,
+) {
     if !fill.is_transparent()
         && let Some(path) = area(bounds, radii)
     {
@@ -252,6 +281,18 @@ pub(crate) fn on_pixels(
         width => round(width).max(px(1. / scale)),
     });
     (bounds, border)
+}
+
+fn is_on_pixels(bounds: Bounds<Pixels>, border: Edges<Pixels>, scale: f32) -> bool {
+    let is_whole = |at: Pixels| {
+        let at = f32::from(at) * scale;
+        (at - at.round()).abs() < 0.01
+    };
+    let ends = [bounds.origin, bounds.bottom_right()];
+    ends.iter().all(|at| is_whole(at.x) && is_whole(at.y))
+        && [border.top, border.right, border.bottom, border.left]
+            .into_iter()
+            .all(is_whole)
 }
 
 fn area(bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> Option<Path> {

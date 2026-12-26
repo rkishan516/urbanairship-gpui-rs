@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use airship_layout::model::{Binding, CornerRadius, Icon, Shape, ShapeKind};
 use airship_layout::scene::SceneState;
-use airship_ui::{paint_box, paint_cut};
+use airship_ui::{paint_cut, paint_shape_box};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ContentMask, Corners, Div, Edges, ElementId,
     Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Styled, Window,
@@ -120,6 +120,48 @@ fn fit(area: Bounds<Pixels>, aspect_ratio: f32, scale: f32) -> Bounds<Pixels> {
     Bounds::centered_at(area.center(), size)
 }
 
+/// The path that the line of a shape runs along, and its corners unless it is an ellipse that is no
+/// circle. The Web SDK moves it in by five eighths of the line, so that an eighth of the line stays
+/// free around the shape. The fill ends on it too.
+///
+/// A line can be too wide for that. The sides of a rectangle then change places and its corners are
+/// as round as can be, and an ellipse is a circle with the radius that is left, or not there.
+fn middle_of_line(
+    area: Bounds<Pixels>,
+    line: Pixels,
+    kind: ShapeKind,
+    corners: CornerRadius,
+) -> Option<(Bounds<Pixels>, Option<Corners<Pixels>>)> {
+    let within = area.size.map(|side| side - line * 1.25);
+    let (short, long) = (
+        within.width.min(within.height),
+        within.width.max(within.height),
+    );
+    let is_too_small = short <= px(0.);
+    let within = match kind {
+        ShapeKind::Ellipse if long <= px(0.) => return None,
+        ShapeKind::Ellipse if is_too_small => size(long, long),
+        _ => within.map(|side| side.abs()),
+    };
+    let half = within.width.min(within.height) / 2.;
+    let is_circle = (within.width - within.height).abs() < px(0.5);
+    let corners = match kind {
+        ShapeKind::Ellipse => is_circle.then(|| Corners::all(half)),
+        ShapeKind::Rectangle if is_too_small => Some(Corners::all(half)),
+        ShapeKind::Rectangle => Some(in_pixels(corners).map(|radius| (*radius).min(half))),
+    };
+    Some((Bounds::centered_at(area.center(), within), corners))
+}
+
+/// The outside of a round corner of a line. A sharp corner stays sharp.
+fn outer_radius(middle: Pixels, line: Pixels) -> Pixels {
+    if middle > px(0.) {
+        middle + line / 2.
+    } else {
+        middle
+    }
+}
+
 impl Layer {
     /// An element as large as the parent that starts where the layer does. In the layout that
     /// place is rounded to whole pixels, as in a browser.
@@ -152,43 +194,44 @@ impl Layer {
                 scale,
                 aspect_ratio,
             } => window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+                let line = outline.map_or(px(0.), |outline| outline.width);
                 let area = fit(area, *aspect_ratio, *scale);
-                let short = area.size.width.min(area.size.height);
-                if short <= px(0.) {
+                if area.is_empty() {
                     return;
                 }
-                let is_circle = (area.size.width - area.size.height).abs() < px(0.5);
-                let corners = match kind {
-                    ShapeKind::Ellipse if is_circle => Some(Corners::all(short / 2.)),
-                    ShapeKind::Ellipse => None,
-                    ShapeKind::Rectangle => Some(in_pixels(*corners)),
+                let Some((area, corners)) = middle_of_line(area, line, *kind, *corners) else {
+                    return;
                 };
-                paint_cut(area, window, &mut |window| {
+                let outer = area.dilate(line / 2.);
+                paint_cut(outer, window, &mut |window| {
                     let Some(corners) = corners else {
                         return ellipse(area, *fill, *outline, window);
                     };
-                    paint_box(
-                        area,
-                        corners,
-                        fill.unwrap_or(transparent_black()),
-                        Edges::all(outline.map_or(px(0.), |outline| outline.width)),
-                        outline.map_or(transparent_black(), |outline| outline.color),
-                        window,
-                    );
+                    let mut paint = |area, corners, fill, line, color| {
+                        paint_shape_box(area, corners, fill, Edges::all(line), color, window);
+                    };
+                    let none = transparent_black();
+                    if let Some(fill) = fill {
+                        paint(area, corners, *fill, px(0.), none);
+                    }
+                    if let Some(outline) = outline {
+                        let corners = corners.map(|radius| outer_radius(*radius, line));
+                        paint(outer, corners, none, line, outline.color);
+                    }
                 });
             }),
         }
     }
 }
 
+/// `area` ends in the middle of the outline.
 fn ellipse(
     area: Bounds<Pixels>,
     fill: Option<Hsla>,
     outline: Option<Outline>,
     window: &mut Window,
 ) {
-    let trace = |mut path: PathBuilder, inset: Pixels| {
-        let area = area.inset(inset);
+    let trace = |mut path: PathBuilder| {
         let radii = point(area.size.width / 2., area.size.height / 2.);
         let left = point(area.left(), area.center().y);
         path.move_to(left);
@@ -198,12 +241,12 @@ fn ellipse(
         path.build().ok()
     };
     if let Some(color) = fill
-        && let Some(path) = trace(PathBuilder::fill(), px(0.))
+        && let Some(path) = trace(PathBuilder::fill())
     {
         window.paint_path(path, color);
     }
     if let Some(outline) = outline
-        && let Some(path) = trace(PathBuilder::stroke(outline.width), outline.width / 2.)
+        && let Some(path) = trace(PathBuilder::stroke(outline.width))
     {
         window.paint_path(path, outline.color);
     }
@@ -242,5 +285,57 @@ mod tests {
 
         assert_eq!(drawn(0.5), drawn(1.));
         assert_eq!(drawn(3.), drawn(1.));
+    }
+
+    fn middle(sides: (f32, f32), line: f32, kind: ShapeKind) -> Option<(f32, f32, Option<f32>)> {
+        let area = Bounds::centered_at(point(px(50.), px(50.)), size(px(sides.0), px(sides.1)));
+        let corners = CornerRadius {
+            top_left: 8.,
+            ..CornerRadius::default()
+        };
+        let (within, corners) = middle_of_line(area, px(line), kind, corners)?;
+        assert_eq!(within.center(), area.center());
+        let radius = corners.map(|corners| f32::from(corners.top_left));
+        let sides = within.size.map(f32::from);
+        Some((sides.width, sides.height, radius))
+    }
+
+    #[test]
+    fn a_line_runs_five_eighths_of_its_width_inside_a_shape() {
+        use ShapeKind::{Ellipse, Rectangle};
+        assert_eq!(
+            middle((80., 40.), 4., Rectangle),
+            Some((75., 35., Some(8.)))
+        );
+        assert_eq!(
+            middle((80., 40.), 0., Rectangle),
+            Some((80., 40., Some(8.)))
+        );
+        assert_eq!(
+            middle((80., 20.), 4., Rectangle),
+            Some((75., 15., Some(7.5)))
+        );
+        assert_eq!(middle((80., 40.), 4., Ellipse), Some((75., 35., None)));
+        assert_eq!(
+            middle((40., 40.), 4., Ellipse),
+            Some((35., 35., Some(17.5)))
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_too_wide_for_a_shape_is_drawn_as_the_web_sdk_does() {
+        use ShapeKind::{Ellipse, Rectangle};
+        assert_eq!(
+            middle((40., 40.), 40., Rectangle),
+            Some((10., 10., Some(5.)))
+        );
+        assert_eq!(middle((40., 20.), 24., Ellipse), Some((10., 10., Some(5.))));
+        assert_eq!(middle((40., 40.), 40., Ellipse), None);
+    }
+
+    #[test]
+    fn the_radius_of_a_shape_is_the_one_of_the_middle_of_its_line() {
+        assert_eq!(outer_radius(px(8.), px(4.)), px(10.));
+        assert_eq!(outer_radius(px(0.), px(4.)), px(0.));
     }
 }

@@ -688,3 +688,35 @@ fn a_press_hits_an_arc_with_its_whole_pixel(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// The line of a shape is 10 points wide. An eighth of it stays free around the shape, and the
+/// radius of 10 is the one of its middle, so that it is 15 points outside.
+#[gpui::test]
+fn the_line_of_a_shape_is_where_the_web_sdk_draws_it(cx: &mut TestAppContext) {
+    let look = json!({ "shapes": [{
+        "type": "rectangle", "color": hex(RED),
+        "border": { "radius": 10, "stroke_width": 10, "stroke_color": hex(BLUE) },
+    }] });
+    let style = json!({ "type": "checkbox", "bindings": { "selected": look, "unselected": look } });
+    let input = json!({ "type": "checkbox", "reporting_value": "a", "style": style });
+    let view = json!({
+        "type": "checkbox_controller", "identifier": "all",
+        "view": list("vertical", vec![sized(json!(80), json!(80), input)]),
+    });
+    let mut scene = Scene::settled(cx, rounded(view));
+    let area = scene.at("shape");
+    let (line, fill) = (0x0000FF, 0xFF0000);
+
+    let mut beside_the_top = |down: f32| {
+        let at = point(area.center().x, area.top() + px(down));
+        scene.paths_at(at)
+    };
+    assert_eq!(beside_the_top(1.), NONE);
+    assert_eq!(beside_the_top(2.), [line]);
+    assert_eq!(beside_the_top(10.5), [fill, line]);
+    assert_eq!(beside_the_top(12.), [fill]);
+
+    let mut in_the_corner = |inset: f32| scene.paths_at(area.origin + point(px(inset), px(inset)));
+    assert_eq!(in_the_corner(5.), NONE);
+    assert_eq!(in_the_corner(7.), [line]);
+}
