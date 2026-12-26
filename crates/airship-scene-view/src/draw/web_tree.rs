@@ -996,8 +996,11 @@ impl<'a> Builder<'a> {
 
     /// A row that is as long as its items, to be scrolled along.
     fn strip(&mut self, view: &'a View, linear: &'a LinearLayout, told: Told) -> usize {
+        let items = self.items_of(view, linear);
+        let widths = self.along(&items, Direction::Horizontal);
+        let gap = within_reach(linear.spacing.max(0.));
         let mut boxes = Vec::new();
-        for item in self.items_of(view, linear) {
+        for item in &items {
             let height = item.size.height;
             let width = match item.size.width {
                 Dimension::Percent(100.) => self.width_of(item.size, &item.view),
@@ -1045,11 +1048,21 @@ impl<'a> Builder<'a> {
             min_height: ZERO,
             max_height: FULL,
             align_self: Some(Align::Center),
-            gap: within_reach(linear.spacing.max(0.)),
+            gap,
             padding: self.edges(view),
             ..Layout::default()
         };
+        let parts = items.iter().map(|item| part(item.size.width));
+        let parts = boxes.iter().copied().zip(parts).collect();
         let id = self.add(layout, boxes);
+        if widths.is_open() {
+            self.web.scripts.push(Script::Parts {
+                around: id,
+                axis: Direction::Horizontal,
+                items: parts,
+                gap,
+            });
+        }
         self.web.boxes.insert(view.id, id);
         id
     }

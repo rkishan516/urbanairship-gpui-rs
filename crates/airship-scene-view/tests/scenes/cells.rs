@@ -614,6 +614,16 @@ fn words_with_a_part_of_the_height_do_not_make_a_container_higher(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_part_of_a_row_that_scrolls_sideways_makes_the_row_longer(cx: &mut TestAppContext) {
+    let part = sized(json!("50%"), json!(20), colored(label("Ok"), "#0000FF"));
+    let row = list("horizontal", vec![red(json!(90), json!(20)), part]);
+    let view = json!({ "type": "scroll_layout", "direction": "horizontal", "view": row });
+    let [red, blue] = seen(cx, cell(json!(290), json!(40), view));
+    assert_eq!([red[0][0], red[0][2]], [0., 90.]);
+    assert_eq!([blue[0][0], blue[0][2]], [90., 90.]);
+}
+
+#[gpui::test]
 fn content_counts_in_whole_pixels_for_a_bar(cx: &mut TestAppContext) {
     for (high, content, has_bar) in [
         (40., 40.4, false),
