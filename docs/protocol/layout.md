@@ -371,13 +371,22 @@ without a tap of their own. A button that is off, a dropdown, a pager and its do
 label or a stack leave it to what they are in, which runs after their own tap if they have one. Once the
 form is submitted, a checkbox, radio button, toggle, dropdown, text field and the numbers of a score still
 keep the click, and a toggle layout leaves it. A press with the left mouse button is no click if another
-mouse button goes up before it ends. A key and the action of a screen reader run only what has the focus. The
-one exception is a button that is off: the keyboard reaches it, and enter and space there run what a click
-on it would. Shift, ctrl and alt held with enter or space change nothing, on any control but a dropdown. A
-`container` with a tap handler is not run by space on a `label_button` that is off, only by enter. A key
-that is held on a button that is off runs what the button is in once, and not the button if that turns it
-on. Only on a `button_layout` and an `image_button` each repeat of enter is one more click, and so is the
-end of space, on whichever of the two takes clicks by then.
+mouse button goes up before it ends.
+
+The action of a screen reader runs only what it is for. Enter and space are as on the web:
+
+- A key runs what has the focus, as it goes down. Other keys, and shift, ctrl and alt, change nothing, on
+  any control but a dropdown. What the key opens or turns on is not pressed by the rest of the stroke.
+- A button that is off keeps its tab stop and leaves the key to what it is in. A `container` with a tap
+  handler takes only enter from a `label_button` that is off, and both keys from the other buttons.
+- On a `button_layout`, `image_button`, `stack_image_button` and toggle layout each repeat of a held enter is
+  one more click, and so is the end of a held space. A toggle layout turns each time. No other control repeats.
+- Each repeat also runs every view around the focused control that has a tap handler, unless that view is a
+  control, a score or a `container`. A text field and a dropdown keep their repeats.
+- A button passes over a click that comes less than 100 ms after its last one, by mouse too. That click goes to
+  what the button is in.
+- On a link in a button or toggle both keys press that control, and the link does not open. On any other link
+  enter opens it and also runs what it is in. Space runs only a stack around it that has a tap handler.
 
 ## Pagers
 

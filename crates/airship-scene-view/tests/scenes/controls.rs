@@ -322,6 +322,63 @@ fn a_link_in_a_toggle_layout_switches_the_toggle(cx: &mut TestAppContext) {
     assert_eq!(scene.answers(), json!({ "news": true }));
 }
 
+/// As in Edge: a link leaves its keys to a control around it. Another view that can be tapped hears
+/// of them too, a container only of enter.
+#[gpui::test]
+fn a_key_on_a_link_runs_what_the_link_is_in(cx: &mut TestAppContext) {
+    let tap = || {
+        let set = json!({ "type": "set", "key": "outer", "value": "yes" });
+        json!({ "event_handlers": [{ "type": "tap", "state_actions": [set] }] })
+    };
+    let around = |kind: &str| {
+        let outer = merged(tap(), json!({ "type": kind, "identifier": "outer" }));
+        let place = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+        let item = |place| merged(sized(json!("100%"), json!(40), link()), place);
+        match kind {
+            "none" => link(),
+            "container" => merged(outer, json!({ "items": [item(place)] })),
+            "linear_layout" => {
+                let items = vec![item(json!({}))];
+                merged(outer, json!({ "direction": "vertical", "items": items }))
+            }
+            "label_button" => merged(outer, json!({ "label": link() })),
+            _ => merged(outer, json!({ "view": link() })),
+        }
+    };
+    // For enter and for space: whether the outer view runs. Then whether enter opens the link.
+    let cases = [
+        ("none", [false, false], true),
+        ("container", [true, false], true),
+        ("linear_layout", [true, true], true),
+        ("label_button", [true, true], false),
+        ("button_layout", [true, true], false),
+        ("basic_toggle_layout", [true, true], false),
+    ];
+    for (outer, runs, opens) in cases {
+        for (key, runs, opens) in [
+            ("enter", runs[0], opens),
+            ("shift-enter", runs[0], opens),
+            ("space", runs[1], false),
+            ("ctrl-space", runs[1], false),
+        ] {
+            let ran = visible_when(label("outer ran"), "outer", json!("yes"));
+            let view = sized(json!("100%"), json!(60), around(outer));
+            let views = list("vertical", vec![sized(json!("100%"), json!(20), ran), view]);
+            let mut scene = Scene::settled(cx, full(with_state(views)));
+            for _ in 0..6 {
+                if scene.stop() == "Read more" && scene.focused_role() == "Link" {
+                    break;
+                }
+                scene.press("tab");
+            }
+            assert_eq!(scene.focused_role(), "Link", "{outer}");
+            scene.press(key);
+            let done = (scene.has("outer ran"), !scene.urls().is_empty());
+            assert_eq!(done, (runs, opens), "{key} in {outer}");
+        }
+    }
+}
+
 #[gpui::test]
 fn a_translated_label_shows_the_words_of_the_host(cx: &mut TestAppContext) {
     let text = merged(label("Hello"), json!({ "ref": "greeting" }));

@@ -85,8 +85,7 @@ pub fn focus(cx: &mut VisualTestContext, handle: &gpui::FocusHandle) {
     cx.run_until_parked();
 }
 
-/// Presses and releases keys. `simulate_keystrokes` only presses them, but a
-/// focused control reacts when enter or space comes up.
+/// Presses and releases keys. `simulate_keystrokes` only presses them.
 pub fn press(cx: &mut VisualTestContext, keys: &'static str) {
     for key in keys.split(' ') {
         cx.simulate_keystrokes(key);

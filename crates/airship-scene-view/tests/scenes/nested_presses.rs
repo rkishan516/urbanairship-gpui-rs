@@ -1,5 +1,6 @@
 //! What a press does on a control that is inside something that can be tapped.
 
+use airship_layout::model::AirshipLayout;
 use gpui::{
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, point, px,
 };
@@ -576,29 +577,24 @@ fn a_key_held_on_a_button_that_is_off(cx: &mut TestAppContext) {
 }
 
 /// The outer view is all that the form still needs, so that its press turns the inner button on.
+fn turned_on_from_outside(inner: &Value) -> AirshipLayout {
+    let rows = [label("Around"), inner.clone()];
+    let rows = rows.map(|view| sized(json!("100%"), json!(40), view));
+    let around = json!({ "required": true, "view": list("vertical", rows.to_vec()) });
+    let around = merged(tapped("outer"), around);
+    let around = view("basic_toggle_layout", "outer", around);
+    let around = sized(json!("100%"), json!(80), around);
+    let said = |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
+    let views = vec![said("outer"), said("inner"), list("vertical", vec![around])];
+    full(with_state(form(views)))
+}
+
 #[gpui::test]
 fn a_press_that_turns_the_button_on_does_not_press_it_too(cx: &mut TestAppContext) {
     for (inner, is_native) in buttons_that_are_off(json!(["form_validation"])) {
         for key in ["enter", "space", "shift-enter", "shift-space"] {
             for repeats in [0, 3] {
-                let around = list(
-                    "vertical",
-                    vec![label("Around"), inner.clone()]
-                        .into_iter()
-                        .map(|view| sized(json!("100%"), json!(40), view))
-                        .collect(),
-                );
-                let around = json!({ "required": true, "view": around });
-                let around = view(
-                    "basic_toggle_layout",
-                    "outer",
-                    merged(tapped("outer"), around),
-                );
-                let around = sized(json!("100%"), json!(80), around);
-                let said =
-                    |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
-                let views = vec![said("outer"), said("inner"), list("vertical", vec![around])];
-                let mut scene = Scene::settled(cx, full(with_state(form(views))));
+                let mut scene = Scene::settled(cx, turned_on_from_outside(&inner));
                 has_focus(&mut scene, "inner label");
                 hold(&mut scene, key, repeats);
                 let case = format!("{key}, {repeats} repeats, on {inner}");
@@ -660,4 +656,260 @@ fn a_button_in_one_that_closes_the_scene_does_not_close_it(cx: &mut TestAppConte
     scene.click_at(start + point(px(20.), px(80.)));
     scene.wait(1.);
     assert!(scene.is_dismissed());
+}
+
+/// Sends the parts of strokes in this order: `+enter` goes down, `=enter` repeats, `-enter` comes up.
+/// `apart` is the time from one to the next.
+fn strokes(scene: &mut Scene<'_>, parts: &'static str, apart: f64) {
+    for part in parts.split(' ') {
+        let (what, key) = part.split_at(1);
+        let keystroke = Keystroke::parse(key).unwrap();
+        if what == "-" {
+            scene.cx.simulate_event(KeyUpEvent { keystroke });
+        } else {
+            scene.cx.simulate_event(KeyDownEvent {
+                keystroke,
+                is_held: what == "=",
+                prefer_character_input: false,
+            });
+        }
+        scene.cx.run_until_parked();
+        scene.wait(apart);
+    }
+}
+
+/// The names of the buttons that were tapped since the last time.
+fn taps(scene: &mut Scene<'_>) -> Vec<String> {
+    let reports = scene.reports().into_iter();
+    let taps = reports.filter(|it| it[0] == "in_app_button_tap");
+    let name = |it: Value| it[1]["button_identifier"].as_str().unwrap().to_owned();
+    taps.map(name).collect()
+}
+
+fn is_on(scene: &mut Scene<'_>, name: &str) -> bool {
+    scene.named(name)["toggled"] == "True"
+}
+
+const NAMED: &str = "the control";
+
+fn control(kind: &str) -> Value {
+    let word = || json!({ "view": label("Word") });
+    let extra = match kind {
+        "label_button" => json!({ "label": label("Word") }),
+        "button_layout" => word(),
+        "image_button" => {
+            let image =
+                json!({ "type": "icon", "icon": "close", "color": hex("#000000"), "scale": 1 });
+            json!({ "image": image })
+        }
+        "checkbox_toggle_layout" => merged(word(), json!({ "reporting_value": "a" })),
+        "toggle" | "checkbox" => {
+            let color = json!({ "on": hex("#003366"), "off": hex("#dddddd") });
+            let style = json!({ "type": "switch", "toggle_colors": color });
+            json!({ "style": style, "reporting_value": "a" })
+        }
+        _ => word(),
+    };
+    let named = json!({ "content_description": NAMED });
+    let view = view(kind, "control", merged(named, extra));
+    match kind {
+        "checkbox" | "checkbox_toggle_layout" => controller("checkbox_controller", view),
+        _ => view,
+    }
+}
+
+/// As in Edge. What is a `<button>` there also clicks when a key repeats.
+#[gpui::test]
+fn a_stroke_is_one_click_whatever_is_held_with_it(cx: &mut TestAppContext) {
+    // The clicks on a box of the Web SDK, and on a `<button>`.
+    let cases = [
+        ("+enter -enter", [1, 1]),
+        ("+space -space", [1, 1]),
+        ("+shift-enter =enter -enter", [1, 2]),
+        ("+shift-enter =shift-enter =enter =enter -enter", [1, 4]),
+        ("+ctrl-enter =enter -enter", [1, 2]),
+        ("+shift-space =space -space", [1, 2]),
+        ("+ctrl-space =space =space -space", [1, 2]),
+        ("+shift-enter -enter", [1, 1]),
+        // The other key comes later.
+        ("+enter -shift-enter", [1, 1]),
+        ("+space -shift-space", [1, 1]),
+        ("+enter =shift-enter -shift-enter", [1, 2]),
+        ("+space =shift-space -shift-space", [1, 2]),
+        // Another key ends.
+        ("+enter -a -enter", [1, 1]),
+        ("+space =space -a -space", [1, 2]),
+        // It went down somewhere else.
+        ("=enter =enter -enter", [0, 2]),
+        ("=space -space", [0, 1]),
+        ("-enter -space", [0, 0]),
+    ];
+    let kinds = [
+        ("label_button", 0),
+        ("toggle", 0),
+        ("checkbox", 0),
+        ("button_layout", 1),
+        ("image_button", 1),
+        ("basic_toggle_layout", 1),
+        ("checkbox_toggle_layout", 1),
+    ];
+    for (kind, clicks) in kinds {
+        let layout = full(form(vec![control(kind)]));
+        let mut scene = Scene::settled(cx, layout);
+        has_focus(&mut scene, NAMED);
+        for (parts, expected) in cases {
+            let case = format!("{parts} on {kind}");
+            let was_on = is_on(&mut scene, NAMED);
+            strokes(&mut scene, parts, 0.2);
+            let expected = expected[clicks];
+            if kind.contains("button") {
+                assert_eq!(taps(&mut scene).len(), expected, "{case}");
+            } else {
+                let has_turned = is_on(&mut scene, NAMED) != was_on;
+                assert_eq!(has_turned, expected % 2 == 1, "{case}");
+            }
+        }
+    }
+}
+
+/// As in Edge, where only a `<button>` clicks again when the key repeats.
+#[gpui::test]
+fn the_end_of_another_key_does_not_press_what_the_held_key_turned_on(cx: &mut TestAppContext) {
+    for (inner, is_native) in buttons_that_are_off(json!(["form_validation"])) {
+        for parts in [
+            "+enter -a =enter -enter",
+            "+space -a =space -space",
+            "+enter -space =enter -enter",
+        ] {
+            let mut scene = Scene::settled(cx, turned_on_from_outside(&inner));
+            has_focus(&mut scene, "inner label");
+            strokes(&mut scene, parts, 0.);
+            assert_eq!(ran(&mut scene), (true, is_native), "{parts} on {inner}");
+        }
+    }
+}
+
+/// The Web SDK passes over a click on a button that comes less than 100 ms after the last one on it.
+/// That click goes on to what the button is in.
+#[gpui::test]
+fn a_button_passes_over_a_click_that_comes_too_soon(cx: &mut TestAppContext) {
+    let inside = |kind: &str| {
+        let extra = json!({ "view": control("button_layout"), "content_description": "around" });
+        full(form(vec![view(kind, "outer", extra)]))
+    };
+    let held = "+enter =enter =enter =enter -enter";
+    let click_twice = |scene: &mut Scene<'_>, apart: f64| {
+        scene.click("Word");
+        scene.wait(apart);
+        scene.click("Word");
+    };
+
+    let mut scene = Scene::settled(cx, full(form(vec![control("button_layout")])));
+    has_focus(&mut scene, NAMED);
+    strokes(&mut scene, held, 0.04);
+    assert_eq!(taps(&mut scene), ["control"]);
+    scene.wait(1.);
+    strokes(&mut scene, held, 0.12);
+    assert_eq!(taps(&mut scene), ["control"; 4]);
+
+    // The outer one passes over all but the first that it gets.
+    let mut scene = Scene::settled(cx, inside("button_layout"));
+    has_focus(&mut scene, NAMED);
+    strokes(&mut scene, held, 0.04);
+    assert_eq!(taps(&mut scene), ["control", "outer"]);
+    scene.wait(1.);
+    click_twice(&mut scene, 0.04);
+    assert_eq!(taps(&mut scene), ["control", "outer"], "by mouse");
+    scene.wait(1.);
+    click_twice(&mut scene, 0.12);
+    assert_eq!(taps(&mut scene), ["control"; 2], "by mouse");
+
+    let mut scene = Scene::settled(cx, inside("basic_toggle_layout"));
+    has_focus(&mut scene, NAMED);
+    strokes(&mut scene, held, 0.04);
+    assert_eq!(taps(&mut scene), ["control"]);
+    assert!(is_on(&mut scene, "around"), "it switched three times");
+}
+
+/// In the Web SDK a view that runs on a tap and is neither a control nor a container hears of the
+/// repeats of a key that is held on anything in it, but not of the first press.
+#[gpui::test]
+fn a_held_key_runs_what_the_control_is_in(cx: &mut TestAppContext) {
+    let around = |kind: &str, inner: Value| {
+        let handler = view(kind, "outer", tapped("outer"));
+        let inner = sized(json!("100%"), json!(80), inner);
+        let shape = match kind {
+            "linear_layout" => json!({ "direction": "vertical", "items": [inner] }),
+            "scroll_layout" => {
+                json!({ "direction": "vertical", "view": list("vertical", vec![inner]) })
+            }
+            "container" => {
+                let place = json!({ "horizontal": "center", "vertical": "center" });
+                json!({ "items": [merged(inner, json!({ "position": place }))] })
+            }
+            _ => unreachable!("{kind}"),
+        };
+        let outer = sized(json!("100%"), json!(100), merged(handler, shape));
+        let ran = visible_when(label("outer ran"), "outer", json!("yes"));
+        let ran = sized(json!("100%"), json!(20), ran);
+        full(with_state(form(vec![list("vertical", vec![ran, outer])])))
+    };
+    let controls = [
+        "label_button",
+        "button_layout",
+        "checkbox",
+        "basic_toggle_layout",
+    ];
+    // What is pressed, and whether a stack or a scroll layout around it runs.
+    let strokes_on_it = [
+        ("+enter -enter", false),
+        ("+space -space", false),
+        ("+enter =enter", true),
+        ("+space =space", true),
+        ("+shift-enter =enter", true),
+        ("=enter", true),
+        ("+a =a -a", false),
+    ];
+    for kind in controls {
+        for outer in ["linear_layout", "scroll_layout", "container"] {
+            for (parts, runs) in strokes_on_it {
+                let mut scene = Scene::settled(cx, around(outer, control(kind)));
+                has_focus(&mut scene, NAMED);
+                strokes(&mut scene, parts, 0.2);
+                let runs = runs && outer != "container";
+                let case = format!("{parts} on {kind} in {outer}");
+                assert_eq!(scene.has("outer ran"), runs, "{case}");
+            }
+        }
+    }
+
+    // A button in between keeps clicks, but not repeats, and does not hear of them itself.
+    let between = view(
+        "button_layout",
+        "between",
+        json!({ "view": control("label_button"), "content_description": "between" }),
+    );
+    let mut scene = Scene::settled(cx, around("linear_layout", between));
+    has_focus(&mut scene, NAMED);
+    strokes(&mut scene, "+enter =enter", 0.2);
+    assert!(scene.has("outer ran"));
+    assert_eq!(taps(&mut scene), ["control"]);
+
+    let field = text_input("field", "text", json!({}));
+    let mut scene = Scene::settled(cx, around("linear_layout", field));
+    scene.click("field");
+    assert_eq!(scene.focused_role(), "TextInput");
+    strokes(&mut scene, "+space =space", 0.2);
+    assert!(!scene.has("outer ran"), "a field keeps its keys");
+
+    let numbers = json!({
+        "type": "number_range", "start": 1, "end": 3, "spacing": 20, "bindings": bindings(),
+    });
+    let score = merged(tapped("outer"), json!({ "style": numbers }));
+    let ran = visible_when(label("outer ran"), "outer", json!("yes"));
+    let views = vec![ran, view("score", "outer", score)];
+    let mut scene = Scene::settled(cx, full(with_state(form(views))));
+    has_focus(&mut scene, "1");
+    strokes(&mut scene, "+enter =enter -enter +space =space -space", 0.2);
+    assert!(!scene.has("outer ran"), "a score with a tap of its own");
 }

@@ -332,3 +332,20 @@ fn a_press_beside_the_controls_of_a_dialog_takes_the_focus(cx: &mut TestAppConte
     scene.press("tab");
     assert_eq!(scene.stop(), "one label");
 }
+
+#[gpui::test]
+fn a_press_on_the_shade_leaves_the_focus_where_it_is(cx: &mut TestAppContext) {
+    let buttons = ["one", "two", "three"].map(|name| button(name, json!({})));
+    let placement = json!({ "size": { "width": 300, "height": 200 } });
+    let view = column(buttons.to_vec());
+    let mut scene = Scene::settled(cx, layout(&modal(placement, json!({}), view)));
+    scene.press("tab");
+    assert_eq!(scene.stop(), "two label");
+    let ring = scene.lines_around("two");
+    assert_ne!(ring, []);
+    scene.click_at(point(px(5.), px(5.)));
+    assert_eq!(scene.stop(), "two label");
+    assert_eq!(scene.lines_around("two"), ring);
+    scene.press("tab");
+    assert_eq!(scene.stop(), "three label");
+}

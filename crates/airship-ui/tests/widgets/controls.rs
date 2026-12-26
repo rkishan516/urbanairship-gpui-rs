@@ -152,6 +152,37 @@ fn enter_and_space_press_a_control_whatever_is_held_with_them(cx: &mut TestAppCo
     });
 }
 
+/// The key goes down, repeats and comes up, and the other key ends or begins in between.
+#[gpui::test]
+fn a_stroke_is_one_press_whatever_is_held_with_it(cx: &mut TestAppContext) {
+    let (stage, cx) = controls(cx);
+    click(cx, "save");
+    stage.update(cx, |stage, _| stage.state.presses.clear());
+    let strokes = [
+        ["shift-enter", "enter", "enter"],
+        ["ctrl-space", "space", "space"],
+        ["enter", "enter", "shift-enter"],
+        ["space", "shift-space", "shift-space"],
+        ["enter", "enter", "enter"],
+    ];
+    for [down, again, up] in strokes {
+        for (key, is_held) in [(down, false), (again, true), (again, true)] {
+            cx.simulate_event(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap(),
+                is_held,
+                prefer_character_input: false,
+            });
+        }
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(up).unwrap(),
+        });
+        stage.update(cx, |stage, _| {
+            let presses = std::mem::take(&mut stage.state.presses);
+            assert_eq!(presses.len(), 1, "{down}, {again}, {up}");
+        });
+    }
+}
+
 /// In Edge the left button ends without a click once another button went down and up.
 #[gpui::test]
 fn the_release_of_another_mouse_button_is_no_click(cx: &mut TestAppContext) {
@@ -404,15 +435,16 @@ fn click_and_letter(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn a_disabled_button_can_stay_a_stop_that_does_nothing(cx: &mut TestAppContext) {
+fn a_disabled_button_can_stay_a_stop_that_hears_only_of_keys(cx: &mut TestAppContext) {
     let (stage, cx) = stage(
         cx,
         |_, _| Controls::default(),
-        |state, _, cx| {
+        |_, _, cx| {
             let press = cx.listener(|stage: &mut crate::Stage<Controls>, _, _, _| {
                 stage.state.presses.push("send");
             });
-            let send = Button::new("send").stop_when_disabled();
+            let send = Button::new("send").p(px(8.)).stop_when_disabled();
+            let send = send.debug_selector(|| "send".into());
             div()
                 .focus_scope()
                 .child(
@@ -420,19 +452,13 @@ fn a_disabled_button_can_stay_a_stop_that_does_nothing(cx: &mut TestAppContext) 
                         .p(px(8.))
                         .debug_selector(|| "first".into()),
                 )
-                .child(send.disabled(!state.enabled).on_click(press))
+                .child(send.disabled(true).on_click(press))
                 .child(Button::new("last"))
                 .into_any_element()
         },
     );
     click(cx, "first");
     press(cx, "tab enter space");
-    stage.update(cx, |stage, cx| {
-        assert!(stage.state.presses.is_empty());
-        stage.state.enabled = true;
-        cx.notify();
-    });
-    cx.run_until_parked();
-    press(cx, "enter");
-    stage.read_with(cx, |stage, _| assert_eq!(stage.state.presses, ["send"]));
+    click(cx, "send");
+    stage.read_with(cx, |stage, _| assert_eq!(stage.state.presses, ["send"; 2]));
 }

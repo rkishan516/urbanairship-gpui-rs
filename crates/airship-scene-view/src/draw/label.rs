@@ -192,15 +192,14 @@ impl SceneView {
             if self.is_on_pages(node) {
                 words = words.fixed_links();
             }
-            let control = self.control_around(node);
-            words = words.links_in_control(control.is_some());
+            words = words.links_in_control(self.is_in_control(node));
             words = words.on_link(cx.listener(move |this, link: &SharedString, window, cx| {
-                let event = match control {
-                    Some(control) => SceneEvent::Tapped(control),
-                    None => SceneEvent::LinkTapped(link.to_string()),
-                };
-                this.apply(event, window, cx);
+                this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
             }));
+            let view = cx.weak_entity();
+            words = words.on_link_key(move |key, window, cx| {
+                let _ = view.update(cx, |this, cx| this.tap_by_key(node, key, window, cx));
+            });
         }
         let size = self.font_size(content.appearance);
         // What a layout adds to the height of a row goes below the words.
@@ -253,14 +252,13 @@ impl SceneView {
         words.chain(aside).collect()
     }
 
-    /// The button around `node` that takes the clicks on its links, as in the Web SDK. One that is
+    /// Whether a button around `node` takes the clicks on its links, as in the Web SDK. One that is
     /// off leaves them alone.
-    fn control_around(&self, node: NodeId) -> Option<NodeId> {
+    fn is_in_control(&self, node: NodeId) -> bool {
         let around = self.state.with_parents(node);
         let mut controls = around
             .filter(|view| matches!(view.kind, ViewKind::Button(_) | ViewKind::ToggleLayout(_)));
-        let control = controls.find(|view| self.state.is_enabled(view.id))?;
-        Some(control.id)
+        controls.any(|view| self.state.is_enabled(view.id))
     }
 
     fn span(&self, run: &Run, content: &LabelContent<'_>) -> TextSpan {

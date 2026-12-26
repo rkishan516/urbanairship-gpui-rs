@@ -487,6 +487,7 @@ fn a_press_counts_in_the_round_button_and_in_the_box_of_its_content(cx: &mut Tes
         let corner = scene.at("panel").origin;
         scene.reports();
         let taken = [3., 8., 12., 24.].map(|inset| {
+            scene.wait(0.1);
             scene.click_at(corner + point(px(inset), px(inset)));
             taps(&mut scene) == 1
         });

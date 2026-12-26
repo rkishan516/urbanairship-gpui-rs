@@ -104,8 +104,7 @@ impl SceneView {
             .on_key_down(cx.listener(Self::press_key))
             .left(appearance.shift.x)
             .top(appearance.shift.y + drag)
-            // A click must not take focus from what the user works on.
-            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_any_mouse_down(cx.listener(Self::press_beside_controls))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

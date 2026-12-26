@@ -548,3 +548,52 @@ fn nothing_takes_the_focus_out_of_an_open_dialog(cx: &mut TestAppContext) {
     assert!(has_focus(&dialog, cx));
     assert!(!has_focus(&story, cx));
 }
+
+/// A press beside the controls takes the focus from them and from the app, and the next stop is
+/// the one beside the pressed place. Escape is not for the scene then.
+#[gpui::test]
+fn the_tab_key_goes_on_from_a_press_beside_the_controls(cx: &mut TestAppContext) {
+    let view = || {
+        let boxed = json!({ "type": "container", "items": [{
+            "position": { "horizontal": "center", "vertical": "center" },
+            "size": { "width": "auto", "height": "auto" },
+            "view": label("in a box"),
+        }] });
+        let views = [
+            button("first", json!({})),
+            label("words"),
+            button("second", json!({})),
+            boxed,
+            button("third", json!({})),
+        ];
+        let half = views.map(|view| sized(json!("50%"), json!("auto"), view));
+        list("vertical", half.to_vec())
+    };
+    let cases = [
+        ("words", "second label", "first label"),
+        ("in a box", "third label", "second label"),
+    ];
+    for scene_of in [low, slot] {
+        for (pressed, next, before) in cases {
+            for (key, expected) in [("tab", next), ("shift-tab", before)] {
+                let mut scene = Scene::settled(cx, layout(&scene_of(view())));
+                scene.click("third");
+                assert_eq!(scene.stop(), "third label");
+                scene.click(pressed);
+                assert_eq!(scene.stop(), "", "{pressed}");
+                scene.press(key);
+                assert_eq!(scene.stop(), expected, "{key} after {pressed}");
+            }
+        }
+
+        let mut scene = Scene::settled(cx, layout(&scene_of(view())));
+        scene.click("second");
+        let empty = scene.at("panel").top_right() + point(px(-20.), px(20.));
+        scene.click_at(empty);
+        assert_eq!(scene.stop(), "");
+        scene.press("escape");
+        assert!(!scene.is_dismissed());
+        scene.press("tab");
+        assert_eq!(scene.stop(), "first label", "after an empty place");
+    }
+}

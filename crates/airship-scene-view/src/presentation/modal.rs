@@ -64,6 +64,8 @@ impl SceneView {
                     .occlude()
                     .track_focus(&self.focus)
                     .focus_trap(&self.focus)
+                    // As on the web, a press on the shade leaves the focus where it is.
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
                     .on_key_down(cx.listener(Self::press_key))
             })
             .when(has_shade && modal.dismiss_on_touch_outside, |layer| {

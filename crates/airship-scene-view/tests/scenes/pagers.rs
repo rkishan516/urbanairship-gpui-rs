@@ -123,7 +123,9 @@ fn a_jump_passes_the_pages_between(cx: &mut TestAppContext) {
     let next = button("next", json!({ "button_click": ["pager_next_or_first"] }));
     let mut scene = Scene::settled(cx, measured(tour(json!({}), three(), vec![next])));
     scene.click("next");
+    scene.wait(0.1);
     scene.click("next");
+    scene.wait(0.1);
     assert_eq!(shown(&mut scene), ["three text"]);
     scene.click("next");
     scene.wait(0.1);
@@ -341,7 +343,9 @@ fn keys_and_the_wheel_turn_no_page(cx: &mut TestAppContext) {
 fn a_button_that_ends_with_the_pages_keeps_its_place(cx: &mut TestAppContext) {
     let buttons = vec![turner("next", "pager_next"), button("more", json!({}))];
     let mut scene = Scene::open(cx, full(tour(json!({}), three(), buttons)));
-    scene.press("tab enter tab enter");
+    scene.press("tab enter");
+    scene.wait(0.1);
+    scene.press("tab enter");
     assert_eq!(shown(&mut scene), ["three text"]);
     scene.press("tab");
     assert_eq!(scene.focused(), "next label");

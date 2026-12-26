@@ -75,6 +75,7 @@ fn a_view_that_covers_a_part_leaves_the_rest(cx: &mut TestAppContext) {
     scene.drag(on_cover, beside - on_cover);
     scene.drag(beside, on_cover - beside);
     assert_eq!(taps(&mut scene), [""; 0]);
+    scene.wait(0.1);
     scene.click_at(beside);
     assert_eq!(taps(&mut scene), ["under"]);
 }
@@ -97,6 +98,7 @@ fn a_margin_covers_along_the_axes_on_which_the_size_is_a_part(cx: &mut TestAppCo
                 (point(px(20.), px(65.)), *covers_beside),
                 (point(px(65.), px(20.)), *covers_above),
             ] {
+                scene.wait(0.1);
                 scene.click_at(start + spot);
                 assert_eq!(
                     taps(&mut scene).is_empty(),
@@ -251,6 +253,7 @@ fn a_click_on_a_covered_button_leaves_the_press_in_another_window_alone(cx: &mut
         let none = Modifiers::none();
         two.cx.simulate_mouse_down(held, MouseButton::Left, none);
         one.click_at(start + between);
+        two.wait(0.1);
         two.release(held);
         assert_eq!(taps(&mut two), ["under"], "{between:?}");
     }

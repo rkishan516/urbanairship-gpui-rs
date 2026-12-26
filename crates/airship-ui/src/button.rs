@@ -1,10 +1,15 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     App, ClickEvent, Corners, Div, ElementId, FocusHandle, Hsla, InteractiveElement, Interactivity,
     IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, Role, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, div, hsla, prelude::FluentBuilder,
 };
 
-use crate::focus::{clickable, control_focus, disable, shown_on_focus, shows_focus_ring};
+use crate::focus::{
+    Repeats, clickable, control_focus, disable, shown_on_focus, shows_focus_ring, with_keys,
+};
 use crate::focus_ring::FocusRing;
 use crate::layers::is_covered;
 use crate::round_clip::{Reach, round_clip};
@@ -27,6 +32,7 @@ pub struct Button {
     base: Stateful<Div>,
     disabled: bool,
     is_stop_when_disabled: bool,
+    has_repeats: bool,
     focus: Option<FocusHandle>,
     focus_ring: FocusRing,
     is_marked_by_press: bool,
@@ -48,6 +54,7 @@ impl Button {
             id,
             disabled: false,
             is_stop_when_disabled: false,
+            has_repeats: false,
             focus: None,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             is_marked_by_press: false,
@@ -67,11 +74,19 @@ impl Button {
         self
     }
 
-    /// The keyboard reaches the button also while it is disabled. It shows its ring then, and no
-    /// key presses it.
+    /// The keyboard reaches the button also while it is disabled. It shows its ring then, and
+    /// [`on_click`](Self::on_click) hears only of keys.
     #[doc(hidden)]
     pub fn stop_when_disabled(mut self) -> Self {
         self.is_stop_when_disabled = true;
+        self
+    }
+
+    /// A key that is held clicks the button again as it does with a `<button>` of a browser: enter
+    /// with each repeat, and space once more when it comes up.
+    #[doc(hidden)]
+    pub fn click_on_repeat(mut self) -> Self {
+        self.has_repeats = true;
         self
     }
 
@@ -190,6 +205,18 @@ impl RenderOnce for Button {
             || self.is_marked_by_press && focus.is_focused(window);
         let is_marked = is_stop && is_marked;
         let ring = is_marked.then_some(self.focus_ring);
+        let repeats = if self.has_repeats {
+            let space = window.use_keyed_state((self.id.clone(), "space"), cx, |_, _| {
+                Rc::<Cell<bool>>::default()
+            });
+            let space = space.read(cx).clone();
+            if !focus.is_focused(window) || !window.is_window_active() {
+                space.set(false);
+            }
+            Repeats::Click(space)
+        } else {
+            Repeats::Nothing
+        };
         let shown = is_stop.then(|| shown_on_focus(&focus, window)).flatten();
         let reach = self.reach;
         let clipped = |base| {
@@ -216,7 +243,12 @@ impl RenderOnce for Button {
             if base.style().opacity.is_none() {
                 base = base.opacity(0.5);
             }
-            let base = disable(base, &focus, window).when(is_stop, |base| base.track_focus(&focus));
+            let base = disable(base, &focus, window).when(is_stop, |base| {
+                let base = base.track_focus(&focus);
+                base.when_some(self.on_click, |base, handler| {
+                    with_keys(base, focus, repeats, Rc::new(handler))
+                })
+            });
             return clipped(base);
         }
         let base = base
@@ -226,7 +258,7 @@ impl RenderOnce for Button {
             .when_some(self.pressed, |base, style| base.active(style))
             .when_some(self.on_click, |base, handler| {
                 let reach = reach.clone();
-                clickable(base, Some(focus), move |event, window, cx| {
+                clickable(base, Some(focus), repeats, move |event, window, cx| {
                     let is_for_this = match event {
                         ClickEvent::Mouse(click) => {
                             reach.contains(click.down.position) && reach.contains(click.up.position)
