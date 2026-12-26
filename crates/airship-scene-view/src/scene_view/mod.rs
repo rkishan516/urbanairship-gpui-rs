@@ -256,9 +256,12 @@ impl SceneView {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     app_focus::note(&this.focus, window, cx);
-                } else if app_focus::has_lost(&this.focus, window, cx) {
+                    return;
+                }
+                if app_focus::has_lost(&this.focus, window, cx) {
                     app_focus::restore(&this.focus, window, cx);
                 }
+                app_focus::let_go(&this.focus, window, cx);
             }),
         ]
     }

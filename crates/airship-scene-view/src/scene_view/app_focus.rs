@@ -21,6 +21,9 @@ struct Record {
     /// The root of the scene that was the last one to take the focus, or to have it when the
     /// window was left.
     last: Option<FocusHandle>,
+    /// What had the focus in that scene when the window was left. A button that is not drawn any
+    /// more would drop its handle, which looks as if the app had taken the focus away.
+    held: Option<FocusHandle>,
 }
 
 struct Scene {
@@ -171,8 +174,21 @@ pub(super) fn take(root: &FocusHandle, window: &Window, cx: &mut App) {
 /// The user leaves the window, and the scene with this `root` may have the focus.
 pub(super) fn note(root: &FocusHandle, window: &Window, cx: &mut App) {
     if root.contains_focused(window, cx) {
-        with_record(window, cx, |record, _| record.last = Some(root.clone()));
+        with_record(window, cx, |record, cx| {
+            record.last = Some(root.clone());
+            record.held = window.focused(cx);
+        });
     }
+}
+
+/// The user is back in the window, and the scene with this `root` has given the focus back if it
+/// had to.
+pub(super) fn let_go(root: &FocusHandle, window: &Window, cx: &mut App) {
+    with_record(window, cx, |record, _| {
+        if record.last.as_ref() == Some(root) {
+            record.held = None;
+        }
+    });
 }
 
 fn with_record(window: &Window, cx: &mut App, change: impl FnOnce(&mut Record, &mut App)) {

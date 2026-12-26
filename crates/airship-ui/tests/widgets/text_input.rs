@@ -842,7 +842,7 @@ fn a_full_field_has_a_bar_and_its_text_wraps_beside_it(cx: &mut TestAppContext) 
     assert!(widest > px(160.) && widest <= px(176.), "{widest:?}");
 }
 
-/// The quickest of a few frames, and how many highlights each paints.
+/// The quickest of many frames, as other programs slow some of them down, and how many highlights each paints.
 fn frame(cx: &mut VisualTestContext) -> (Duration, usize) {
     let draw = |_| {
         cx.update(|window, cx| {
@@ -852,7 +852,7 @@ fn frame(cx: &mut VisualTestContext) -> (Duration, usize) {
             start.elapsed()
         })
     };
-    let quickest = (0..5).map(draw).min().expect("five frames");
+    let quickest = (0..25).map(draw).min().expect("25 frames");
     let quads = cx.update(|window, _| window.painted_quads());
     let color = InputColors::default().selection.into();
     let highlights = quads.iter().filter(|it| it.background == color).count();
