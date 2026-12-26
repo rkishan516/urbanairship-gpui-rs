@@ -310,6 +310,85 @@ fn a_round_box_around_a_soft_shadow_adds_no_paths(cx: &mut TestAppContext) {
     }
 }
 
+/// The outer box of the Web SDK keeps to the height that the layout states. The inner one, with the
+/// border, grows with its words. In Edge the fill of the first button is there twice only down to
+/// the stated height, and the upper box shows outside of the round border.
+#[gpui::test]
+fn a_label_button_that_grows_has_an_outer_box_of_the_stated_height(cx: &mut TestAppContext) {
+    let faint_fill = json!({ "background_color": faint("#0000FF") });
+    let clear = json!({ "default": { "type": "hex", "hex": "#FF0000", "alpha": 0.0 } });
+    for (height, colors) in [
+        // The left border and the inside, in the upper part and below it.
+        (json!("10%"), [0x8080FF, 0x4040FF, 0xFFFFFF, 0x8080FF]),
+        (json!(60), [0x8080FF, 0x4040FF, 0x8080FF, 0x4040FF]),
+    ] {
+        let mut go = bordered(button("go", faint_fill.clone()), clear.clone(), 0);
+        go["border"]["stroke_width"] = json!(4);
+        go["label"]["text_appearance"]["font_size"] = json!(24);
+        let mut scene = over_each_other(vec![go]);
+        scene["view"]["items"][0]["size"] = json!({ "width": "50%", "height": height });
+        scene["view"]["background_color"] = hex("#FFFFFF");
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let bounds = scene.at("go");
+        let mut color = |x: f32, y: f32| scene.color_at(bounds.origin + point(px(x), px(y)));
+        let shown = [
+            color(2., 7.),
+            color(90., 7.),
+            color(2., 15.),
+            color(90., 15.),
+        ];
+        assert_eq!(shown, colors, "{height}");
+    }
+}
+
+/// The outer box has the same radius, which its low height makes smaller. So the fill shows outside
+/// of the round corners of the border.
+#[gpui::test]
+fn the_low_outer_box_shows_beside_the_round_corners_of_a_label_button(cx: &mut TestAppContext) {
+    let fill = json!({ "background_color": faint("#0000FF") });
+    for (height, beside) in [(json!("10%"), 0x8080FF), (json!(60), 0xFFFFFF)] {
+        let mut go = bordered(button("go", fill.clone()), hex("#FF0000"), 20);
+        go["border"]["stroke_width"] = json!(4);
+        go["label"]["text_appearance"]["font_size"] = json!(24);
+        let mut scene = over_each_other(vec![go]);
+        scene["view"]["items"][0]["size"] = json!({ "width": "50%", "height": height });
+        scene["view"]["background_color"] = hex("#FFFFFF");
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let corner = scene.at("go").origin;
+        let mut color = |x: f32, y: f32| scene.color_at(corner + point(px(x), px(y)));
+        assert_eq!(color(2.5, 5.), beside, "{height}");
+        assert_eq!(color(0.5, 11.), 0xFFFFFF, "below the outer box, {height}");
+    }
+}
+
+/// Only the outer box is white then, so only the stated height of the button.
+#[gpui::test]
+fn a_label_button_that_is_off_is_white_down_to_its_stated_height(cx: &mut TestAppContext) {
+    let clear = json!({ "default": { "type": "hex", "hex": "#FF0000", "alpha": 0.0 } });
+    let fill = json!({ "background_color": faint("#0000FF") });
+    let mut go = off(bordered(button("go", fill), clear, 0));
+    go["border"]["stroke_width"] = json!(4);
+    go["label"]["text_appearance"]["font_size"] = json!(24);
+    let mut scene = over_each_other(vec![go]);
+    scene["view"]["items"][0]["size"] = json!({ "width": "50%", "height": "10%" });
+    scene["view"]["background_color"] = hex("#FF0000");
+    // It is off on the last page.
+    let last = page("last", json!({ "view": scene["view"].take() }));
+    scene["view"] = tour(json!({}), vec![last], vec![]);
+    let mut scene = Scene::settled(cx, layout(&scene));
+    let corner = scene.at("go").origin;
+    let mut color = |x: f32, y: f32| scene.color_at(corner + point(px(x), px(y)));
+    let shown = [
+        color(2., 7.),
+        color(90., 7.),
+        color(2., 15.),
+        color(90., 15.),
+    ];
+    assert_eq!(shown, [0xFF6161, 0xCF3061, 0xFF0000, 0xCF0030]);
+}
+
 /// The box is 60 high. Edge draws a shadow with a spread of -29 and none from -30 on, blurred or not.
 #[gpui::test]
 fn a_shadow_is_gone_once_its_spread_takes_half_of_a_side(cx: &mut TestAppContext) {

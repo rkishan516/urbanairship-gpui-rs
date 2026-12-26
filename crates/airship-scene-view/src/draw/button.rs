@@ -5,9 +5,7 @@ use std::sync::Arc;
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Reach, RingLayer, is_covered, round_clip};
-use gpui::{
-    AnyElement, ClickEvent, Context, Hsla, StyleRefinement, Window, div, prelude::*, px, white,
-};
+use gpui::{AnyElement, ClickEvent, Context, StyleRefinement, Window, div, prelude::*, px, white};
 
 use super::label::WordsOf;
 use super::{Frame, Name, hugs, part_id};
@@ -85,28 +83,26 @@ impl SceneView {
                 false => element.fade_as_one(OFF, slot.behind),
             };
         };
-        let own = self.fill(view);
-        let is_label = matches!(button.content, ButtonContent::Label { .. });
-        if self.state.is_enabled(view.id) {
-            return match own.filter(|_| is_label) {
-                Some(own) => fill_border(element, own).bg(over(own, own)),
-                None => element,
-            };
-        }
-        let fill = match button.content {
-            ButtonContent::Label { .. } => Some(own.map_or(white(), |own| white().blend(own))),
-            ButtonContent::Image { .. } => Some(white()),
-            ButtonContent::Stack { .. } | ButtonContent::Layout { .. } => own,
-        };
-        let element = element.when_some(fill, |element, fill| {
-            let element = element.bg(fill);
-            if is_label {
-                fill_border(element, white())
-            } else {
-                element
+        let is_enabled = self.state.is_enabled(view.id);
+        let element = match button.content {
+            // The Web SDK has two boxes for it. The outer one keeps to the height that the layout
+            // states, and the inner one, which has the border, grows with its words. Both have the
+            // fill, but the outer one is white if the button takes no input.
+            ButtonContent::Label { .. } => {
+                let outer = match is_enabled {
+                    true => self.fill(view),
+                    false => Some(white()),
+                };
+                let height = slot.points_high.map(px);
+                element.when_some(outer, |element, fill| element.on_box(fill, height))
             }
-        });
-        element.fade_as_one(OFF, slot.behind)
+            ButtonContent::Image { .. } if !is_enabled => element.bg(white()),
+            _ => element,
+        };
+        match is_enabled {
+            true => element,
+            false => element.fade_as_one(OFF, slot.behind),
+        }
     }
 
     fn fill_label_button(
@@ -173,24 +169,4 @@ impl SceneView {
             round_clip(area).into_any_element()
         }];
     }
-}
-
-/// The Web SDK has two boxes for a label button. The outer one has the border over the fill, and the
-/// inner one, inside the border, has the fill once more. If the button takes no input, the outer
-/// one is white, and what is in it is faded as one.
-fn fill_border(mut element: airship_ui::Button, fill: Hsla) -> airship_ui::Button {
-    if let Some(color) = &mut element.style().border_color {
-        *color = over(fill, *color);
-    }
-    element
-}
-
-/// The one colour that looks like `above` on `below`.
-fn over(below: Hsla, above: Hsla) -> Hsla {
-    let alpha = above.a + below.a * (1. - above.a);
-    if alpha <= 0. {
-        return above;
-    }
-    let share = above.a / alpha;
-    below.alpha(1.).blend(above.alpha(share)).alpha(alpha)
 }

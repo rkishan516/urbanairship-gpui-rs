@@ -447,6 +447,9 @@ impl SceneView {
             return self.draw_in_place(view, slot, margin, window, cx);
         }
         let mut inside = slot.within_wrapper();
+        if matches!(slot.height, Extent::Part(_)) {
+            inside = inside.less_high(margin.top.max(0.) + margin.bottom.max(0.));
+        }
         inside.width = Extent::Hug;
         inside.height = Extent::Hug;
         inside.shrink = Shrink::ToWords;
