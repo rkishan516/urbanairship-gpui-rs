@@ -752,6 +752,15 @@ fn a_score_takes_the_last_number_that_was_chosen(cx: &mut TestAppContext) {
     assert_eq!(scene.answers(), json!({ "rating": 9 }));
 }
 
+#[gpui::test]
+fn a_score_can_start_at_a_fraction(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(rating(json!({ "start": 0.5, "end": 3 }))));
+    assert_eq!(scene.names_of("RadioButton"), ["0.5", "1.5", "2.5"]);
+    scene.click("score-1.5");
+    scene.hand_in();
+    assert_eq!(scene.answers(), json!({ "rating": 1.5 }));
+}
+
 /// Compares a score with the one that the Web SDK 2.25.2 shows, which has this
 /// area and squares of this side. Each line is the number of its squares and
 /// the place of the first one.

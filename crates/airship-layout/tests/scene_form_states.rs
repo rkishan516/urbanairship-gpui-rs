@@ -69,8 +69,9 @@ fn field_status(stage: &Stage, name: &str) -> FieldStatus {
     stage.scene.field_status(stage.id(name)).unwrap()
 }
 
-fn choose_score(stage: &mut Stage, name: &str, score: i64) {
+fn choose_score(stage: &mut Stage, name: &str, score: impl Into<f64>) {
     let input = stage.id(name);
+    let score = score.into();
     stage.send(SceneEvent::ScoreSelected { input, score });
 }
 
@@ -970,6 +971,55 @@ fn a_score_takes_no_number_after_the_submission() {
     stage.tap_and_validate("save");
     choose_score(&mut stage, "score", 3);
     assert_eq!(answers(&stage, "score")["score"]["value"], json!(7));
+}
+
+#[test]
+fn a_score_that_starts_at_a_fraction_reports_fractions_and_whole_numbers_as_such() {
+    let look = json!({ "text_appearance": {} });
+    for (start, end, chosen, value, attribute) in [
+        (0.5, 3., Some(1.5), json!(1.5), "1.5"),
+        (
+            0.002,
+            9.,
+            Some(8.001999999999999),
+            json!(8.001999999999999),
+            "8.001999999999999",
+        ),
+        (0., 2.5, Some(2.), json!(2), "2"),
+        (0.5, 3., None, json!(null), ""),
+    ] {
+        let rating = json!({
+            "type": "score", "identifier": "stars", "attribute_name": { "channel": "rate" },
+            "style": {
+                "type": "number_range", "start": start, "end": end,
+                "bindings": { "selected": look, "unselected": look },
+            },
+        });
+        let mut stage = Stage::new(form("on_demand", vec![rating, save()]));
+        let stars = stage.id("stars");
+        if let Some(it) = chosen {
+            choose_score(&mut stage, "stars", it);
+        }
+        for beside in [start - 1., start + 0.1, end + 0.5, f64::NAN] {
+            choose_score(&mut stage, "stars", beside);
+            assert_eq!(
+                stage.scene.score(stars),
+                chosen,
+                "{start} to {end}, {beside}"
+            );
+        }
+        stage.tap_and_validate("save");
+        assert_eq!(
+            answers(&stage, "stars")["stars"]["value"].to_string(),
+            value.to_string()
+        );
+        let sent = stage.effects.iter().find_map(|it| match it {
+            SceneEffect::SetAttributes(changes) => Some(&changes[0].value),
+            _ => None,
+        });
+        let expected = chosen.map(|_| AttributeValue::Text(attribute.into()));
+        assert_eq!(sent, expected.as_ref(), "{start} to {end}");
+    }
 }
 
 #[test]

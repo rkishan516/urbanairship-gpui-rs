@@ -276,12 +276,12 @@ fn every_kind_of_input_reports_its_own_type() {
     let rating = stage.id("rating");
     stage.send(SceneEvent::ScoreSelected {
         input: rating,
-        score: 11,
+        score: 11.,
     });
     assert_eq!(stage.scene.score(rating), None, "out of range");
     stage.send(SceneEvent::ScoreSelected {
         input: rating,
-        score: 9,
+        score: 9.,
     });
     stage.type_text("secret", "hush");
     let size = stage.id("size");

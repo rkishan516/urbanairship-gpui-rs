@@ -254,7 +254,7 @@ A value of a wrong kind is read as web reads it:
 | `position` of a modal: absent, or an unknown word | the centre, or `start` and `top` |
 | `submit` of a form: `""`, `false` or `0`, or anything else | a child form, or a form that reports by itself |
 | `toggle_colors`, a `placeholder` or `columns` that is no object | one that is empty |
-| `start` or `end` of a `score`: a text, null, a boolean, a list with one item | the number that JavaScript makes of it. A score with more numbers than fit into a list stops the message. |
+| `start` or `end` of a `score`: a text, null, a boolean, a list with one item | the number that JavaScript makes of it. A score counts from `start` in ones up to `end`, also from a fraction: 0.5 to 3 is 0.5, 1.5 and 2.5. A score with more numbers than fit into a list stops the message. |
 | `identifier` of a page: a number, a boolean, a list, an object | that value as JSON text. Web reports the value itself. |
 | a list in the place of a view, or as the `text` of a label | an empty place, the texts in a row |
 

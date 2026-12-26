@@ -5,7 +5,10 @@ use serde_json::Value;
 use super::SceneState;
 use super::field::{Check, Field, Input, Selection};
 use super::protocol::{InputVerdict, SceneEffect, ValidationRequestId};
-use crate::model::{AttributeValue, EventKind, NodeId, ToggleLayoutKind, View, ViewKind};
+use crate::lossy;
+use crate::model::{
+    AttributeValue, EventKind, NodeId, ScoreStyle, ToggleLayoutKind, View, ViewKind,
+};
 
 /// The option that a checkbox, radio button or toggle layout stands for.
 pub(super) fn option_of(view: &View) -> Option<Selection> {
@@ -194,11 +197,11 @@ impl SceneState {
         });
     }
 
-    pub(super) fn select_score(&mut self, node: NodeId, score: i64) {
+    pub(super) fn select_score(&mut self, node: NodeId, score: f64) {
         let is_in_range = self.nodes.get(&node).is_some_and(|it| match &it.view.kind {
             ViewKind::Score(it) => {
-                let numbers = it.style.numbers();
-                numbers.is_some_and(|numbers| numbers.contains(&score))
+                let numbers = it.style.numbers().into_iter().flatten();
+                numbers.take_while(|it| *it <= score).last() == Some(score)
             }
             _ => false,
         });
@@ -206,8 +209,9 @@ impl SceneState {
             return;
         }
         // As on the web, the attribute gets the number as text.
-        let attribute = AttributeValue::Text(score.to_string());
-        let option = Selection::new(None, &score.into(), Some(&attribute));
+        let attribute = AttributeValue::Text(ScoreStyle::text_of(score));
+        let value = lossy::with_whole_numbers(score.into());
+        let option = Selection::new(None, &value, Some(&attribute));
         self.edit_input(node, |input| match input {
             Input::Choice { selected, .. } => {
                 *selected = Some(option);
