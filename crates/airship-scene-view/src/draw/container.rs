@@ -277,6 +277,8 @@ impl SceneView {
                 self.draw_boxed(&item.view, slot, item.margin, least, window, cx)
             } else if keeps_words {
                 self.draw_down_to_words(&item.view, slot, item.margin, window, cx)
+            } else if matches!(slot.shrink, Shrink::DownTo(_)) && !style::has_margin(item.margin) {
+                self.draw_with_padding(&item.view, slot, window, cx)
             } else {
                 self.draw_item(&item.view, slot, item.margin, window, cx)
             };
@@ -441,19 +443,24 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> Option<Nest> {
         let child = self.draw_item(view, slot.within_wrapper(), margin, window, cx)?;
-        let cell = if slot.fits_content() {
-            style::one_cell().max_w_full()
-        } else {
-            StyleRefinement::default()
-                .grid()
-                .grid_cols(1)
-                .grid_rows(1)
-                .w_full()
-        };
+        let cell = filled_cell(slot);
         let margins = style::points(margin.top.max(0.) + margin.bottom.max(0.));
         let cell = cell.min_h_0().flex_grow(1.).flex_basis(px(least) + margins);
         let column = StyleRefinement::default().flex().flex_col().flex_wrap();
         Some(child.within(cell).within(slot.around(margin).apply(column)))
+    }
+
+    /// Draws an item of a column in a box without padding. In flexbox the padding of an item does
+    /// not count for how much of the missing room it gives way, but on the web it does here.
+    fn draw_with_padding(
+        &mut self,
+        view: &Arc<View>,
+        slot: Slot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Nest> {
+        let child = self.draw(view, slot.within_wrapper(), window, cx)?;
+        Some(Nest::new(child).within(slot.apply(filled_cell(slot))))
     }
 
     pub(super) fn draw_scroll(
@@ -523,6 +530,15 @@ impl SceneView {
 }
 
 /// Puts `margin` around a view that is drawn for the inside of `slot`.
+/// A box for one view, which is as wide and as high as the box.
+fn filled_cell(slot: Slot) -> StyleRefinement {
+    if slot.fits_content() {
+        return style::one_cell().max_w_full();
+    }
+    let cell = StyleRefinement::default().grid();
+    cell.grid_cols(1).grid_rows(1).w_full()
+}
+
 fn with_margin(child: AnyElement, slot: Slot, margin: Margin, is_rtl: bool) -> Nest {
     let layout = if slot.fits_content() {
         style::one_cell()

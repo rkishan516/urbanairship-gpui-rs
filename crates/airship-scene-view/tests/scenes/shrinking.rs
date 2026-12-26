@@ -416,3 +416,22 @@ fn a_text_that_has_no_room_left_shows_in_full(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// Each gives way by a part of its whole height, the padding of the buttons included, until the
+/// buttons are down to their padding. The Web SDK shows a text of 22 above buttons of 24.
+#[gpui::test]
+fn a_text_and_buttons_give_way_in_proportion_to_their_heights(cx: &mut TestAppContext) {
+    let mut high = |room: f64| {
+        let items = vec![
+            hugged(red(label(&rows(4)))),
+            hugged(button("up", json!({}))),
+            hugged(button("down", json!({}))),
+        ];
+        let column = sized(json!(300), json!(room), list("vertical", items));
+        let boxes = scene(cx, list("vertical", vec![column])).boxes("panel", RED);
+        boxes.iter().map(|it| it[3]).collect::<Vec<_>>()
+    };
+    assert_eq!(high(70.), [22.]);
+    // 148.8 has to become 100, of which the text is 67.2.
+    assert_eq!(high(100.), [45.]);
+}
