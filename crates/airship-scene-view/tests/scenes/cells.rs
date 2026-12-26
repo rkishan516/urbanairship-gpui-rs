@@ -668,3 +668,13 @@ fn a_part_of_a_squeezed_column_is_a_part_of_its_widest_item(cx: &mut TestAppCont
     let [red, _] = seen(cx, cell(json!("auto"), json!("auto"), row));
     assert_eq!([red[0][0], red[0][2]], [5., 10.]);
 }
+
+#[gpui::test]
+fn rows_without_room_still_make_a_label_wider(cx: &mut TestAppContext) {
+    let [high, low] = [json!("auto"), json!(16)].map(|height| {
+        let words = sized(json!("auto"), height, label("One\nTwo\nThree"));
+        let row = list("horizontal", vec![words, red(json!(10), json!(10))]);
+        seen(cx, cell(json!(300), json!("auto"), row))[0][0][0]
+    });
+    assert_eq!(high, low);
+}
