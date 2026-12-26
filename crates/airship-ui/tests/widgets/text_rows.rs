@@ -83,3 +83,75 @@ fn a_letter_wider_than_its_box_runs_out_at_the_end_of_its_row() {
     }
     cx.quit();
 }
+
+/// Where a drag over the first row ends, in characters, from left to right.
+#[test]
+fn a_drag_past_the_words_of_a_row_takes_the_blanks_at_which_it_wraps() {
+    let mut cx = directwrite();
+    for (text, is_rtl, width, wanted) in [
+        (
+            "big red apple pie one",
+            false,
+            196.,
+            &[
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+            ][..],
+        ),
+        (
+            "big red apple pie one",
+            true,
+            196.,
+            &[
+                17, 18, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+            ],
+        ),
+        (
+            "aaaa      bbbb",
+            false,
+            70.,
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        ),
+        (
+            "aaaa      bbbb",
+            true,
+            70.,
+            &[4, 5, 6, 7, 8, 9, 10, 0, 1, 2, 3, 4],
+        ),
+        (
+            "abc שלום שלום שלום",
+            false,
+            140.,
+            &[0, 1, 2, 3, 4, 8, 7, 6, 5, 4, 9, 8],
+        ),
+        (
+            "abc שלום שלום שלום",
+            true,
+            140.,
+            &[9, 8, 7, 6, 5, 4, 3, 1, 2, 0],
+        ),
+        (
+            "שלום שלום שלום",
+            false,
+            140.,
+            &[9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 10, 9],
+        ),
+        (
+            "שלום שלום שלום",
+            true,
+            140.,
+            &[10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+        ),
+        (
+            "שלום שלום abc",
+            false,
+            140.,
+            &[0, 8, 7, 6, 5, 4, 3, 2, 1, 9, 10],
+        ),
+    ] {
+        let drawn = draw(&mut cx, text, is_rtl, width);
+        let edges = over_row(0, |place| Some(drawn.place_at(place)?.edge));
+        let edges: Vec<_> = edges.iter().map(|at| text[..*at].chars().count()).collect();
+        assert_eq!(edges, wanted, "{text:?} {is_rtl}");
+    }
+    cx.quit();
+}

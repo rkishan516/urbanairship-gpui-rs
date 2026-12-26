@@ -8,7 +8,7 @@ use unicode_bidi::Level;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
-    bidi::{Character, Order, PieceKind, SOFT_HYPHEN, caret, show_hyphen},
+    bidi::{Character, Order, PieceKind, SOFT_HYPHEN, caret, continues, edge_of, show_hyphen},
     joined::is_in,
     line_break::{break_points, without_hanging_blanks},
     placement,
@@ -119,6 +119,13 @@ struct Segment {
     raise: Pixels,
 }
 
+/// Characters from left to right with the left and the right end of each.
+#[derive(Default)]
+struct Strip {
+    characters: Vec<Character>,
+    sides: Vec<(Pixels, Pixels)>,
+}
+
 struct Row {
     /// What it covers of the source, with the spaces at its end but without a line break.
     range: Range<usize>,
@@ -128,6 +135,8 @@ struct Row {
     width: Pixels,
     indent: Pixels,
     segments: Vec<Segment>,
+    /// The blanks at which it wraps, which a press beside the words finds.
+    blanks: Strip,
     /// What is drawn behind the words, from the top left of the row.
     marks: Vec<PaintQuad>,
 }
@@ -164,6 +173,36 @@ struct BrokenRow {
     width: Pixels,
     /// Whether it is the last row up to a line break.
     ends_line: bool,
+}
+
+impl Strip {
+    fn of(segments: &[Segment]) -> Self {
+        let mut strip = Self::default();
+        for segment in segments {
+            let Some(Range { start, end }) = segment.range else {
+                continue;
+            };
+            let text = &segment.line.text;
+            let mut add = |(ix, character): (usize, &str)| {
+                let next = ix + character.len();
+                let (a, b) = (segment.x_at(ix), segment.x_at(next));
+                strip.sides.push((a.min(b), a.max(b)));
+                // The hyphen has fewer bytes than the soft hyphen that it stands for.
+                let is_last = next == text.len();
+                strip.characters.push(Character {
+                    range: start + ix..if is_last { end } else { start + next },
+                    level: segment.level,
+                });
+            };
+            let in_text = text.grapheme_indices(true);
+            if segment.is_rtl {
+                in_text.rev().for_each(&mut add);
+            } else {
+                in_text.for_each(&mut add);
+            }
+        }
+        strip
+    }
 }
 
 impl Segment {
@@ -222,12 +261,15 @@ impl Flow {
         };
         let last = broken.len().saturating_sub(1);
         for (ix, row) in broken.into_iter().enumerate() {
-            let segments = if truncated && ix == last {
-                source.shape_truncated(row.range.clone(), width, window)
+            let (segments, blanks) = if truncated && ix == last {
+                let segments = source.shape_truncated(row.range.clone(), width, window);
+                (segments, Strip::default())
             } else {
-                source.shape(row.words.clone(), !row.ends_line, window)
+                let segments = source.shape(row.words.clone(), !row.ends_line, window);
+                let blanks = source.blanks_after(&row, width_of(&segments), window);
+                (segments, blanks)
             };
-            flow.push(source, row, segments, window);
+            flow.push(source, row, segments, blanks, window);
         }
         if let Some(height) = height {
             let above = ((height - flow.size.height) / 2.).max(px(0.));
@@ -236,7 +278,14 @@ impl Flow {
         flow
     }
 
-    fn push(&mut self, source: &Source, row: BrokenRow, segments: Vec<Segment>, window: &Window) {
+    fn push(
+        &mut self,
+        source: &Source,
+        row: BrokenRow,
+        segments: Vec<Segment>,
+        blanks: Strip,
+        window: &Window,
+    ) {
         let is_level = |it: &&Segment| it.raise == px(0.);
         let rooms = segments.iter().filter(is_level);
         let rooms = rooms.map(|it| (it.baseline, it.line_height - it.baseline));
@@ -261,6 +310,7 @@ impl Flow {
             width: shaped,
             indent: px(0.),
             segments,
+            blanks,
         });
         self.size.height += height;
         self.size.width = self.size.width.max(shaped).max(row.width);
@@ -348,40 +398,40 @@ impl Flow {
         }
         let x = position.x - row.indent;
         let is_in_row = position.y >= row.y && position.y < row.y + row.height;
-        let mut characters = Vec::new();
-        let mut sides = Vec::new();
-        for segment in &row.segments {
-            let Some(Range { start, end }) = segment.range else {
-                continue;
-            };
-            let text = &segment.line.text;
-            let mut add = |(ix, character): (usize, &str)| {
-                let next = ix + character.len();
-                let (a, b) = (segment.x_at(ix), segment.x_at(next));
-                sides.push((a.min(b), a.max(b)));
-                // The hyphen has fewer bytes than the soft hyphen that it stands for.
-                let is_last = next == text.len();
-                characters.push(Character {
-                    range: start + ix..if is_last { end } else { start + next },
-                    level: segment.level,
-                });
-            };
-            let in_text = text.grapheme_indices(true);
-            if segment.is_rtl {
-                in_text.rev().for_each(&mut add);
-            } else {
-                in_text.for_each(&mut add);
-            }
-        }
+        let words = Strip::of(&row.segments);
+        let (blanks_before, parts) = if self.is_rtl {
+            (row.blanks.sides.len(), [&row.blanks, &words])
+        } else {
+            (0, [&words, &row.blanks])
+        };
+        let sides: Vec<_> = parts.iter().flat_map(|it| &it.sides).collect();
+        let characters: Vec<_> = parts.iter().flat_map(|it| &it.characters).collect();
         // The first character that ends behind the pointer, which can be in the room before it.
-        let near = sides.iter().position(|(_, right)| x < *right);
+        let near = sides.iter().position(|it| x < it.1);
         let near = near.unwrap_or(sides.len().saturating_sub(1));
         let side = sides.get(near);
         let is_over = side.is_some_and(|(left, right)| is_in_row && x >= *left && x < *right);
         let is_right_half = side.is_some_and(|(left, right)| x - *left > *right - x);
-        let edge = near + usize::from(is_right_half);
+        let edge = characters.get(near).and_then(|character| {
+            let words = &words.characters;
+            let ix = near.checked_sub(blanks_before);
+            let Some(ix) = ix.filter(|ix| *ix < words.len()) else {
+                return Some(edge_of(character, is_right_half));
+            };
+            let beside = if is_right_half {
+                words.get(ix + 1)
+            } else {
+                ix.checked_sub(1).map(|ix| &words[ix])
+            };
+            let ends_words = beside.is_none_or(|it| it.level < character.level);
+            let blank = row.blanks.characters.first();
+            if ends_words && blank.is_some_and(|blank| continues(words, character, blank)) {
+                return Some(edge_of(character, is_right_half));
+            }
+            caret(words, ix + usize::from(is_right_half), self.is_rtl)
+        });
         let place = TextPlace {
-            edge: caret(&characters, edge, self.is_rtl).unwrap_or(row.range.start),
+            edge: edge.unwrap_or(row.range.start),
             under: is_over.then(|| characters[near].range.start),
         };
         Some(place)
@@ -558,6 +608,32 @@ impl Source {
             }
         }
         segments
+    }
+
+    /// The blanks at which a row wraps, beside words that are `width` wide.
+    fn blanks_after(&self, row: &BrokenRow, width: Pixels, window: &Window) -> Strip {
+        let range = row.words.end..row.range.end;
+        if range.is_empty() {
+            return Strip::default();
+        }
+        let level = self.order.level_at(range.start);
+        let segments = self.shape(range, false, window);
+        let room = width_of(&segments);
+        let mut strip = Strip::of(&segments);
+        if level.is_rtl() != self.order.is_rtl {
+            strip.characters.reverse();
+            strip.sides.reverse();
+            for (left, right) in &mut strip.sides {
+                (*left, *right) = (room - *right, room - *left);
+            }
+        }
+        let start = if self.order.is_rtl { -room } else { width };
+        for (left, right) in &mut strip.sides {
+            *left += start;
+            *right += start;
+        }
+        strip.characters.iter_mut().for_each(|it| it.level = level);
+        strip
     }
 
     /// Shapes the longest start of `range` that leaves room for an ellipsis.

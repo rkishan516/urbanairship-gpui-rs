@@ -58,6 +58,37 @@ fn a_drag_selects_the_text_between_its_ends(cx: &mut TestAppContext) {
     assert_eq!(select(&mut scene, (FIRST, 2), (FIRST, 5)), "rst");
 }
 
+/// The Web SDK shows a label with `white-space: pre-wrap`.
+#[gpui::test]
+fn a_drag_past_the_end_of_a_row_takes_the_blanks_at_which_it_wraps(cx: &mut TestAppContext) {
+    const PLAIN: &str = "big red apple pie one";
+    const SPACED: &str = "big  red    apple     pie";
+    const HYPHENATED: &str = "very extraor\u{ad}dinary good";
+    const BROKEN: &str = "line one\nline two";
+    let texts = [PLAIN, SPACED, HYPHENATED, BROKEN];
+    let labels = texts.map(|text| sized(json!(155), json!("auto"), label(text)));
+    let labels = json!({
+        "type": "linear_layout", "direction": "vertical", "items": labels,
+    });
+    let mut scene = Scene::settled(cx, full(labels));
+    let mut drag = |label, (column, row): (f32, f32)| {
+        let from = before(&mut scene, label, 0);
+        // A drag that begins inside a selection leaves it.
+        scene.click_times(from, 1, Modifiers::none());
+        scene.drag(from, point(px(LETTER * column), px(16.8 * row)));
+        scene.copied()
+    };
+    assert_eq!(drag(PLAIN, (25., 0.)), "big red apple pie ");
+    assert_eq!(drag(PLAIN, (17., 0.)), "big red apple pie");
+    assert_eq!(drag(PLAIN, (0., 1.)), "big red apple pie ");
+    assert_eq!(drag(PLAIN, (25., 1.)), PLAIN);
+    assert_eq!(drag(SPACED, (30., 0.)), "big  red    apple     ");
+    assert_eq!(drag(HYPHENATED, (25., 0.)), "very extraor\u{ad}");
+    assert_eq!(drag(HYPHENATED, (25., 1.)), HYPHENATED);
+    assert_eq!(drag(BROKEN, (25., 0.)), "line one");
+    assert_eq!(drag(BROKEN, (4., 1.)), "line one\nline");
+}
+
 #[gpui::test]
 fn a_label_button_adds_nothing_and_a_field_an_empty_line(cx: &mut TestAppContext) {
     let mut scene = Scene::settled(cx, words());
