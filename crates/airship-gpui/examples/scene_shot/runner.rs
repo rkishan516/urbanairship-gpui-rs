@@ -35,11 +35,11 @@ use crate::{
         Given, Opened, RUNNER, RunResult, Scale, SceneEventRecord, SentAtEnd, Shot, StepResult,
         without,
     },
-    scene_file::{SceneFile, Shape},
+    scene_file::{SceneFile, Shape, Told},
     sdk::{self, Session},
     shot,
     stage::{self, Content, Place, Stage},
-    tree::{self, Located, Node, TextStyle, Tree, UiaDump},
+    tree::{self, Located, Node, Tree, UiaDump},
     uia,
 };
 
@@ -60,10 +60,7 @@ pub struct Plan {
     args: Args,
     flow: Flow,
     subject: Subject,
-    /// What the scene file says about its labels, for the trees.
-    styles: Vec<TextStyle>,
-    /// What the dropdowns of the scene show while nothing is chosen.
-    placeholders: Vec<String>,
+    told: Told,
     pictures: Arc<Pictures>,
     helper: PathBuf,
 }
@@ -95,21 +92,15 @@ impl Plan {
                 .map_err(|error| format!("{}: {error}", file.display())),
             None => Ok(Flow::for_scene()),
         };
-        let (subject, styles, placeholders, flow) = match &args.source {
+        let (subject, told, flow) = match &args.source {
             Source::Scene(file) => {
                 let scene = read_scene(file)?;
-                let styles = scene.text_styles(dark);
-                let placeholders = scene.dropdown_placeholders();
+                let told = scene.told(dark);
                 let subject = Subject::Scene {
                     layout: Arc::new(scene.layout),
                     shape: scene.shape,
                 };
-                (
-                    subject,
-                    styles,
-                    placeholders,
-                    read_flow(ConfigUse::Ignored)?,
-                )
+                (subject, told, read_flow(ConfigUse::Ignored)?)
             }
             Source::Mock(mock) => {
                 let flow = read_flow(ConfigUse::Required)?;
@@ -118,14 +109,11 @@ impl Plan {
                     .as_ref()
                     .ok_or("--mock needs a flow with a config")?;
                 let subject = Subject::Mock(Box::new(sdk::config(settings, mock)?));
-                let (styles, placeholders) = match &args.styles_from {
-                    Some(file) => {
-                        let scene = read_scene(file)?;
-                        (scene.text_styles(dark), scene.dropdown_placeholders())
-                    }
-                    None => Default::default(),
+                let told = match &args.styles_from {
+                    Some(file) => read_scene(file)?.told(dark),
+                    None => Told::default(),
                 };
-                (subject, styles, placeholders, flow)
+                (subject, told, flow)
             }
         };
         let pictures = Arc::new(Pictures::read(&args.pictures)?);
@@ -139,8 +127,7 @@ impl Plan {
             args,
             flow,
             subject,
-            styles,
-            placeholders,
+            told,
             pictures,
             helper,
         })
@@ -649,7 +636,7 @@ impl Run {
         let dump = self.read_tree(cx).await?;
         let same_moment = dump.unreadable == 0 && self.in_window(cx, take)?? == picture;
         let page_font = self.plan.args.font.as_ref().map(|font| font.family.clone());
-        let mut styles = self.plan.styles.clone();
+        let mut styles = self.plan.told.styles.clone();
         self.in_window(cx, |window, _| {
             for style in &mut styles {
                 style.rows = shot::rows_of(style, page_font.as_deref(), window);
@@ -778,7 +765,8 @@ impl Run {
                 reader.as_mut().map_err(|error| error.clone())?.read()
             })
             .await?;
-        dump.tell_placeholders(&self.plan.placeholders);
+        dump.tell_placeholders(&self.plan.told.placeholders);
+        dump.tell_picture_buttons(&self.plan.told.picture_buttons);
         Ok(dump)
     }
 

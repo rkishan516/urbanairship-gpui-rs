@@ -226,6 +226,7 @@ fn parts_of(window: &Window) -> Vec<QuadPart> {
             } else {
                 line
             },
+            is_path: false,
             mask: rect(quad.content_mask.bounds),
             order,
         }
@@ -242,6 +243,7 @@ fn parts_of(window: &Window) -> Vec<QuadPart> {
             },
             radius: shape.radius.map(|radius| radius / scale),
             line: shape.line.unwrap_or(0.0) / scale,
+            is_path: true,
             mask: rect(paint.content_mask.bounds),
             order,
         })

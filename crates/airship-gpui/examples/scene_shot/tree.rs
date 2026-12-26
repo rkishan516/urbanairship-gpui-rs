@@ -47,6 +47,9 @@ pub struct UiaNode {
     /// What an empty field shows.
     #[serde(default)]
     pub placeholder: Option<String>,
+    /// Whether it is a button that paints nothing but the shapes of its picture.
+    #[serde(skip)]
+    pub is_picture_only: bool,
     pub toggle: Option<String>,
     pub selected: Option<bool>,
 }
@@ -62,6 +65,16 @@ impl UiaDump {
                     _ => node.name.clone().filter(|name| declared.contains(name)),
                 };
             }
+        }
+    }
+
+    /// Names the buttons that paint nothing but the shapes of their picture, which the scene file
+    /// knows.
+    pub fn tell_picture_buttons(&mut self, declared: &[String]) {
+        for node in &mut self.nodes {
+            let name = node.name.as_ref();
+            node.is_picture_only =
+                kind_of(node) == Kind::Button && name.is_some_and(|it| declared.contains(it));
         }
     }
 }
@@ -124,6 +137,17 @@ impl Rect {
             && is_room(self.y - other.y)
             && is_room(other.x + other.w - self.x - self.w)
             && is_room(other.y + other.h - self.y - self.h)
+    }
+
+    /// Whether it lies around the middle of `other` and is not much larger, as a shape with a scale
+    /// is in its control.
+    fn is_scaled_from(self, other: Self) -> bool {
+        const MOST: f64 = 1.5;
+        let ((x, y), (across, down)) = (self.center(), other.center());
+        (x - across).abs() <= 1.0
+            && (y - down).abs() <= 1.0
+            && self.w <= other.w * MOST
+            && self.h <= other.h * MOST
     }
 
     /// Whether it lies around `other`, with something between the two on every side.
@@ -206,6 +230,8 @@ pub struct Located {
     pub value: Option<String>,
     /// Whether it is on, spelled as `aria-checked` is.
     pub checked: Option<&'static str>,
+    /// Whether it is a button that paints nothing but the shapes of its picture.
+    pub is_picture_only: bool,
 }
 
 /// The radius of each corner: top left, top right, bottom right, bottom left.
@@ -232,6 +258,8 @@ pub struct QuadPart {
     pub radius: Corners,
     /// How wide the border is where it is widest. 0 when none can be seen.
     pub line: f64,
+    /// Whether it lies between two pixels, so that it was painted as a path.
+    pub is_path: bool,
     /// Where it may paint.
     pub mask: Rect,
     pub order: u32,
@@ -246,6 +274,8 @@ pub struct PaintedQuad {
     pub background: Option<[u8; 4]>,
     pub radius: Corners,
     pub bordered: bool,
+    /// Whether some of it was painted as a path.
+    pub is_path: bool,
     /// Of two things that overlap, the one with the larger order was painted later. Of the same
     /// order, GPUI paints the rectangles before the letters and pictures.
     pub order: u32,
@@ -278,6 +308,7 @@ impl PaintedQuad {
                     background: part.background,
                     radius: part.radius,
                     line: part.line,
+                    is_path: part.is_path,
                     order: part.order,
                     shown: vec![shown],
                 }),
@@ -297,33 +328,37 @@ impl PaintedQuad {
                 .any(|(rect, radius)| *rect == quad.rect && is_as_round(*radius, quad.radius))
         };
         let mut painted: Vec<Self> = Vec::new();
-        for it in gathered {
-            if is_box(&it) {
+        for (index, it) in gathered.iter().enumerate() {
+            if is_box(it) {
                 painted.push(Self {
                     rect: it.rect,
                     background: it.background,
                     radius: it.radius,
                     bordered: it.line > 0.0,
+                    is_path: it.is_path,
                     order: it.order,
                 });
                 continue;
             }
+            let is_of_a_ring = index > 0 && gathered[index - 1].is_outer_line_of(it);
             let around = painted.iter_mut().rev().find(|quad| {
                 let is_at_border = quad.rect == it.rect
                     && (is_as_round(it.radius, quad.radius) || !has_own_border(quad));
-                !quad.bordered && (is_at_border || it.runs_along_edge_of(quad))
+                !quad.bordered && (is_at_border || !is_of_a_ring && it.runs_along_edge_of(quad))
             });
             match around {
                 Some(quad) => {
                     quad.rect = it.rect;
                     quad.radius = rounder(quad.radius, it.radius);
                     quad.bordered = true;
+                    quad.is_path |= it.is_path;
                 }
                 None => painted.push(Self {
                     rect: it.rect,
                     background: None,
                     radius: it.radius,
                     bordered: true,
+                    is_path: it.is_path,
                     order: it.order,
                 }),
             }
@@ -338,6 +373,7 @@ struct Gathered {
     background: Option<[u8; 4]>,
     radius: Corners,
     line: f64,
+    is_path: bool,
     order: u32,
     /// Where each part painted.
     shown: Vec<Rect>,
@@ -348,8 +384,21 @@ impl Gathered {
         self.background.is_none_or(|[.., alpha]| alpha > 0)
     }
 
-    /// Whether the edge of a box is the middle of this line, as in an SVG. A line of a focus ring
-    /// can lie at the same place, but it has corners of its own.
+    /// Whether these are the two lines of a focus ring: the same line twice, the outer one first
+    /// and one pixel larger.
+    fn is_outer_line_of(&self, inner: &Self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() < 0.1;
+        !self.is_filled()
+            && self.line > 0.0
+            && near(self.line, inner.line)
+            && is_as_round(self.radius, inner.radius)
+            && near(inner.rect.x - self.rect.x, 1.0)
+            && near(inner.rect.y - self.rect.y, 1.0)
+            && near(self.rect.w - inner.rect.w, 2.0)
+            && near(self.rect.h - inner.rect.h, 2.0)
+    }
+
+    /// Whether the edge of a box is the middle of this line, as in an SVG.
     fn runs_along_edge_of(&self, PaintedQuad { rect, radius, .. }: &PaintedQuad) -> bool {
         let half = self.width_of_line() / 2.0;
         let near = |a: f64, b: f64| (a - b).abs() < 0.1;
@@ -750,6 +799,7 @@ pub fn locate(dump: &UiaDump, viewport: Viewport) -> Result<Vec<Located>, String
             enabled: node.enabled,
             value: held(node),
             checked: checked(node),
+            is_picture_only: node.is_picture_only,
         });
     }
     Ok(located)
@@ -1055,6 +1105,14 @@ impl Tree {
             quad.rect.is_about(rect) && !is_ring
         };
 
+        // A control without other nodes in it is a drawing. One that holds some is made of a layout,
+        // and its shapes are nodes as in any layout.
+        let is_drawing = |node: &Located| {
+            let is_drawn = matches!(node.kind, Kind::Checkbox | Kind::Radio | Kind::Toggle);
+            (is_drawn || node.is_picture_only)
+                && !located.iter().any(|it| is_part_of(&it.path, &node.path))
+        };
+
         // The place in the order of painting, then the node.
         let mut placed: Vec<(usize, Node)> = Vec::new();
         let mut place = 0;
@@ -1070,10 +1128,18 @@ impl Tree {
             }
             let quad = node
                 .rect
-                .filter(|_| !is_picture)
+                .filter(|_| !is_picture && !node.is_picture_only)
                 .and_then(|rect| {
-                    (0..quads.len())
-                        .find(|&index| !taken[index] && is_box_of(&quads[index], node.kind, rect))
+                    let is_free =
+                        |&index: &usize| !taken[index] && is_box_of(&quads[index], node.kind, rect);
+                    // The box around a drawing can be as large as the drawing.
+                    let is_shape = |index: &usize| {
+                        let quad = &quads[*index];
+                        is_drawing(node) && quad.is_path && quad.background.is_some()
+                    };
+                    let mut free = (0..quads.len()).filter(is_free);
+                    let first = free.clone().find(is_shape);
+                    first.or_else(|| free.next())
                 })
                 .or_else(|| box_around(node, &taken));
             if let Some(quad) = quad {
@@ -1208,22 +1274,32 @@ impl Tree {
                 },
             ));
         }
-        // A shape smaller than its control is no more a node than the mark on it. A control that
-        // holds other nodes is made of a layout, and its shapes are nodes as in any layout.
-        let is_in_control = |rect: Rect| {
-            located
-                .iter()
-                .filter(|node| matches!(node.kind, Kind::Checkbox | Kind::Radio | Kind::Toggle))
-                .filter(|node| !located.iter().any(|it| is_part_of(&it.path, &node.path)))
-                .filter_map(|node| node.rect)
-                .any(|control| {
-                    !rect.is_about(control)
-                        && rect.common(control).is_some_and(|it| it.is_about(rect))
-                })
-        };
+        // The shapes of a drawing are no more nodes than the mark on it. They are inside of it or lie
+        // around its middle.
+        let mut is_of_drawing = vec![false; quads.len()];
+        for node in located.iter().filter(|node| is_drawing(node)) {
+            let Some(rect) = node.rect else { continue };
+            let mut is_found = false;
+            for (index, quad) in quads.iter().enumerate() {
+                let is_inside = !quad.rect.is_about(rect)
+                    && quad
+                        .rect
+                        .common(rect)
+                        .is_some_and(|it| it.is_about(quad.rect));
+                if is_inside || quad.is_path && quad.rect.is_scaled_from(rect) {
+                    is_of_drawing[index] = true;
+                    is_found = true;
+                }
+            }
+            // A shape on whole pixels is as large as the button, and lies on the boxes that are.
+            if node.is_picture_only && !is_found {
+                let shape = quads.iter().rposition(|quad| quad.rect.is_about(rect));
+                shape.into_iter().for_each(|it| is_of_drawing[it] = true);
+            }
+        }
         for (index, quad) in quads.iter().enumerate() {
             let is_seen = quad.bordered || quad.background.is_none_or(|[.., alpha]| alpha > 0);
-            if taken[index] || is_thumb[index] || !is_seen || is_in_control(quad.rect) {
+            if taken[index] || is_thumb[index] || !is_seen || is_of_drawing[index] {
                 continue;
             }
             let is_track = is_thumb.get(index + 1) == Some(&true);
@@ -1369,6 +1445,7 @@ mod tests {
             background: Some(background),
             radius: [radius; 4],
             bordered: false,
+            is_path: false,
             order: 0,
         }
     }
@@ -1382,6 +1459,7 @@ mod tests {
             background: Some(background),
             radius: [radius; 4],
             line: 0.,
+            is_path: false,
             mask: rect_of(mask),
             order: 0,
         }
@@ -2031,6 +2109,76 @@ mod tests {
         );
     }
 
+    /// The paths that are only of what was painted.
+    fn loose(tree: &Value) -> Vec<&str> {
+        let nodes = tree["nodes"].as_array().unwrap().iter();
+        nodes
+            .filter_map(|node| node["path"].as_str())
+            .filter(|path| path.starts_with('q'))
+            .collect()
+    }
+
+    /// Lines and scaled shapes are as large as the control or larger.
+    #[test]
+    fn a_shape_around_the_middle_of_a_control_is_part_of_it() {
+        const GREEN: [u8; 4] = [0x22, 0xaa, 0x66, 255];
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        dump.nodes
+            .push(node(1, "CheckBox", "Evenings", [2512., 1096., 28., 28.]));
+        let path = |by: f64, color: [u8; 4]| PaintedQuad {
+            is_path: true,
+            ..quad(
+                [48. - by, 276. - by, 28. + 2. * by, 28. + 2. * by],
+                color,
+                4.,
+            )
+        };
+        let line = PaintedQuad {
+            background: None,
+            bordered: true,
+            ..path(2.8, GREEN)
+        };
+        let card = quad([48., 276., 28., 28.], [255; 4], 0.);
+        let tree = build(&dump, &[card, path(0., GREEN), line], &[]);
+
+        assert_eq!(by_path(&tree, "1")["background"], "#22aa66ff");
+        assert_eq!(loose(&tree), ["q0"], "only the card is a node");
+
+        let tree = build(&dump, &[path(10., GREEN)], &[]);
+        assert_eq!(loose(&tree), ["q0"], "it is much larger than the control");
+    }
+
+    #[test]
+    fn a_button_that_is_only_a_picture_has_no_box() {
+        const AT: [f64; 4] = [48., 276., 28., 28.];
+        const GREEN: [u8; 4] = [0x22, 0xaa, 0x66, 255];
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        dump.nodes
+            .push(node(1, "Button", "Like", [2512., 1096., 28., 28.]));
+        let card = quad(AT, [255; 4], 0.);
+        let shape = quad(AT, GREEN, 4.);
+        let path = PaintedQuad {
+            is_path: true,
+            ..shape.clone()
+        };
+        assert_eq!(
+            by_path(&build(&dump, &[path.clone()], &[]), "1")["background"],
+            "#22aa66ff",
+            "nothing says that it is a picture"
+        );
+
+        dump.tell_picture_buttons(&["Like".into()]);
+        for shape in [shape, path] {
+            let tree = build(&dump, &[card.clone(), shape], &[]);
+
+            assert_eq!(by_path(&tree, "1")["background"], Value::Null);
+            assert_eq!(by_path(&tree, "1")["radius"], Value::Null);
+            assert_eq!(loose(&tree), ["q0"], "only the card is a node");
+        }
+    }
+
     #[test]
     fn a_shape_in_a_control_made_of_a_layout_is_a_node() {
         let mut dump = modal();
@@ -2611,6 +2759,28 @@ mod tests {
         for line in [further_out, of_a_focus_ring] {
             assert_eq!(PaintedQuad::from_parts(&[fill.clone(), line]).len(), 2);
         }
+    }
+
+    /// The ring lies 1 px outside of the button, so the middle of its inner line is on the edge.
+    #[test]
+    fn a_focus_ring_around_a_button_without_a_border_is_not_its_border() {
+        const BLUE: [u8; 4] = [24, 80, 192, 255];
+        let fill = part([110., 220., 100., 30.], BLUE, 6., WHOLE);
+        let line = |by: f64| QuadPart {
+            line: 2.,
+            ..part(
+                [110. - by, 220. - by, 100. + 2. * by, 30. + 2. * by],
+                [0; 4],
+                7.,
+                WHOLE,
+            )
+        };
+        let painted = PaintedQuad::from_parts(&[fill.clone(), line(2.), line(1.)]);
+        assert_eq!(painted[0], quad([110., 220., 100., 30.], BLUE, 6.));
+        assert_eq!(painted.len(), 3);
+
+        let painted = PaintedQuad::from_parts(&[fill, line(1.)]);
+        assert_eq!(painted.len(), 1, "a single line there is a border");
     }
 
     #[test]

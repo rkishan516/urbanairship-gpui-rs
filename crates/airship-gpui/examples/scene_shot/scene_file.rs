@@ -3,7 +3,7 @@
 use airship_gpui::layout::{
     environment::Environment,
     legacy::DisplayContent,
-    model::{self, AirshipLayout, ViewKind},
+    model::{self, AirshipLayout, ButtonContent, StackItem, ViewKind},
 };
 use serde_json::{Value, json};
 
@@ -17,6 +17,16 @@ pub struct SceneFile {
 
 /// How the file holds its scene. The first two are the shapes of the shared format. The other
 /// two are files that the layout tests keep, and that are drawn all the same.
+/// What a scene file says for the trees.
+#[derive(Default)]
+pub struct Told {
+    pub styles: Vec<TextStyle>,
+    /// What the dropdowns show while nothing is chosen.
+    pub placeholders: Vec<String>,
+    /// The names of the buttons that paint nothing but the shapes of their picture.
+    pub picture_buttons: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     /// `{"display_type": .., "display": ..}`
@@ -90,6 +100,36 @@ impl SceneFile {
             }
         });
         texts
+    }
+
+    /// What the file says that neither the picture nor the accessibility tree tells.
+    pub fn told(&self, dark: bool) -> Told {
+        Told {
+            styles: self.text_styles(dark),
+            placeholders: self.dropdown_placeholders(),
+            picture_buttons: self.picture_buttons(),
+        }
+    }
+
+    /// The names of the buttons that are only a stack with shapes, without a box of their own.
+    fn picture_buttons(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        self.layout.view.walk(&mut |view| {
+            let ViewKind::Button(button) = &view.kind else {
+                return;
+            };
+            let ButtonContent::Stack { items, .. } = &button.content else {
+                return;
+            };
+            let common = &view.common;
+            let has_box = common.border.is_some() || common.background_color.is_some();
+            if !has_box && items.iter().any(|it| matches!(it, StackItem::Shape { .. })) {
+                let localized = common.localized_content_description.as_ref();
+                let plain = common.content_description.as_ref();
+                names.extend(plain.or(localized.map(|it| &it.fallback)).cloned());
+            }
+        });
+        names
     }
 
     /// The style of each label, in the order of the file: what the file declares, and where it
@@ -233,6 +273,49 @@ mod tests {
         let file = SceneFile::parse(&layout).unwrap();
 
         assert_eq!(file.dropdown_placeholders(), ["Pick a pier", ""]);
+    }
+
+    #[test]
+    fn a_button_of_shapes_without_a_box_is_listed_as_a_picture() {
+        let button = |name: &str, more: &str, item: &str| {
+            format!(
+                r##"{{"size": {{"width": 40, "height": 40}}, "view": {{
+                    "type": "stack_image_button", "identifier": "b", "button_click": [], {more}
+                    {name}, "items": [{item}]}}}}"##
+            )
+        };
+        let shape = r##"{"type": "shape", "shape": {"type": "rectangle", "scale": 1,
+            "color": {"default": {"hex": "#22AA66"}}}}"##;
+        let icon = r##"{"type": "icon", "icon": {"type": "icon", "icon": "close", "scale": 1,
+            "color": {"default": {"hex": "#22AA66"}}}}"##;
+        let border = r##""border": {"radius": 4, "stroke_width": 1,
+            "stroke_color": {"default": {"hex": "#22AA66"}}},"##;
+        let ground = r##""background_color": {"default": {"hex": "#22AA66"}},"##;
+        let named = |name: &str| format!(r#""content_description": "{name}""#);
+        let items = [
+            button(&named("plain"), "", shape),
+            button(
+                r#""localized_content_description": {"fallback": "localized"}"#,
+                "",
+                shape,
+            ),
+            button(&named("icon"), "", icon),
+            button(&named("border"), border, shape),
+            button(&named("ground"), ground, shape),
+        ]
+        .join(",");
+        let layout = format!(
+            r#"{{"presentation": {{"type": "modal", "default_placement": {{"size": {{"width": "80%", "height": "60%"}}}}}},
+            "view": {{"type": "linear_layout", "direction": "vertical", "items": [{items}]}}}}"#
+        );
+        let file = SceneFile::parse(&layout).unwrap();
+        let mut buttons = 0;
+        file.layout
+            .view
+            .walk(&mut |view| buttons += usize::from(matches!(view.kind, ViewKind::Button(_))));
+
+        assert_eq!(buttons, 5);
+        assert_eq!(file.picture_buttons(), ["plain", "localized"]);
     }
 
     #[test]
