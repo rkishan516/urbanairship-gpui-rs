@@ -724,7 +724,7 @@ fn the_fill_of_an_indicator_ends_at_its_border_and_its_shadow_is_around_it(
         "background_color": faint("#0000FF"),
         "border": { "stroke_width": 8, "stroke_color": faint("#FF0000"), "radius": 10 },
         "shadow": { "selectors": [{ "shadow": { "box_shadow": {
-            "color": hex("#000000"), "radius": 4, "blur_radius": 0, "offset_x": 0, "offset_y": 0,
+            "color": hex("#000000"), "radius": 4, "blur_radius": 2, "offset_x": 0, "offset_y": 0,
         } } }] },
     });
     let mut scene = Scene::settled(cx, over(three(), [json!(200), json!(40)], dots(look)));
