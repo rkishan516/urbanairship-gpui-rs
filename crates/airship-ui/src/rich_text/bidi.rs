@@ -3,7 +3,7 @@ use std::ops::Range;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::line_break::without_hanging_blanks;
+use super::line_break::{hangs, without_hanging_blanks};
 
 pub(super) const SOFT_HYPHEN: char = '\u{ad}';
 
@@ -60,7 +60,12 @@ impl Order {
             return vec![Piece { range, kind, level }];
         };
         let base = base_of(self.is_rtl);
-        let words_end = range.start + without_hanging_blanks(&text[range.clone()]).len();
+        let mut words = without_hanging_blanks(&text[range.clone()]);
+        if words.len() < range.len() || text[range.end..].starts_with(hangs) {
+            // The other blanks in front of those are at the end of the paragraph too.
+            words = words.trim_end_matches(|it| bidi_class(it) == BidiClass::WS);
+        }
+        let words_end = range.start + words.len();
         let mut runs: Vec<(Range<usize>, Level)> = Vec::new();
         for (ix, character) in text[range.clone()].char_indices() {
             let at = range.start + ix;
@@ -346,5 +351,27 @@ mod tests {
     fn blanks_at_the_end_of_a_row_are_at_the_end_of_its_paragraph() {
         assert_eq!(shown("one two  ", true), " / /one two");
         assert_eq!(shown("שלום  ", false), "שלום/  ");
+    }
+
+    /// The first row of a text that goes on after the blank, with that blank left out.
+    #[test]
+    fn wide_blanks_before_the_blank_of_a_wrap_are_at_the_end_of_its_paragraph() {
+        for (row, next, is_rtl, wanted) in [
+            ("one\u{2003}", " two", true, "\u{2003}/one"),
+            ("one\u{a0}\u{2003}", " two", true, "\u{2003}/one\u{a0}"),
+            ("one.\u{2003}", " two", true, "\u{2003}/one."),
+            ("שלום\u{2003}", "\u{3000}עולם", false, "שלום/\u{2003}"),
+            // A blank that does not hang and one that is the last of its row stay with the words.
+            ("one\u{a0}", " two", true, "one\u{a0}"),
+            ("one\u{2003}\u{a0}", " two", true, "one\u{2003}\u{a0}"),
+            ("one\u{2003}\u{200b}", " two", true, "one\u{2003}\u{200b}"),
+            ("one\u{2003}", "two", true, "one\u{2003}"),
+        ] {
+            let text = [row, next].concat();
+            let order = Order::of(&text, is_rtl);
+            let pieces = order.pieces(&text, 0..row.len(), &[]);
+            let pieces = pieces.iter().map(|it| &text[it.range.clone()]);
+            assert_eq!(pieces.collect::<Vec<_>>().join("/"), wanted, "{text:?}");
+        }
     }
 }

@@ -14,10 +14,15 @@ static SEGMENTER: LazyLock<LineSegmenterBorrowed<'static>> = LazyLock::new(|| {
     LineSegmenter::new_dictionary(options)
 });
 
-/// `text` without the blanks that take no room at the end of a row. A no-break space and the blanks
-/// of a fixed width, such as an em space, do take room in a browser.
+/// `text` without the blanks that take no room at the end of a row.
 pub(crate) fn without_hanging_blanks(text: &str) -> &str {
-    text.trim_end_matches([' ', '\t', '\u{3000}', '\r', '\u{c}'])
+    text.trim_end_matches(hangs)
+}
+
+/// Whether a blank takes no room at the end of a row. A no-break space and the blanks of a fixed
+/// width, such as an em space, do take room in a browser.
+pub(super) fn hangs(it: char) -> bool {
+    matches!(it, ' ' | '\t' | '\u{3000}' | '\r' | '\u{c}')
 }
 
 /// The offsets inside `line` where a new row may start in Chromium. That has rules of its own
