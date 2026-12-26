@@ -1,12 +1,14 @@
-use std::{ops::Range, sync::Arc};
+use std::{cell::OnceCell, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Bounds, DecorationRun, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedRun,
-    SharedString, Size, TextAlign, TextRun, Window, WrapBoundary, WrappedLine, WrappedLineLayout,
-    point, px, size,
+    App, Bounds, DecorationRun, Font, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedLine,
+    ShapedRun, SharedString, Size, TextAlign, TextRun, Window, WrapBoundary, WrappedLine,
+    WrappedLineLayout, point, px, size,
 };
+use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::cells::{Cells, Glyph, base_of, is_left_to_right, is_right_to_left};
 use crate::rich_text::{break_points, is_in, joined, spaced, without_hanging_blanks};
 
 /// How much of what a field shows a page key moves past.
@@ -22,9 +24,6 @@ pub(super) enum Leap {
     Page,
 }
 
-/// The mark drawn for a selected line break.
-const NEWLINE_WIDTH: Pixels = px(6.);
-
 struct Row {
     line: usize,
     /// Which hard line of the text it belongs to.
@@ -38,67 +37,237 @@ struct Row {
     indent: Pixels,
     /// The line continues on the next row.
     wraps: bool,
+    cells: OnceCell<Cells>,
 }
 
+/// Where the caret is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Place {
+    pub(super) offset: usize,
+    /// Where a line wraps, the end of a row is the same offset as the start of the next one.
+    pub(super) at_row_end: bool,
+}
+
+impl From<usize> for Place {
+    fn from(offset: usize) -> Self {
+        let at_row_end = false;
+        Self { offset, at_row_end }
+    }
+}
+
+/// The fonts that there are. GPUI shapes a line anew once an app has added some.
+#[derive(Clone)]
+pub(super) struct Fonts(ShapedLine);
+
+impl Fonts {
+    pub(super) fn now(font: &Font, font_size: Pixels, window: &Window) -> Self {
+        let run = TextRun {
+            len: 1,
+            font: font.clone(),
+            ..TextRun::default()
+        };
+        let system = window.text_system();
+        Self(system.shape_line("x".into(), font_size, &[run], None))
+    }
+}
+
+impl PartialEq for Fonts {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Clone, PartialEq)]
 pub(super) struct TextShape {
     pub(super) text: SharedString,
     pub(super) runs: Vec<TextRun>,
+    pub(super) fonts: Fonts,
     pub(super) font_size: Pixels,
     pub(super) line_height: Pixels,
     /// How far below the top of a row the letters stand.
     pub(super) baseline: Pixels,
     pub(super) letter_spacing: Pixels,
+    /// How wide a blank is, and with it the mark for a selected end of a row.
+    pub(super) blank: Pixels,
+    pub(super) align: TextAlign,
+    pub(super) is_rtl: bool,
+}
+
+/// Marks that DirectWrite takes for a letter of either direction and does not draw.
+const LEFT_TO_RIGHT: char = '\u{200e}';
+const RIGHT_TO_LEFT: char = '\u{200f}';
+/// Everything after it stands in a text from right to left.
+const FROM_RIGHT_TO_LEFT: char = '\u{202b}';
+
+fn mark(is_rtl: bool) -> char {
+    if is_rtl { RIGHT_TO_LEFT } else { LEFT_TO_RIGHT }
 }
 
 impl TextShape {
-    /// Breaks a line in which some text runs from right to left into rows, each a line of its own.
+    /// Breaks a line that does not run from left to right only into rows, each a line of its own.
     /// GPUI breaks a line from left to right on the screen, so such text would end on the first
     /// row and start on the last.
-    fn parts(&self, line: WrappedLine, width: Pixels, window: &Window) -> Vec<WrappedLine> {
+    fn parts(
+        &self,
+        line: WrappedLine,
+        levels: &[Level],
+        width: Option<Pixels>,
+        held: &mut Vec<Arc<WrappedLineLayout>>,
+        window: &Window,
+    ) -> Vec<WrappedLine> {
         let edges = edges(&line.unwrapped_layout);
         let x = |at| {
             let after = edges.partition_point(|(index, _)| *index < at);
             after.checked_sub(1).map_or(px(0.), |ix| edges[ix].1)
         };
-        let mut starts = row_starts(&line.text, x, width);
+        let mut starts = width.map_or(Vec::new(), |width| row_starts(&line.text, x, width));
         starts.insert(0, 0);
         let ends = starts.iter().skip(1).copied().chain([line.len()]);
         let shape_part = |(start, end): (usize, usize)| {
+            let (before, after) = self.marks(&line.text, levels, start..end);
+            let row = &line.text[start..end];
+            let words = row.trim_end().len();
+            let text = [&before, &row[..words], &after, &row[words..]].concat();
+            let text = if self.is_rtl { text + "\u{200f}" } else { text };
             let run = TextRun {
-                len: end - start,
+                len: text.len(),
                 ..self.runs[0].clone()
             };
-            let text = SharedString::from(line.text[start..end].to_owned());
-            let shaped = window
-                .text_system()
-                .shape_text(text, self.font_size, &[run], None, None);
+            let shaped =
+                window
+                    .text_system()
+                    .shape_text(text.into(), self.font_size, &[run], None, None);
             let mut part = shaped.ok()?.pop()?;
+            let marks = (before.len(), before.len() + words, after.len());
+            let mut layout = without_marks(&part.unwrapped_layout, marks, row.len());
             if self.letter_spacing != px(0.) {
-                space(&mut part, self.letter_spacing, None);
+                layout = spaced(&layout, row, self.letter_spacing);
             }
+            let layout = Arc::new(WrappedLineLayout {
+                unwrapped_layout: Arc::new(layout),
+                wrap_boundaries: Default::default(),
+                wrap_width: None,
+            });
+            held.push(std::mem::replace(&mut *part, layout));
             Some(part)
         };
         let ranges = starts.iter().copied().zip(ends);
         let parts: Option<Vec<_>> = ranges.map(shape_part).collect();
         parts.unwrap_or_else(|| vec![line])
     }
+
+    /// What to put before a row and after its last word, so that it looks as it does inside of its
+    /// line. GPUI has the system lay out every text as one from left to right.
+    fn marks(&self, line: &str, levels: &[Level], row: Range<usize>) -> (String, String) {
+        let mut before = String::new();
+        if self.is_rtl {
+            before.push(FROM_RIGHT_TO_LEFT);
+        }
+        let is_letter = |it: &char| is_right_to_left(*it) || is_left_to_right(*it);
+        let last = line[..row.start].chars().rev().find(is_letter);
+        if let Some(letter) = last {
+            before.push(mark(is_right_to_left(letter)));
+        }
+        let words = line[row.clone()].trim_end().len();
+        let last = words.checked_sub(1).map(|ix| levels[row.start + ix]);
+        let after = last.map(|level| mark(level.is_rtl()).to_string());
+        (before, after.unwrap_or_default())
+    }
+}
+
+/// The layout of a row that was laid out with marks, whose lengths before and after the words are
+/// the first and the last of `marks`. The words end between them.
+fn without_marks(
+    layout: &LineLayout,
+    (before, words_end, after): (usize, usize, usize),
+    len: usize,
+) -> LineLayout {
+    let place = |index: usize| {
+        let index = match index {
+            _ if index >= words_end + after => index - after,
+            _ if index >= words_end => return None,
+            _ => index,
+        };
+        let index = index.checked_sub(before)?;
+        (index < len).then_some(index)
+    };
+    let runs = layout.runs.iter().map(|run| {
+        let glyphs = run.glyphs.iter().filter_map(|glyph| {
+            Some(ShapedGlyph {
+                index: place(glyph.index)?,
+                ..glyph.clone()
+            })
+        });
+        ShapedRun {
+            font_id: run.font_id,
+            glyphs: glyphs.collect(),
+        }
+    });
+    LineLayout {
+        font_size: layout.font_size,
+        width: layout.width,
+        ascent: layout.ascent,
+        descent: layout.descent,
+        runs: runs.collect(),
+        len,
+    }
+}
+
+/// A line of the text, or a row of one that does not run from left to right only.
+struct Line {
+    start: usize,
+    part: WrappedLine,
+    /// The direction of each byte, unless all run from left to right.
+    levels: Option<Box<[Level]>>,
+}
+
+/// The layouts of the last texts, widths and looks. One frame asks for the same several times, and
+/// most frames for the same as the one before.
+#[derive(Default)]
+pub(super) struct Layouts(Vec<(Wanted, Rc<TextLayout>)>);
+
+/// A text, the width for it and whether it wraps there.
+type Wanted = (TextShape, Option<Pixels>, bool);
+
+impl Layouts {
+    /// A frame needs the text and its hint, each with a scroll bar and without.
+    const MOST: usize = 4;
+
+    pub(super) fn get(&mut self, wanted: Wanted, window: &Window) -> Rc<TextLayout> {
+        let known = self.0.iter().position(|(it, _)| *it == wanted);
+        let entry = known.map(|ix| self.0.remove(ix)).unwrap_or_else(|| {
+            let (shape, width, wraps) = &wanted;
+            let layout = Rc::new(TextLayout::new(shape, *width, *wraps, window));
+            self.0.truncate(Self::MOST - 1);
+            (wanted, layout)
+        });
+        let layout = entry.1.clone();
+        self.0.insert(0, entry);
+        layout
+    }
 }
 
 /// Shaped text split into visual rows. Positions are relative to the top left of the text.
 pub(super) struct TextLayout {
     pub(super) text: SharedString,
-    lines: Vec<(usize, WrappedLine)>,
+    lines: Vec<Line>,
     rows: Vec<Row>,
     /// The colours and lines of the whole text.
     decorations: Vec<DecorationRun>,
+    /// GPUI shapes a line again if nobody holds what it made of it before.
+    _held: Vec<Arc<WrappedLineLayout>>,
     font_size: Pixels,
     line_height: Pixels,
     baseline: Pixels,
     is_wrapped: bool,
+    blank: Pixels,
+    is_rtl: bool,
 }
 
 impl TextLayout {
-    pub(super) fn new(shape: &TextShape, wrap_width: Option<Pixels>, window: &Window) -> Self {
+    /// Lays the text out in `width`, or without an end if there is none.
+    fn new(shape: &TextShape, width: Option<Pixels>, wraps: bool, window: &Window) -> Self {
+        let wrap_width = width.filter(|_| wraps);
         let is_spaced = shape.letter_spacing != px(0.);
         let shaped = window
             .text_system()
@@ -112,16 +281,22 @@ impl TextLayout {
             .unwrap_or_default();
         let mut lines = Vec::with_capacity(shaped.len());
         let mut rows = Vec::with_capacity(shaped.len());
+        let mut held = Vec::with_capacity(shaped.len());
         let mut start = 0;
         for (paragraph, mut line) in shaped.into_iter().enumerate() {
             let next = start + line.len() + 1;
-            let split_at = wrap_width.filter(|_| runs_backward(&line.unwrapped_layout));
+            held.push(Arc::clone(&line));
+            let is_simple = !shape.is_rtl && !line.text.chars().any(is_right_to_left);
+            let levels = (!is_simple && !line.text.is_empty()).then(|| {
+                let base = Some(base_of(shape.is_rtl));
+                BidiInfo::new(&line.text, base).levels
+            });
             if is_spaced {
-                let wrap_width = wrap_width.filter(|_| split_at.is_none());
+                let wrap_width = wrap_width.filter(|_| levels.is_none());
                 space(&mut line, shape.letter_spacing, wrap_width);
             }
-            let parts = match split_at {
-                Some(width) => shape.parts(line, width, window),
+            let parts = match &levels {
+                Some(levels) => shape.parts(line, levels, wrap_width, &mut held, window),
                 None => vec![line],
             };
             let last = parts.len() - 1;
@@ -131,7 +306,15 @@ impl TextLayout {
                     row.wraps = ix < last;
                 }
                 let end = start + part.len();
-                lines.push((start, part));
+                let levels = levels.as_ref().map(|levels| {
+                    let first = start - (next - 1 - levels.len());
+                    levels[first..first + part.len()].into()
+                });
+                lines.push(Line {
+                    start,
+                    part,
+                    levels,
+                });
                 start = end;
             }
             start = next;
@@ -143,19 +326,26 @@ impl TextLayout {
             underline: run.underline,
             strikethrough: run.strikethrough,
         });
-        Self {
+        let mut layout = Self {
             text: shape.text.clone(),
             lines,
             rows,
             decorations: decorations.collect(),
+            _held: held,
             font_size: shape.font_size,
             line_height: shape.line_height,
             baseline: shape.baseline,
             is_wrapped: wrap_width.is_some(),
+            blank: shape.blank,
+            is_rtl: shape.is_rtl,
+        };
+        if let Some(width) = width {
+            layout.align(shape.align, width);
         }
+        layout
     }
 
-    pub(super) fn align(&mut self, align: TextAlign, width: Pixels) {
+    fn align(&mut self, align: TextAlign, width: Pixels) {
         for row in &mut self.rows {
             let spare = width - row.width;
             let spare = if self.is_wrapped {
@@ -176,69 +366,99 @@ impl TextLayout {
         size(width, self.line_height * self.rows.len().max(1) as f32)
     }
 
-    fn row_of(&self, offset: usize) -> Option<usize> {
-        self.rows.iter().rposition(|row| row.range.start <= offset)
+    fn row_of(&self, place: Place) -> Option<usize> {
+        let below = self
+            .rows
+            .partition_point(|row| row.range.start <= place.offset);
+        let ix = below.checked_sub(1)?;
+        let is_above = |ix: &usize| self.rows[*ix].wraps;
+        let above = ix.checked_sub(1).filter(is_above);
+        let is_start = self.rows[ix].range.start == place.offset;
+        Some(above.filter(|_| place.at_row_end && is_start).unwrap_or(ix))
     }
 
-    fn x_in_row(&self, row: &Row, offset: usize) -> Pixels {
-        let (start, line) = &self.lines[row.line];
-        let offset = offset.min(row.range.end) - start;
-        row.indent + line.unwrapped_layout.x_for_index(offset) - row.unwrapped_x
-    }
-
-    /// The top left of the caret at `offset`.
-    pub(super) fn position(&self, offset: usize) -> Point<Pixels> {
-        self.row_of(offset).map_or_else(Point::default, |ix| {
-            point(
-                self.x_in_row(&self.rows[ix], offset),
-                self.line_height * ix as f32,
+    fn cells<'a>(&self, row: &'a Row) -> &'a Cells {
+        row.cells.get_or_init(|| {
+            let line = &self.lines[row.line];
+            let layout = &line.part.unwrapped_layout;
+            let mut glyphs = Vec::new();
+            for (ix, run) in layout.runs.iter().enumerate() {
+                for (at, glyph) in run.glyphs.iter().enumerate() {
+                    if (row.glyphs.start..row.glyphs.end).contains(&(ix, at)) {
+                        let offset = line.start + glyph.index;
+                        let left = glyph.position.x - row.unwrapped_x;
+                        glyphs.push(Glyph { offset, left });
+                    }
+                }
+            }
+            let start = row.range.start - line.start;
+            let levels = line.levels.as_ref().map(|levels| &levels[start..]);
+            Cells::new(
+                &self.text[row.range.clone()],
+                row.range.start,
+                (&glyphs, row.width),
+                levels,
+                (self.is_rtl, row.wraps),
             )
         })
     }
 
-    /// The offset closest to `position`, which may lie outside the text.
-    pub(super) fn offset_at(&self, position: Point<Pixels>) -> usize {
-        let Some(last) = self.rows.len().checked_sub(1) else {
-            return 0;
-        };
-        let ix = ((position.y / self.line_height).floor().max(0.) as usize).min(last);
-        let row = &self.rows[ix];
-        let (start, line) = &self.lines[row.line];
-        let x = position.x - row.indent + row.unwrapped_x;
-        let offset = start + line.unwrapped_layout.closest_index_for_x(x);
-        offset.clamp(row.range.start, self.row_end(row))
-    }
-
-    /// The last caret position on the row. After a wrap, the end of the row is the next row.
-    fn row_end(&self, row: &Row) -> usize {
-        if !row.wraps {
-            return row.range.end;
-        }
-        self.text[row.range.clone()]
-            .grapheme_indices(true)
-            .next_back()
-            .map_or(row.range.end, |(ix, _)| row.range.start + ix)
-    }
-
-    /// The caret positions at both ends of the row that holds `offset`.
-    pub(super) fn row_at(&self, offset: usize) -> Range<usize> {
-        self.row_of(offset).map_or(offset..offset, |ix| {
+    /// The top left of the caret at `place`.
+    pub(super) fn position(&self, place: Place) -> Point<Pixels> {
+        self.row_of(place).map_or_else(Point::default, |ix| {
             let row = &self.rows[ix];
-            row.range.start..self.row_end(row)
+            let x = self.cells(row).x_of(place.offset);
+            point(row.indent + x, self.line_height * ix as f32)
         })
     }
 
-    /// The offset one `leap` below `offset`, or above, in a field that is
+    fn place_in(&self, row: &Row, offset: usize) -> Place {
+        let at_row_end = row.wraps && offset == row.range.end;
+        Place { offset, at_row_end }
+    }
+
+    /// The place closest to `position`, which may lie outside the text.
+    pub(super) fn place_at(&self, position: Point<Pixels>) -> Place {
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            return 0.into();
+        };
+        let ix = ((position.y / self.line_height).floor().max(0.) as usize).min(last);
+        let row = &self.rows[ix];
+        self.place_in(row, self.cells(row).hit(position.x - row.indent))
+    }
+
+    /// Where Home and End go from `place`.
+    pub(super) fn row_ends(&self, place: Place) -> [Place; 2] {
+        self.row_of(place).map_or([place; 2], |ix| {
+            let row = &self.rows[ix];
+            self.cells(row).ends().map(|end| self.place_in(row, end))
+        })
+    }
+
+    /// Whether `range` starts and ends in text from right to left, or the paragraph runs so if
+    /// only one of them does.
+    pub(super) fn runs_from_right_to_left(&self, range: &Range<usize>) -> bool {
+        let is_rtl = |offset: usize| {
+            let row = &self.rows[self.row_of(offset.into())?];
+            self.cells(row).is_rtl_at(offset)
+        };
+        match (is_rtl(range.start), is_rtl(range.end.saturating_sub(1))) {
+            (Some(start), Some(end)) if start == end => start,
+            _ => self.is_rtl,
+        }
+    }
+
+    /// The place one `leap` below `from`, or above, in a field that is
     /// `height` high. It is as close to `x` as possible, or an end of the text
     /// if there is no such row.
     pub(super) fn vertical(
         &self,
-        (offset, x): (usize, Pixels),
+        (from, x): (Place, Pixels),
         leap: Leap,
         down: bool,
         height: Pixels,
-    ) -> usize {
-        let from = self.row_of(offset).unwrap_or(0);
+    ) -> Place {
+        let from = self.row_of(from).unwrap_or(0);
         let page = ((height * PAGE / self.line_height) as usize).max(1);
         let is_wanted = |ix: &usize| match leap {
             Leap::Row => true,
@@ -251,8 +471,8 @@ impl TextLayout {
         } else {
             ((0..from).rev().find(is_wanted), 0)
         };
-        row.map_or(end, |row| {
-            self.offset_at(point(x, self.line_height * (row as f32 + 0.5)))
+        row.map_or(end.into(), |row| {
+            self.place_at(point(x, self.line_height * (row as f32 + 0.5)))
         })
     }
 
@@ -263,27 +483,48 @@ impl TextLayout {
         row(area.top() - reach)..row(area.bottom() + reach)
     }
 
-    /// One rectangle for each of `rows` that `range` touches.
+    /// The rectangles of `range` in each of `rows`, from left to right. There are several in a row
+    /// if text of the other direction stands between them.
     pub(super) fn bounds_for_range(
         &self,
         range: &Range<usize>,
         rows: Range<usize>,
     ) -> Vec<Bounds<Pixels>> {
-        rows.map(|ix| (ix, &self.rows[ix]))
-            .filter(|(_, row)| row.range.start < range.end && range.start <= row.range.end)
-            .filter(|(_, row)| !row.wraps || range.start < row.range.end)
-            .map(|(ix, row)| {
-                let left = self.x_in_row(row, range.start.max(row.range.start));
-                let mut right = self.x_in_row(row, range.end);
-                if !row.wraps && range.end > row.range.end {
-                    right += NEWLINE_WIDTH;
+        let mut areas = Vec::new();
+        for ix in rows {
+            let row = &self.rows[ix];
+            let is_past = if row.wraps {
+                range.start >= row.range.end
+            } else {
+                range.start > row.range.end
+            };
+            if row.range.start >= range.end || is_past {
+                continue;
+            }
+            let cells = self.cells(row);
+            let mut spans = cells.spans(range);
+            let has_mark = range.end > row.range.end && !(row.wraps && cells.ends_inside_words());
+            if has_mark {
+                let (first, last) = (px(0.), row.width);
+                if self.is_rtl {
+                    match spans.first_mut().filter(|span| span.start <= first) {
+                        Some(span) => span.start = first - self.blank,
+                        None => spans.insert(0, first - self.blank..first),
+                    }
+                } else {
+                    match spans.last_mut().filter(|span| span.end >= last) {
+                        Some(span) => span.end = last + self.blank,
+                        None => spans.push(last..last + self.blank),
+                    }
                 }
-                Bounds::new(
-                    point(left, self.line_height * ix as f32),
-                    size(right - left, self.line_height),
-                )
-            })
-            .collect()
+            }
+            let y = self.line_height * ix as f32;
+            areas.extend(spans.into_iter().map(|span| {
+                let at = point(row.indent + span.start, y);
+                Bounds::new(at, size(span.end - span.start, self.line_height))
+            }));
+        }
+        areas
     }
 
     pub(super) fn all_rows(&self) -> Range<usize> {
@@ -324,11 +565,12 @@ impl TextLayout {
     /// What shows of the row in `area`, as a line of its own. Its glyphs have their places in the
     /// whole text.
     fn line_of(&self, row: &Row, area: Bounds<Pixels>) -> LineLayout {
-        let reach = self.font_size * 4.;
+        // Letters and their marks stand out of their place in the line.
+        let reach = self.font_size * 2.;
         let shown = area.left() - reach..area.right() + reach;
         let to_row = row.indent - row.unwrapped_x;
-        let (start, line) = &self.lines[row.line];
-        let line = &line.unwrapped_layout;
+        let Line { start, part, .. } = &self.lines[row.line];
+        let line = &part.unwrapped_layout;
         let (first, last) = (row.glyphs.start, row.glyphs.end);
         let runs = line.runs.iter().enumerate();
         let runs = runs.take(last.0 + 1).skip(first.0).map(|(ix, run)| {
@@ -338,8 +580,15 @@ impl TextLayout {
             } else {
                 run.glyphs.len()
             };
-            let glyphs = run.glyphs[from..to].iter();
-            let glyphs = glyphs.filter(|glyph| shown.contains(&(glyph.position.x + to_row)));
+            let mut after = line.runs[ix + 1..].iter().flat_map(|run| &run.glyphs);
+            let end = after.next().map_or(line.width, |glyph| glyph.position.x);
+            let shows = |(at, glyph): &(usize, &ShapedGlyph)| {
+                let next = run.glyphs.get(at + 1);
+                let end = next.map_or(end, |glyph| glyph.position.x);
+                glyph.position.x + to_row < shown.end && end + to_row > shown.start
+            };
+            let glyphs = run.glyphs.iter().enumerate().take(to).skip(from);
+            let glyphs = glyphs.filter(shows).map(|(_, glyph)| glyph);
             let glyphs = glyphs.map(|glyph| ShapedGlyph {
                 position: glyph.position - point(row.unwrapped_x, px(0.)),
                 index: start + glyph.index,
@@ -374,12 +623,6 @@ impl TextLayout {
         let nudge = px(1. / 128. / window.scale_factor());
         self.baseline - baseline + nudge
     }
-}
-
-/// Whether some glyphs stand left of glyphs of earlier text.
-fn runs_backward(line: &LineLayout) -> bool {
-    let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
-    !glyphs.is_sorted_by_key(|glyph| glyph.index)
 }
 
 /// The glyphs of a line in the order of the text, each with the width of the text up to its end.
@@ -477,6 +720,7 @@ fn push_rows(
             width: glyph.position.x - x,
             indent: px(0.),
             wraps: true,
+            cells: OnceCell::new(),
         });
         start = end;
         x = glyph.position.x;
@@ -491,6 +735,7 @@ fn push_rows(
         width: line.unwrapped_layout.width - x,
         indent: px(0.),
         wraps: false,
+        cells: OnceCell::new(),
     });
 }
 

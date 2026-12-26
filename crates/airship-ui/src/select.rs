@@ -245,13 +245,12 @@ impl Select {
     }
 
     /// Replaces the options and keeps the selected value if it is still there. An open list stays
-    /// open at the same option.
+    /// open, and the same row stays highlighted.
     pub fn set_options(&mut self, options: Vec<SelectOption>, cx: &mut Context<Self>) {
-        self.change_rows(|select| {
-            let selected = select.selected().map(|option| option.value.clone());
-            select.options = options;
-            select.selected = selected.and_then(|value| select.option_with(&value));
-        });
+        let selected = self.selected().map(|option| option.value.clone());
+        self.options = options;
+        self.selected = selected.and_then(|value| self.option_with(&value));
+        self.rows_changed();
         cx.notify();
     }
 
@@ -286,7 +285,8 @@ impl Select {
     /// the choice back and emits [`SelectEvent::Changed`] like any other
     /// change, after which [`Select::selected`] is `None`.
     pub fn set_clearable(&mut self, clearable: bool, cx: &mut Context<Self>) {
-        self.change_rows(|select| select.clearable = clearable);
+        self.clearable = clearable;
+        self.rows_changed();
         cx.notify();
     }
 
@@ -354,28 +354,14 @@ impl Select {
         options.position(|option| option.value.as_ref() == value)
     }
 
-    /// Lets an open list follow its options to their new rows. Without the option that the keys
-    /// led to, it starts again at the choice.
-    fn change_rows(&mut self, change: impl FnOnce(&mut Self)) {
-        let value_of = |row: usize| {
-            let option = row.checked_sub(self.rows_above());
-            option.map(|option| self.options[option].value.clone())
-        };
-        let open = self.open.as_ref();
-        let before = open.map(|open| [open.highlighted, open.reached].map(|row| row.map(value_of)));
-        change(self);
-        let Some(before) = before else { return };
-        let [highlighted, reached] = before.map(|value| match value? {
-            Some(value) => Some(self.row_of(self.option_with(&value)?)),
-            None => self.clearable.then_some(0),
-        });
-        let highlighted = highlighted.or(reached).or(self.chosen_row());
-        if let Some(open) = &mut self.open {
-            open.highlighted = highlighted;
-            open.reached = reached;
-            if let Some(row) = highlighted {
-                open.scroll.scroll_to_item(row);
-            }
+    /// Keeps the highlight of an open list in its row, whatever stands there now, as a browser does.
+    fn rows_changed(&mut self) {
+        let count = self.row_of(self.options.len());
+        let Some(open) = &mut self.open else { return };
+        open.highlighted.take_if(|row| *row >= count);
+        open.reached.take_if(|row| *row >= count);
+        if let Some(row) = open.highlighted {
+            open.scroll.scroll_to_item(row);
         }
     }
 

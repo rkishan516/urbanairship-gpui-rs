@@ -319,6 +319,34 @@ fn a_long_line_shows_its_start_while_nobody_edits_it(cx: &mut TestAppContext) {
     assert_eq!(place(0, cx), start);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_long_line_from_right_to_left_shows_its_start_while_nobody_edits_it() {
+    let mut cx = crate::kerning::directwrite();
+    let (one, _, _, cx) = fields(&mut cx);
+    one.update(cx, |input, cx| {
+        input.set_rtl(true, cx);
+        input.set_style(|style| style.text_right(), cx);
+        input.set_text(&"\u{5d0}\u{5d1}\u{5d2} ".repeat(30), cx);
+    });
+    let start = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        boundary(&one, 0, cx).x
+    };
+    // The bar of the page takes 15 px.
+    let at_right = px(180.)..px(186.);
+    let shown = start(cx);
+    assert!(at_right.contains(&shown), "{shown}");
+    let focus = one.read_with(cx, |input, cx| input.focus_handle(cx));
+    crate::focus(cx, &focus);
+    cx.simulate_keystrokes("end");
+    let shown = start(cx);
+    assert!(shown > px(250.), "it shows the caret at the end: {shown}");
+    cx.simulate_keystrokes("shift-tab");
+    let shown = start(cx);
+    assert!(at_right.contains(&shown), "{shown}");
+}
+
 /// Edge selects the text of a field only when tab moves the focus there.
 #[gpui::test]
 fn a_tab_that_moves_no_focus_selects_nothing_later(cx: &mut TestAppContext) {
@@ -406,7 +434,9 @@ fn a_selection_shows_only_with_the_focus(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_page_key_scrolls_the_page_once_the_caret_is_at_the_end(cx: &mut TestAppContext) {
     let (one, many, page, cx) = fields(cx);
-    for input in [one, many] {
+    // The key also puts the row of the caret at the top, but not for a single line. The field for
+    // many starts at 20 px, and the letters 3.5 px below that.
+    for (input, top) in [(one, 0.), (many, 23.5)] {
         input.update(cx, |input, cx| input.set_text("one two", cx));
         let focus = input.read_with(cx, |input, cx| input.focus_handle(cx));
         crate::focus(cx, &focus);
@@ -417,10 +447,10 @@ fn a_page_key_scrolls_the_page_once_the_caret_is_at_the_end(cx: &mut TestAppCont
             (caret, -f32::from(page.handle().offset().y))
         };
         assert_eq!(press("home"), (0, 0.));
-        assert_eq!(press("pagedown"), (7, 0.));
-        assert_eq!(press("down"), (7, 0.));
-        assert_eq!(press("pagedown"), (7, 175.));
-        assert_eq!(press("shift-pagedown"), (7, 175.));
+        assert_eq!(press("pagedown"), (7, top));
+        assert_eq!(press("down"), (7, top));
+        assert_eq!(press("pagedown"), (7, top + 175.));
+        assert_eq!(press("shift-pagedown"), (7, top + 175.));
         press("pageup");
         assert_eq!(press("pageup"), (0, 0.));
     }
@@ -482,6 +512,39 @@ fn blur_ends_a_composition_within_the_length_limit(cx: &mut TestAppContext) {
     assert_eq!(text(&input, cx), "abl");
 }
 
+/// Edge puts the caret before the last of the letters "boats" for a click at x 41 of 40 to 48.
+#[gpui::test]
+fn a_click_on_the_left_half_of_the_last_letter_goes_before_it(cx: &mut TestAppContext) {
+    for multi_line in [false, true] {
+        let (_, input, cx) = form(cx, multi_line);
+        let texts: &[&str] = if multi_line {
+            &[
+                "b",
+                "boats",
+                "boats\nboat",
+                "boats and boats and boats and boats and boats and boats",
+            ]
+        } else {
+            &["b", "boats"]
+        };
+        for text in texts {
+            input.update(cx, |input, cx| input.set_text(text, cx));
+            cx.run_until_parked();
+            for end in text.match_indices('\n').map(|it| it.0).chain([text.len()]) {
+                let (left, right) = (boundary(&input, end - 1, cx), boundary(&input, end, cx));
+                let width = right.x - left.x;
+                assert!(width > px(0.), "{text}");
+                for (part, wanted) in [(0.1, end - 1), (0.4, end - 1), (0.6, end), (3., end)] {
+                    let at = point(left.x - px(1.) + width * part, left.y);
+                    cx.simulate_click(at, Modifiers::none());
+                    cx.run_until_parked();
+                    assert_eq!(selection(&input, cx), [wanted; 2], "{text} {part}");
+                }
+            }
+        }
+    }
+}
+
 #[gpui::test]
 fn mouse_places_extends_and_multi_clicks(cx: &mut TestAppContext) {
     let (_, input, cx) = form(cx, false);
@@ -510,9 +573,94 @@ fn mouse_places_extends_and_multi_clicks(cx: &mut TestAppContext) {
         ..Default::default()
     };
     cx.simulate_event(click(2));
-    assert_eq!(selected(&input, cx), "two");
+    // Only browsers on Windows take the blanks after the word.
+    let word = if cfg!(windows) { "two " } else { "two" };
+    assert_eq!(selected(&input, cx), word);
     cx.simulate_event(click(3));
     assert_eq!(selected(&input, cx), "one two three");
+}
+
+/// As in Edge 159.
+#[gpui::test]
+fn a_drag_after_a_double_click_selects_by_words(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("one  two, three. four");
+    cx.run_until_parked();
+    let inside =
+        |at: usize, cx: &mut VisualTestContext| boundary(&input, at, cx) + point(px(1.), px(0.));
+    let from = inside(6, cx);
+    cx.simulate_event(MouseDownEvent {
+        position: from,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    for (at, wanted) in [
+        (1, [0, 8]),
+        (4, [3, 8]),
+        (6, [5, 8]),
+        (8, [5, 9]),
+        (12, [5, 15]),
+        (19, [5, 21]),
+    ] {
+        let to = inside(at, cx);
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        assert_eq!(selection(&input, cx), wanted, "to {at}");
+    }
+}
+
+/// The keys go the way that they point in a text from right to left, as in Edge 159. What they
+/// delete does not change.
+#[cfg(windows)]
+#[gpui::test]
+fn arrows_go_the_other_way_in_a_field_from_right_to_left(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    input.update(cx, |input, cx| input.set_rtl(true, cx));
+    for text in [
+        "one two three",
+        "\u{5d0}\u{5d1}\u{5d2} \u{5d3}\u{5d4}\u{5d5} \u{5d6}\u{5d7}",
+    ] {
+        let is_hebrew = !text.is_ascii();
+        let [low, high] = if is_hebrew { [6, 2] } else { [2, 6] };
+        for (key, from, wanted) in [
+            ("left", [5, 5], [6, 6]),
+            ("right", [5, 5], [4, 4]),
+            ("shift-left", [5, 5], [5, 6]),
+            ("shift-right", [5, 5], [4, 5]),
+            ("ctrl-left", [5, 5], [8, 8]),
+            ("ctrl-right", [5, 5], [4, 4]),
+            ("ctrl-shift-left", [5, 5], [5, 8]),
+            ("left", [2, 6], [low, low]),
+            ("right", [2, 6], [high, high]),
+        ] {
+            input.update(cx, |input, cx| input.set_text(text, cx));
+            cx.update(|window, cx| {
+                input.update(cx, |input, cx| {
+                    input.set_selected_text_range(from[0]..from[1], window, cx);
+                });
+            });
+            cx.run_until_parked();
+            cx.simulate_keystrokes(key);
+            assert_eq!(
+                selection(&input, cx),
+                wanted,
+                "{key} from {from:?} in {text}"
+            );
+        }
+    }
+    for (key, wanted) in [
+        ("ctrl-backspace", "one wo three"),
+        ("ctrl-delete", "one tthree"),
+    ] {
+        input.update(cx, |input, cx| input.set_text("one two three", cx));
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.set_selected_text_range(5..5, window, cx);
+            });
+        });
+        cx.simulate_keystrokes(key);
+        assert_eq!(text(&input, cx), wanted, "{key}");
+    }
 }
 
 #[gpui::test]
@@ -818,6 +966,48 @@ fn wrapped_text_from_right_to_left_keeps_its_order_and_takes_clicks() {
         let sorted = starts.is_sorted_by(|a, b| a.0 == b.0 || a.1 < b.1);
         assert!(sorted, "a row below holds later text: {starts:?}");
     }
+}
+
+/// The ink of the sign is wider than four letters at 20 px.
+#[cfg(windows)]
+#[test]
+fn a_wide_letter_shows_until_its_end_has_left_the_field() {
+    let sign = "\u{1242b}";
+    let mut cx = crate::kerning::directwrite();
+    let (_, input, cx) = form(&mut cx, false);
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.font_family("Segoe UI").text_size(px(20.)), cx);
+        input.set_text(&format!("{sign}{}", "a".repeat(40)), cx);
+    });
+    cx.simulate_keystrokes("home");
+    let ink = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let scene = window.rendered_scene();
+            let letters = scene.monochrome_sprites.iter().map(|it| it.bounds);
+            let mut letters = letters.chain(scene.subpixel_sprites.iter().map(|it| it.bounds));
+            let scale = window.scale_factor();
+            let sign = letters.find(|it| it.size.width.0 > 60. * scale)?;
+            Some([sign.left().0 / scale, sign.right().0 / scale])
+        })
+    };
+    let start = boundary(&input, 0, cx).x.as_f32();
+    let [left, right] = ink(cx).expect("the sign shows at first");
+    assert!(right - left > 85., "{left} to {right}");
+    let mut furthest = 0f32;
+    for _ in 0..40 {
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        let gone = start - boundary(&input, 0, cx).x.as_f32();
+        if right - gone > 1. {
+            furthest = furthest.max(gone);
+            assert!(
+                ink(cx).is_some(),
+                "{gone} px on, its end is {}",
+                right - gone
+            );
+        }
+    }
+    assert!(furthest > 80., "{furthest}");
 }
 
 #[gpui::test]

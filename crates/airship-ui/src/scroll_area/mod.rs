@@ -4,6 +4,7 @@
 //! the content then gets narrower and its text wraps again.
 
 mod bar;
+mod caret;
 mod in_field;
 mod keys;
 mod motion;
@@ -29,6 +30,7 @@ use crate::text_input::CONTEXT;
 use bar::{Palette, Part, Rail, Sizes};
 use keys::{Focused, Step, way_to_show};
 
+pub(crate) use caret::{WantedCaret, show_caret};
 pub(crate) use in_field::{FieldBar, LaidBar};
 pub(crate) use keys::IDLE;
 pub use state::ScrollState;
@@ -159,7 +161,8 @@ impl ScrollArea {
     }
 
     /// Lays out the content for painting, and brings a control in it into view that
-    /// has just got the focus. The content moves with the next frame.
+    /// has just got the focus, and the caret of a field when it is used. The content moves
+    /// with the next frame.
     fn place(
         &mut self,
         region: &mut AnyElement,
@@ -169,6 +172,7 @@ impl ScrollArea {
     ) {
         // One of an element before this area.
         let earlier = window.take_autoscroll();
+        let earlier_caret = caret::replace(None, cx);
         let gone = self.state.0.gone(self.axis);
         region.prepaint(window, cx);
         if self.is_rtl && !self.is_vertical() {
@@ -186,6 +190,7 @@ impl ScrollArea {
         });
         let state = &self.state.0;
         let is_new = state.has_new_focus(window, cx);
+        let start = state.gone(self.axis);
         if let Some(mut control) = window.take_autoscroll() {
             let along = |at: Point<Pixels>| f32::from((at - shown.origin).along(self.axis));
             let (start, end) = (along(control.origin), along(control.bottom_right()));
@@ -201,6 +206,18 @@ impl ScrollArea {
             window.request_autoscroll(shown);
         } else if let Some(earlier) = earlier {
             window.request_autoscroll(earlier);
+        }
+        let mut caret = caret::replace(earlier_caret, cx);
+        if let Some(wanted) = &mut caret {
+            let mut moved = state.gone(self.axis) - start;
+            *wanted = wanted.after(self.axis, moved);
+            let way = wanted.way(self.axis, shown);
+            if way != 0. && state.jump(self.axis, way, window) {
+                window.request_animation_frame();
+                moved = state.gone(self.axis) - start - moved;
+                *wanted = wanted.after(self.axis, moved);
+            }
+            caret::show_caret(*wanted, cx);
         }
     }
 

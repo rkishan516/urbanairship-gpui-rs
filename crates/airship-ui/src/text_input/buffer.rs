@@ -270,15 +270,29 @@ impl Buffer {
             .map_or(offset, |grapheme| offset + grapheme.len())
     }
 
-    /// The word, or run of spaces or punctuation, around `offset`.
+    /// The word, or run of spaces or punctuation, around `offset`. At the end of a line that
+    /// is its newline.
     pub(super) fn word_at(&self, offset: usize) -> Range<usize> {
         let line = self.line_at(offset);
+        if offset == line.end && line.end < self.text.len() {
+            return offset..offset + 1;
+        }
+        if line.is_empty() && offset > 0 {
+            return offset - 1..offset;
+        }
         self.text[line.clone()]
             .split_word_bound_indices()
             .map(|(ix, word)| line.start + ix..line.start + ix + word.len())
             .take_while(|word| word.start <= offset)
             .last()
             .unwrap_or(offset..offset)
+    }
+
+    /// The end of the blanks that follow `word` on its line.
+    pub(super) fn blanks_after(&self, word: &Range<usize>) -> usize {
+        let line = self.line_at(word.start);
+        let rest = self.text.get(word.end..line.end).unwrap_or_default();
+        word.end + rest.len() - rest.trim_start().len()
     }
 
     /// The hard line around `offset`, without its newline.

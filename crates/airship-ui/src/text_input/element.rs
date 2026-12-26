@@ -9,10 +9,14 @@ use gpui::{
 
 use super::{
     Reveal, TextInput,
-    layout::{TextLayout, TextShape},
+    layout::{Fonts, TextLayout, TextShape},
 };
 
-use crate::{font_features, rich_text::text_baseline, scroll_area::LaidBar};
+use crate::{
+    font_features,
+    rich_text::text_baseline,
+    scroll_area::{LaidBar, WantedCaret, show_caret},
+};
 
 const CARET_WIDTH: Pixels = px(2.);
 /// How far letters may reach out of the first and the last row, in parts of
@@ -26,7 +30,7 @@ pub(super) struct TextElement(pub(super) Entity<TextInput>);
 
 pub(super) struct Prepaint {
     layout: Rc<TextLayout>,
-    placeholder: Option<TextLayout>,
+    placeholder: Option<Rc<TextLayout>>,
     /// The place of the text beside the bar.
     view: Bounds<Pixels>,
     scroll: Point<Pixels>,
@@ -74,14 +78,21 @@ impl TextElement {
         .collect();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = row_height(window);
+        let system = window.text_system();
+        let blank = system.advance(system.resolve_font(&run.font), font_size, ' ');
+        let blank = blank.map_or(px(0.), |it| it.width);
         let baseline = text_baseline(&run.font, font_size, line_height, window);
         let shape = TextShape {
             text: text.to_owned().into(),
             runs,
+            fonts: Fonts::now(&run.font, font_size, window),
             font_size,
             line_height,
             baseline,
             letter_spacing: input.letter_spacing,
+            blank,
+            align: style.text_align,
+            is_rtl: input.bar.is_rtl,
         };
         let placeholder = text.is_empty().then(|| TextShape {
             text: input.placeholder.clone(),
@@ -90,10 +101,7 @@ impl TextElement {
                 color: input.colors.placeholder,
                 ..run
             }],
-            font_size,
-            line_height,
-            baseline,
-            letter_spacing: input.letter_spacing,
+            ..shape.clone()
         });
         (shape, placeholder)
     }
@@ -129,12 +137,15 @@ impl Element for TextElement {
         style.min_size.height = px(0.).into();
         let (text, placeholder) = self.shapes(window, cx);
         let shape = placeholder.unwrap_or(text);
-        let layout = window.request_measured_layout(style, move |known, available, window, _| {
+        let input = self.0.clone();
+        let layout = window.request_measured_layout(style, move |known, available, window, cx| {
             let width = known.width.or(match available.width {
                 AvailableSpace::Definite(width) => Some(width),
                 AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
             });
-            let content = TextLayout::new(&shape, width, window).size();
+            let wanted = (shape.clone(), width, true);
+            let layout = input.update(cx, |input, _| input.layouts.get(wanted, window));
+            let content = layout.size();
             // Text wraps anywhere, so a field never asks for room because of it.
             let least = (available.width == AvailableSpace::MinContent).then_some(px(0.));
             size(width.or(least).unwrap_or(content.width), content.height)
@@ -151,23 +162,24 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Prepaint {
-        let align = window.text_style().text_align;
         let (text, placeholder) = self.shapes(window, cx);
         let input = self.0.read(cx);
         let is_multi_line = input.buffer.is_multi_line();
+        let is_focused = input.focus.is_focused(window);
         let (look, frame) = (input.bar, input.frame);
-        let lay_out = |width: Pixels| {
-            let aligned = |shape: &TextShape| {
-                let mut layout = TextLayout::new(shape, is_multi_line.then_some(width), window);
-                layout.align(align, width);
-                layout
-            };
-            (aligned(&text), placeholder.as_ref().map(aligned))
+        let mut lay_out = |width: Pixels| {
+            self.0.update(cx, |input, _| {
+                let mut get = |shape: &TextShape| {
+                    let wanted = (shape.clone(), Some(width), is_multi_line);
+                    input.layouts.get(wanted, window)
+                };
+                (get(&text), placeholder.as_ref().map(get))
+            })
         };
         let mut view = bounds;
         let (mut layout, mut hint) = lay_out(view.size.width);
         // As in a browser, a hint that is too long gives the field a bar too.
-        let height = |layout: &TextLayout, hint: &Option<TextLayout>| {
+        let height = |layout: &Rc<TextLayout>, hint: &Option<Rc<TextLayout>>| {
             hint.as_ref().unwrap_or(layout).size().height
         };
         if is_multi_line && height(&layout, &hint) > view.size.height {
@@ -178,33 +190,40 @@ impl Element for TextElement {
             (layout, hint) = lay_out(view.size.width);
         }
         let range = height(&layout, &hint) - view.size.height;
-        let layout = Rc::new(layout);
         let line_height = row_height(window);
-        let (scroll, rows) = self.0.update(cx, |input, _| {
-            let caret = layout.position(input.buffer.cursor());
+        let (scroll, rows, caret, reveal) = self.0.update(cx, |input, _| {
+            let caret = layout.position(input.caret());
             let reveal = input.reveal.take();
             if is_multi_line {
                 input.rows.measured(frame.size.height, range);
                 if let Some(reveal) = reveal {
                     let top = view.top() - frame.top() + caret.y;
                     let height = match reveal {
-                        Reveal::Nearest => line_height,
+                        Reveal::InField | Reveal::Nearest => line_height,
                         Reveal::AtTop => frame.size.height,
                     };
                     input.rows.reveal(top, top + height);
                 }
             } else {
-                let mut x = input.scroll_x;
-                if reveal.is_some() {
+                let overflow = layout.size().width + CARET_WIDTH - view.size.width;
+                let start = if look.is_rtl { overflow } else { px(0.) };
+                let mut x = if is_focused { input.scroll_x } else { start };
+                if is_focused && reveal.is_some() {
                     x = x.min(caret.x).max(caret.x + CARET_WIDTH - view.size.width);
                 }
-                let overflow = layout.size().width + CARET_WIDTH - view.size.width;
                 input.scroll_x = x.min(overflow).max(px(0.));
             }
             input.layout = Some(layout.clone());
             input.text_bounds = view;
-            (input.scroll(), input.rows.clone())
+            (input.scroll(), input.rows.clone(), caret, reveal)
         });
+        if let Some(reveal @ (Reveal::Nearest | Reveal::AtTop)) = reveal.filter(|_| is_focused) {
+            let (above, height) = caret_in_row(text.baseline, window);
+            let at = view.origin - scroll + caret + point(px(0.), above);
+            let bounds = Bounds::new(at, size(CARET_WIDTH, height));
+            let at_top = matches!(reveal, Reveal::AtTop);
+            show_caret(WantedCaret { bounds, at_top }, cx);
+        }
         let hitbox = is_multi_line.then(|| window.insert_hitbox(frame, HitboxBehavior::Normal));
         let bar = is_multi_line.then(|| rows.lay_bar(frame, look, window, cx));
         Prepaint {
@@ -233,7 +252,7 @@ impl Element for TextElement {
         let focus = input.focus.clone();
         let focused = !input.disabled && focus.is_focused(window);
         let selection = input.buffer.selection();
-        let cursor = input.buffer.cursor();
+        let caret = input.caret();
         let colors = input.colors;
         let selected_text = input.selected_text;
         let blink_on = input.caret_visible && window.is_window_active();
@@ -281,7 +300,7 @@ impl Element for TextElement {
             }
             if focused && blink_on && selection.is_empty() {
                 let color = colors.caret.unwrap_or(window.text_style().color);
-                let mut at = origin + prepaint.layout.position(cursor);
+                let mut at = origin + prepaint.layout.position(caret);
                 at.x = at.x.min(bounds.right() - CARET_WIDTH).max(bounds.left());
                 window.paint_quad(fill(Bounds::new(at, size(CARET_WIDTH, line_height)), color));
             }
@@ -315,7 +334,19 @@ impl TextElement {
     }
 }
 
-/// Paints everywhere but in `areas`, which lie below each other.
+/// How far below the top of its row the caret of a browser starts, and how high it is. That is
+/// as high as the letters of the font, where ours fills the row.
+fn caret_in_row(baseline: Pixels, window: &Window) -> (Pixels, Pixels) {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let system = window.text_system();
+    let font = system.resolve_font(&style.font());
+    let ascent = system.ascent(font, font_size).round();
+    let descent = system.descent(font, font_size).abs().round();
+    (baseline - ascent, ascent + descent)
+}
+
+/// Paints everywhere but in `areas`, which stand in rows, each from left to right.
 fn paint_around(areas: &[Bounds<Pixels>], window: &mut Window, mut paint: impl FnMut(&mut Window)) {
     let all = window.content_mask().bounds;
     let mut paint_in = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
@@ -325,11 +356,16 @@ fn paint_around(areas: &[Bounds<Pixels>], window: &mut Window, mut paint: impl F
         }
     };
     let mut top = all.top();
-    for area in areas {
-        paint_in(all.left(), top, all.right(), area.top());
-        paint_in(all.left(), area.top(), area.left(), area.bottom());
-        paint_in(area.right(), area.top(), all.right(), area.bottom());
-        top = area.bottom();
+    for row in areas.chunk_by(|a, b| a.top() == b.top()) {
+        let (row_top, bottom) = (row[0].top(), row[0].bottom());
+        paint_in(all.left(), top, all.right(), row_top);
+        let mut left = all.left();
+        for area in row {
+            paint_in(left, row_top, area.left(), bottom);
+            left = area.right();
+        }
+        paint_in(left, row_top, all.right(), bottom);
+        top = bottom;
     }
     paint_in(all.left(), top, all.right(), all.bottom());
 }
@@ -337,4 +373,64 @@ fn paint_around(areas: &[Bounds<Pixels>], window: &mut Window, mut paint: impl F
 pub(super) fn to_text(position: Point<Pixels>, input: &TextInput) -> Point<Pixels> {
     let local = position - input.text_bounds.origin;
     local + input.scroll()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Styled as _, TestAppContext, TextAlign};
+
+    use super::*;
+
+    type Change = fn(&mut TextInput, &mut Window, &mut Context<TextInput>);
+
+    #[gpui::test]
+    fn a_text_is_laid_out_anew_only_when_that_changes_it(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (input, cx) = cx.add_window_view(TextInput::multi_line);
+        let hebrew = "\u{5e9}\u{5dc}\u{5d5}\u{5dd} ".repeat(20);
+        input.update(cx, |input, cx| input.set_text(&hebrew, cx));
+        cx.run_until_parked();
+        let layout = |cx: &mut gpui::VisualTestContext| {
+            let layout = input.read_with(cx, |input, _| input.layout.clone());
+            layout.expect("the text is drawn")
+        };
+        let mut last = layout(cx);
+        let changes: [(&str, bool, Change); 11] = [
+            ("nothing", true, |_, _, cx| cx.notify()),
+            ("selection", true, |input, _, cx| input.select_all(cx)),
+            ("text", false, |input, _, cx| {
+                input.set_text("\u{5e9} b", cx)
+            }),
+            ("spacing", false, |input, _, cx| {
+                input.set_letter_spacing(px(1.), cx);
+            }),
+            ("direction", false, |input, _, cx| input.set_rtl(true, cx)),
+            ("width", false, |input, _, cx| {
+                input.set_style(|style| style.w(px(90.)), cx);
+            }),
+            ("size", false, |input, _, cx| {
+                input.set_style(|style| style.w(px(90.)).text_size(px(20.)), cx);
+            }),
+            ("side", false, |input, _, cx| {
+                let style = |style: gpui::StyleRefinement| style.w(px(90.)).text_size(px(20.));
+                input.set_style(|it| style(it).text_align(TextAlign::Center), cx);
+            }),
+            ("colour", false, |input, _, cx| {
+                input.set_style(|style| style.w(px(90.)).text_color(gpui::red()), cx);
+            }),
+            ("fonts", false, |_, window, cx| {
+                let added = window.text_system().add_fonts(Vec::new());
+                added.expect("no font is a wrong one");
+                cx.notify();
+            }),
+            ("nothing again", true, |_, _, cx| cx.notify()),
+        ];
+        for (what, stays, change) in changes {
+            input.update_in(cx, change);
+            cx.run_until_parked();
+            let next = layout(cx);
+            assert_eq!(Rc::ptr_eq(&last, &next), stays, "{what}");
+            last = next;
+        }
+    }
 }

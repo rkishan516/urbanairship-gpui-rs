@@ -315,8 +315,12 @@ div()
 - On Windows GPUI replaces the font features that DirectWrite uses by itself, and `kern` is not
   among its own. Pairs such as "Ta" are then further apart than in a browser. Name `kern`, as
   `font_features` does. (S, T)
-- Left and right in a `TextInput` go to the previous and next character, also in right-to-left text,
-  where they move the other way on screen.
+- Left and right in a `TextInput` go to the previous and next character of the text, and the other
+  way round after `set_rtl(true)`. That is what Edge does. So inside of words of the other direction
+  they move against the arrow on the screen. (T)
+- GPUI has DirectWrite lay out every text as one from left to right and wraps it by the order on the
+  screen. `TextInput` lays out each row of mixed text by itself, with invisible marks of direction
+  around it. DirectWrite follows such marks and makes no glyph for them. (T)
 - Use `on_scroll` and `ScrollEvent`. `on_scroll_wheel` is deprecated.
 - The size that a measured element returns is rounded up to whole device pixels, and a length in a
   style to the nearest. So ten labels with rows of 16.8 px are 2 px too high together. Percentages,
