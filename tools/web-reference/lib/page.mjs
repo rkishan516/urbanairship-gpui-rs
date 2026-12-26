@@ -33,11 +33,14 @@ function reportOpened() {
  * back the SDK, and the promise resolves to it. With `embedded` the page has a place for the
  * messages of that embedded id, and the promise resolves once the SDK has taken it.
  */
-export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttributes, embedded }) {
+export function harnessPage({ scriptUrl, options, background, font, hostCss, htmlAttributes, embedded }) {
   if (!COLOR.test(background)) throw new Error(`"${background}" is not a colour this page accepts`);
   const json = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
   const attributes = Object.entries({ lang: 'en', ...htmlAttributes })
     .map(([name, value]) => ` ${name}="${value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`);
+  // Such an escape can end neither the string nor the style element.
+  const family = font?.family.replace(/["\\<\p{Cc}]/gu, (it) => `\\${it.codePointAt(0).toString(16)} `);
+  const bodyFont = font ? ` body { font: ${font.size}px "${family}"; }` : '';
   const place = embedded ? `<div data-harness="place" style="width: ${embedded.width}px; height: ${embedded.height}px"></div>\n` : '';
   const placed = embedded
     ? `Promise.resolve(setup(options)).then(async function (sdk) {
@@ -51,7 +54,7 @@ export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttri
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Web SDK reference</title>
-<style>html, body { margin: 0; height: 100%; background: ${background}; }</style>
+<style>html, body { margin: 0; height: 100%; background: ${background}; }${bodyFont}</style>
 <style>${hostCss.replace(/<\/(?=style)/gi, '<\\/')}</style>
 </head>
 <body>

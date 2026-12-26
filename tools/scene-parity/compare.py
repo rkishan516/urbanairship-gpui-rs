@@ -21,9 +21,10 @@ import sys
 import textwrap
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import controls
 import outlines
 import shapes
 from shapes import apart
@@ -56,6 +57,8 @@ WORD_ELSEWHERE = 0.17
 # the ink did not tell it.
 DIGIT_WIDER = 0.12
 DIGIT_NARROWER = 0.6
+# So far from the edge of a score the line of a round cell can reach, softness included.
+ROUND_LINE = 4
 # How far a text or an icon on a picture may be from that of the other picture, and how much of a
 # letter may have a colour that the other lacks. shapes.py says what was measured.
 TEXT_ON_PICTURE = 0.38
@@ -66,7 +69,7 @@ OUTSIDE_ON_PICTURE = 0.15
 LINE_THICKNESS = 0.25
 LINE_COLOUR = 4
 # A dot of a pager may be this many pixels larger or smaller, and lie so far off.
-DOT_PLAY = 1
+DOT_PLAY, LARGEST_DOT = 1, 40
 # The strongest pixels of a word are this close to the colour that the tree gives it.
 COLOUR_REACH = 64
 # The same for an icon, whose strokes are wider than those of a small letter.
@@ -362,21 +365,48 @@ def placed(node):
     return f'{node["kind"]} {node["w"]:g}x{node["h"]:g} at {node["x"]:g},{node["y"]:g}'
 
 
+def spans_of_looks(looks):
+    one, other = looks
+    return {way: {"reference": round(one.size[at], 2), "candidate": round(other.size[at], 2),
+                  "offset": round(other.middle[at] - one.middle[at], 2)}
+            for at, way in enumerate(("wide", "high"))}
+
+
+def is_dot_sized(place):
+    return max(place[2:]) <= LARGEST_DOT and abs(place[2] - place[3]) <= 1
+
+
+def dots_of(trees):
+    """The dots of the pagers. Those that the Web SDK tool gives a fill are listed as any box is, so
+    each small one of the reference counts."""
+    for index, tree in enumerate(trees):
+        for node, place in shown(tree, ("container",)):
+            if is_only_a_box(node) or (
+                    index == 0 and node.get("background") and is_dot_sized(place)):
+                yield node, place
+
+
 def compare_dots(trees, reference, candidate):
-    """The colour, the size and the place of each dot of which the Web SDK tool tells only the box."""
+    """The colour, the outline and the place of each dot. The trees tell nothing of its line, and
+    of a dot that does not fill its box the Web SDK tool tells only the box."""
     size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
     found = []
-    for node, place in without_twins(it for tree in trees for it in shown(tree, ("container",))):
+    for _node, place in without_twins(dots_of(trees)):
         x, y, w, h = place
-        if not is_only_a_box(node) or not (
-                0 <= x + w / 2 < size[0] and 0 <= y + h / 2 < size[1]):
+        if not (0 <= x + w / 2 < size[0] and 0 <= y + h / 2 < size[1]):
             continue
         (colour, spans), (other_colour, other_spans) = (
             shapes.dot_of(picture, place) for picture in (reference, candidate))
-        ways = dict(zip(("wide", "high"), map(spans_of, spans, other_spans)))
+        looks = controls.looks_of_dot((reference, candidate), place)
+        ways = (spans_of_looks(looks) if looks
+                else dict(zip(("wide", "high"), map(spans_of, spans, other_spans))))
         found.append({
             "kind": "dot", **dict(zip("xywh", place)), "reference": hexadecimal(colour),
             "candidate": hexadecimal(other_colour), "distance": apart(colour, other_colour), **ways,
+            "outline": looks and {
+                side: {"corner": round(look.cut, 2), "line": round(look.lengths[controls.LINE], 2),
+                       "colour": look.colours[0] and hexadecimal(look.colours[0])}
+                for side, look in zip(("reference", "candidate"), looks)},
         })
     return found
 
@@ -386,7 +416,24 @@ def faults_of_dots(dots, max_ink_distance):
         if max_ink_distance is not None and dot["distance"] > min(LINE_COLOUR, max_ink_distance):
             yield (f'the colour of the {placed(dot)} is {dot["distance"]} off '
                    f'({dot["reference"]}, {dot["candidate"]})')
-        yield from faults_of_spans(placed(dot), dot, DOT_PLAY, DOT_PLAY)
+        if not dot["outline"]:
+            yield from faults_of_spans(placed(dot), dot, DOT_PLAY, DOT_PLAY)
+            continue
+        yield from faults_of_spans(
+            placed(dot), dot, controls.SIZE_PLAY_OF_DOT, controls.OFFSET_PLAY)
+        one, other = dot["outline"]["reference"], dot["outline"]["candidate"]
+        cut = one["corner"] - other["corner"]
+        if abs(cut) > controls.CORNER_PLAY:
+            yield (f'the corners of the {placed(dot)} are {abs(cut):.2g} px '
+                   f'{"rounder" if cut > 0 else "less round"} in the candidate')
+        if abs(one["line"] - other["line"]) > controls.LINE_PLAY:
+            yield (f'the line around the {placed(dot)} is {one["line"]:g} px thick in the '
+                   f'reference and {other["line"]:g} px in the candidate')
+        elif max_ink_distance is not None and one["colour"] and other["colour"]:
+            off = apart(*(ImageColor.getrgb(it["colour"]) for it in (one, other)))
+            if off > min(LINE_COLOUR, max_ink_distance):
+                yield (f'the colour of the line around the {placed(dot)} is {off} off '
+                       f'({one["colour"]}, {other["colour"]})')
 
 
 def faults_of_spans(name, found, size_play, offset_play):
@@ -531,6 +578,113 @@ def faults_of_outlines(found, max_ink_distance):
             yield f'the {name} shows something else inside of its outline'
         elif not faults and node["whole_apart"] > whole:
             yield f'the {name} has another outline'
+
+
+def compare_controls(trees, reference, candidate):
+    """The looks of the small controls in both pictures, each as a drawing of a few numbers."""
+    size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
+    found = []
+    for node, place, _box in marks_of(trees, size):
+        difference = controls.compare(
+            (reference, candidate), place, node["kind"] == "radio", has_focus_ring(trees, place))
+        if difference:
+            found.append((
+                {"kind": node["kind"], "text": None, **dict(zip("xywh", place))}, difference))
+    for node, place in without_twins(it for tree in trees for it in shown(tree, ("radio",))):
+        difference = is_score(node) and controls.compare(
+            (reference, candidate), place, False, has_focus_ring(trees, place), is_score=True)
+        if difference:
+            found.append((
+                {"kind": node["kind"], "text": node["text"], **dict(zip("xywh", place))},
+                difference))
+    return found
+
+
+def report_of_control(node, difference):
+    return {
+        **node, **spans_of_looks(difference.looks),
+        **{side: {
+            "radius": round(look.lengths[controls.RADIUS], 2),
+            "line": round(look.lengths[controls.LINE], 2),
+            "dot": look.dot_shape and round(2 * look.lengths[controls.DOT], 2),
+            "dot_shape": look.dot_shape,
+            "colours": [colour and hexadecimal(colour) for colour in look.colours],
+        } for side, look in zip(("reference", "candidate"), difference.looks)},
+        "rise": round(difference.rise, 1),
+        "mark": None if difference.is_score else {
+            "reference": round(difference.whole.reference),
+            "candidate": round(difference.whole.candidate),
+            "shape_apart": round(difference.whole.shape_apart, 3),
+            "peak": difference.whole.peak,
+        },
+    }
+
+
+def faults_of_controls(found, max_ink_distance):
+    for node, difference in found:
+        name, (one, other) = name_of(node), difference.looks
+        ways = report_of_control(node, difference)
+        yield from faults_of_spans(
+            f"outline of the {name}", ways, controls.SIZE_PLAY, difference.offset_play)
+        if difference.is_other_corner:
+            yield (f"the corners of the {name} are {abs(difference.corner):.2g} px "
+                   f'{"rounder" if difference.corner > 0 else "less round"} in the candidate')
+        if difference.is_other_line:
+            thick = [look.lengths[controls.LINE] for look in (one, other)]
+            yield (f"the line around the {name} is {thick[0]:.3g} px thick in the reference and "
+                   f"{thick[1]:.3g} px in the candidate")
+        if difference.other_dot == "missing":
+            side = "reference" if one.dot_shape else "candidate"
+            yield f"the dot of the {name} is only in the {side}"
+        elif difference.other_dot == "shape":
+            is_round = one.dot_shape == "disc"
+            yield (f'the dot of the {name} is {"round" if is_round else "square"} in the reference '
+                   f'and {"square" if is_round else "round"} in the candidate')
+        elif difference.other_dot:
+            wide = [2 * look.lengths[controls.DOT] for look in (one, other)]
+            yield (f"the dot of the {name} is {wide[0]:.3g} px wide in the reference and "
+                   f"{wide[1]:.3g} px in the candidate")
+        if max_ink_distance is not None:
+            for what, off, *colours in difference.other_colours(
+                    min(controls.COLOUR_PLAY, max_ink_distance)):
+                yield (f"the colour of the {what} of the {name} is {off} off "
+                       f'({", ".join(map(hexadecimal, colours))})')
+        if difference.other_mark == "one":
+            is_first = difference.whole.reference > difference.whole.candidate
+            yield f'the mark of {name} is only in the {"reference" if is_first else "candidate"}'
+        elif difference.other_mark == "another":
+            yield f"the mark of {name} is another drawing"
+        elif difference.other_mark == "fainter":
+            is_first = difference.whole.reference < difference.whole.candidate
+            yield f'the mark of {name} is fainter in the {"reference" if is_first else "candidate"}'
+        elif difference.other_mark:
+            yield f"the {name} shows something else inside of its outline"
+
+
+def with_known_look(nodes, found):
+    """Each node with the difference of its control whose look tells all, or with None. Such a
+    control is not judged by its pixels too, because soft and sharp ones are not the same."""
+    for node in nodes:
+        yield node, next((difference for known, difference in found
+                          if node["kind"] == known["kind"] and not difference.is_doubtful
+                          and is_same_place([node[side] for side in "xywh"],
+                                            [known[side] for side in "xywh"])), None)
+
+
+def without_known_looks(nodes, found):
+    return [node for node, difference in with_known_look(nodes, found) if not difference]
+
+
+def drawings_beside_looks(drawings, outlined, found):
+    """The drawings that are judged by their pixels. The colour of a mark that has whole pixels is
+    judged there in every control."""
+    marks = [*drawings["compared"], *({**node, **node["mark"]} for node in outlined if node["mark"])]
+    inks = [
+        {**node, "same_shape": True, "offset": (0, 0)}
+        for node, difference in with_known_look(marks, found)
+        if difference and node["same_shape"] is not None
+        and difference.least_size >= controls.LEAST_SIZE_OF_INK]
+    return {**drawings, "compared": without_known_looks(drawings["compared"], found) + inks}
 
 
 def faults_of_drawings(drawings, max_ink_distance):
@@ -861,6 +1015,20 @@ def inside(kind, place, picture):
         min(math.ceil(x + w - edge), picture.width), min(math.ceil(y + h - edge), picture.height),
     )
     return box if box[0] < box[2] and box[1] < box[3] else None
+
+
+def without_round_line(area, box, place, ground):
+    """The cell of a score without the line of a round one, which its corners cut."""
+    x, y, w, h = place
+    inset = min(ROUND_LINE, w / 10, h / 10)
+    fine = 4
+    kept = Image.new("L", (area.width * fine, area.height * fine), 0)
+    ImageDraw.Draw(kept).ellipse(
+        [fine * (side - box[at % 2]) for at, side in enumerate(
+            (x + inset, y + inset, x + w - inset, y + h - inset))], 255)
+    kept = kept.resize(area.size, Image.Resampling.BOX).point(
+        [0 if value < 128 else 255 for value in range(256)])
+    return Image.composite(area, Image.new("RGB", area.size, ground), kept)
 
 
 def colours_in(area, holes=()):
@@ -1274,6 +1442,10 @@ def compare_ink(trees, reference, candidate, tolerance):
             elif not holes or has_words_beside_its_parts(trees, named):
                 not_judged.append(measured)
             continue
+        if named["kind"] == "radio":
+            place = [named[side] for side in "xywh"]
+            areas = [without_round_line(area, box, place, ground)
+                     for area, ground in zip(areas, grounds)]
         one, other = (ink_of(area, ground, tolerance, drawn)
                       for area, ground in zip(areas, grounds))
         if holes and not one and not other:
@@ -1507,12 +1679,13 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = drawings = outlined = dots = lines = small = rings = marks = None
+    text = drawings = outlined = small_controls = dots = lines = small = rings = marks = None
     if trees:
         only_trees = [tree for _name, tree in trees]
         cut_texts(only_trees)
         places = drawings_of(only_trees, size)
         outlined = compare_outlines(only_trees, reference, candidate, tolerance)
+        small_controls = compare_controls(only_trees, reference, candidate)
         with_outline = [[node[side] for side in "xywh"] for node in outlined]
         with_mark = [it for it in marks_of(only_trees, size)
                      if not any(is_same_place(it[1], other) for other in with_outline)]
@@ -1584,11 +1757,17 @@ def main(argv=None):
         or any(limit is not None for _name, limit, _measured in limits)
     )
     if is_judged and trees:
-        above.extend(faults_of_drawings(drawings, options.max_ink_distance))
-        above.extend(faults_of_outlines(outlined, options.max_ink_distance))
+        above.extend(faults_of_controls(small_controls, options.max_ink_distance))
+        above.extend(faults_of_drawings(
+            drawings_beside_looks(drawings, outlined, small_controls),
+            options.max_ink_distance))
+        above.extend(faults_of_outlines(
+            without_known_looks(outlined, small_controls), options.max_ink_distance))
         above.extend(faults_of_dots(dots, options.max_ink_distance))
-        above.extend(faults_of_lines(lines, options.max_ink_distance))
-        above.extend(faults_of_pictures(small))
+        above.extend(faults_of_lines(
+            {way: without_known_looks(found, small_controls) for way, found in lines.items()},
+            options.max_ink_distance))
+        above.extend(faults_of_pictures(without_known_looks(small, small_controls)))
         above.extend(faults_of_rings(rings))
         above.extend(faults_of_marks(marks, options.max_ink_distance))
         above.extend(faults_of_letters(ink))
@@ -1636,6 +1815,7 @@ def main(argv=None):
         "ink": ink,
         "drawings": drawings,
         "outlines": outlined,
+        "controls": small_controls and [report_of_control(*it) for it in small_controls],
         "dots": dots,
         "lines": lines,
         "pictures": small,

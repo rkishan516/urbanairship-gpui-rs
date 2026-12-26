@@ -231,6 +231,23 @@ test('the stylesheet of a host app stands after the page\'s own styles and befor
   assert.ok(own !== -1 && own < host && host < start, page);
 });
 
+test('the page has the font that --font names, and the browser\'s own without it', () => {
+  const fontOf = (...given) => parseArguments(['--flow', 'f', '--out', 'o', ...given]).font;
+  assert.equal(fontOf(), undefined);
+  assert.doesNotMatch(pageWith({}), /font:/);
+  // The size is what stands after the last comma, as in the option of scene_shot.
+  assert.deepEqual(fontOf('--font', 'Segoe UI,16'), { family: 'Segoe UI', size: 16 });
+  assert.deepEqual(fontOf('--font', 'Made, Up,12.5'), { family: 'Made, Up', size: 12.5 });
+  const page = pageWith({ font: fontOf('--font', 'Segoe UI,16'), hostCss: 'body { color: #0a4d8c }' });
+  const [font, host] = ['body { font: 16px "Segoe UI"; }', 'body { color: #0a4d8c }'].map((text) => page.indexOf(text));
+  assert.ok(font !== -1 && font < host, page);
+});
+
+test('a font name cannot end the style element or its own quotes', () => {
+  const page = pageWith({ font: { family: 'a"</style>\\', size: 16 } });
+  assert.ok(page.includes(String.raw`body { font: 16px "a\22 \3c /style>\5c "; }`), page);
+});
+
 test('a stylesheet that holds a closing style tag does not end early and keeps its text', () => {
   const page = pageWith({ hostCss: 'a::after { content: "</style>" } b::after { content: "</STYLE>" }' });
   // CSS reads a backslash and a slash as a slash.
@@ -377,13 +394,16 @@ test('arguments that cannot be run are refused with the reason', () => {
   for (const place of ['home', '300x120', ',300x120', 'home,300', 'home,0x120', 'home,300x120px']) {
     refused(['--flow', 'f', '--out', 'o', '--embedded', place], /--embedded looks like ID,480x200/);
   }
+  for (const font of ['Arial', 'Arial,', ',16', 'Arial,0', 'Arial,-1', 'Arial,large', 'Arial,16px']) {
+    refused(['--flow', 'f', '--out', 'o', '--font', font], /--font looks like Segoe UI,16/);
+  }
   refused(['--flow', 'f', '--out', 'o', '--fast'], /unknown argument --fast/);
 });
 
 test('the usage names every argument the tool reads', () => {
   const flags = [
     '--flow', '--out', '--mock', '--live', '--site', '--origin', '--background', '--viewport', '--color-scheme',
-    '--host-css', '--html-attr', '--embedded', '--allow-host', '--picture', '--sdk-options', '--step-timeout', '--pending-after', '--profile', '--hide-urls',
+    '--font', '--host-css', '--html-attr', '--embedded', '--allow-host', '--picture', '--sdk-options', '--step-timeout', '--pending-after', '--profile', '--hide-urls',
     '--strict',
   ];
   for (const flag of flags) assert.ok(USAGE.includes(flag), flag);
