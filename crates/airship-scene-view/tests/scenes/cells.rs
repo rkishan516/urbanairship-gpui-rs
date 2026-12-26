@@ -295,13 +295,9 @@ fn an_image_button_without_content_takes_no_room(cx: &mut TestAppContext) {
 fn the_margins_of_a_part_are_the_least_width_of_a_column(cx: &mut TestAppContext) {
     let margin = json!({ "margin": { "start": 7.75, "end": 7.75, "top": 0, "bottom": 0 } });
     let part = merged(sized(json!("33.3%"), json!("auto"), label("Words")), margin);
-    let column = colored(
-        list(
-            "vertical",
-            vec![part, sized(json!("auto"), json!(3), empty("#00FF00"))],
-        ),
-        "#0000FF",
-    );
+    let margin = json!({ "margin": { "start": 1.5, "end": 0.5, "top": 0, "bottom": 0 } });
+    let rest = merged(sized(json!("auto"), json!(3), empty("#00FF00")), margin);
+    let column = colored(list("vertical", vec![part, rest]), "#0000FF");
     let row = list("horizontal", vec![auto(column)]);
     let [_, blue] = seen(cx, cell(json!("100%"), json!("auto"), row));
     assert_eq!([blue[0][0], blue[0][2]], [0., 15.5]);
@@ -486,5 +482,26 @@ fn a_button_alone_in_a_block_stands_in_a_line_of_text() {
                 .all(|(it, other)| (it - other).abs() < 0.51);
             assert!(is_near, "{what}: {found:?}, not {expected:?}");
         });
+    }
+}
+
+#[gpui::test]
+fn a_part_of_a_column_that_only_it_makes_wide_is_a_part_of_its_own_content(
+    cx: &mut TestAppContext,
+) {
+    let part = colored(stack(vec![centered(blue(json!(90), json!(20)))]), "#FF0000");
+    let part = sized(json!("50%"), json!("auto"), part);
+    for (what, other, left, width) in [
+        ("nothing", auto(empty("#00FF00")), 22.5, 45.),
+        (
+            "a box of a stated width",
+            sized(json!(60), json!(10), empty("#00FF00")),
+            15.,
+            30.,
+        ),
+    ] {
+        let column = list("vertical", vec![part.clone(), other]);
+        let [red, _] = seen(cx, cell(json!("auto"), json!("auto"), column));
+        assert_eq!(red, [[left, 0., width, 20.]], "beside {what}");
     }
 }

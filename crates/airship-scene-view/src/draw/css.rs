@@ -334,9 +334,9 @@ impl Tree {
         Solver::new(self, measure).flow(id, room).height
     }
 
-    /// How wide the content of `root` wants to be.
-    pub fn wish(&mut self, root: usize, wish: Wish, measure: &mut dyn Measure) -> f32 {
-        Solver::new(self, measure).wish(root, wish)
+    /// How wide `id` wants to be, with its margins.
+    pub fn wish(&mut self, id: usize, wish: Wish, measure: &mut dyn Measure) -> f32 {
+        Solver::new(self, measure).wish_outside(id, wish)
     }
 }
 

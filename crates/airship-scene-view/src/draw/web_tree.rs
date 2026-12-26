@@ -86,11 +86,11 @@ enum Script {
         items: Vec<(usize, Option<f32>)>,
         gap: f32,
     },
-    /// This part of the width that a column has.
-    PartOfColumn {
-        item: usize,
+    /// These parts of the width that a column has from the rest of its items.
+    PartsOfColumn {
         column: usize,
-        part: f32,
+        parts: Vec<(usize, f32)>,
+        rest: Vec<usize>,
     },
     /// As wide as what is in this box.
     WidthOf { grid: usize, around: usize },
@@ -274,13 +274,13 @@ impl WebTree {
 
     /// How wide the content wants to be.
     pub fn width(&mut self, measure: &mut dyn Measure) -> f32 {
-        self.start();
+        self.start(measure);
         self.tree.wish(self.root, Wish::Most, measure)
     }
 
-    fn start(&mut self) {
+    fn start(&mut self, measure: &mut dyn Measure) {
         for script in &self.scripts {
-            script.start(&mut self.tree);
+            script.start(&mut self.tree, measure);
         }
     }
 
@@ -292,8 +292,8 @@ impl WebTree {
         (top, window): (f32, f32),
         measure: &mut dyn Measure,
     ) -> Vec<Place> {
-        let is_part = |script: &&Script| matches!(script, Script::PartOfColumn { .. });
-        self.start();
+        let is_part = |script: &&Script| matches!(script, Script::PartsOfColumn { .. });
+        self.start(measure);
         let mut places = self.tree.solve(self.root, width, height, measure);
         // The other scripts must not measure what is in a part before it has its width.
         for _ in 0..PASSES {
@@ -337,12 +337,22 @@ fn set(length: &mut Length, new: Length) -> bool {
 
 impl Script {
     /// The web starts with wide parts and makes them narrower until the column rests. From
-    /// nothing, they come to the same width at once.
-    fn start(&self, tree: &mut Tree) {
-        if let Self::PartOfColumn { item, part, .. } = self
-            && *part < 1.
-        {
-            tree.change(*item, |own| own.width = ZERO);
+    /// nothing, they come to the same width at once. Where the rest has no width, it takes them
+    /// for something that it has not measured, and they stay parts for the browser.
+    fn start(&self, tree: &mut Tree, measure: &mut dyn Measure) {
+        let Self::PartsOfColumn { parts, rest, .. } = self else {
+            return;
+        };
+        let has_rest = rest
+            .iter()
+            .any(|item| tree.wish(*item, Wish::Most, measure) > 0.);
+        for (item, part) in parts {
+            let width = match has_rest {
+                true if *part < 1. => ZERO,
+                true => Length::Auto,
+                false => Length::Part(*part),
+            };
+            tree.change(*item, |own| own.width = width);
         }
     }
 
@@ -403,12 +413,16 @@ impl Script {
                     }
                 }
             }
-            Self::PartOfColumn { item, column, part } => {
+            Self::PartsOfColumn { column, parts, .. } => {
                 let inside = places[*column].width - tree.layout(*column).padding.across();
-                let width = Length::Points(inside * part);
-                has_changed |= tree.change(*item, |own| {
-                    set(&mut own.width, width);
-                });
+                for (item, part) in parts {
+                    if matches!(tree.layout(*item).width, Length::Part(_)) {
+                        continue;
+                    }
+                    has_changed |= tree.change(*item, |own| {
+                        set(&mut own.width, Length::Points(inside * part));
+                    });
+                }
             }
             Self::WidthOf { grid, around } => {
                 let inside = places[*around].width - tree.layout(*around).padding.across();
@@ -1204,14 +1218,21 @@ impl<'a> Builder<'a> {
             });
         }
         if is_column && !around.is_wide && widths.has_rest {
+            let mut parts = Vec::new();
+            let mut rest = Vec::new();
             for (item, own) in items.iter().zip(&boxes) {
-                if let Some(part) = part(item.size.width).filter(|part| *part != 1.) {
-                    self.web.scripts.push(Script::PartOfColumn {
-                        item: *own,
-                        column: id,
-                        part,
-                    });
+                match part(item.size.width) {
+                    Some(1.) => {}
+                    Some(part) => parts.push((*own, part)),
+                    None => rest.push(*own),
                 }
+            }
+            if !parts.is_empty() {
+                self.web.scripts.push(Script::PartsOfColumn {
+                    column: id,
+                    parts,
+                    rest,
+                });
             }
         }
         if is_column && !told.is_scrolled && !is_block {
