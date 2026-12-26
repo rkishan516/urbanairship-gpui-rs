@@ -963,6 +963,48 @@ class Pictures(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(report["pictures"][0]["share"], 0, "a pixel of play")
 
+    def test_a_missing_piece_of_a_large_control_is_judged_by_its_own_size(self):
+        """A control made of a layout is a card, of which a badge is less than 2 percent."""
+        def card(*blocks):
+            return picture((22, 12, 76, 56, (238, 242, 246)), *blocks)
+
+        dot, green = (30, 20, 8, 8), (20, 140, 80)
+        for kind in ("radio", "checkbox", "toggle"):
+            shown = self.save("tree.json", tree((kind, 22, 12, 76, 56, True),
+                                                ("container", *dot, True)))
+            for name, other in (
+                ("gone", card()), ("recoloured", card((*dot, (32, 96, 160)))),
+                ("moved", card((38, 20, 8, 8, green))), ("larger", card((30, 20, 14, 14, green))),
+            ):
+                with self.subTest(kind=kind, name=name):
+                    code, _report, err = self.compare(
+                        card((*dot, green)), other, "--reference-tree", shown,
+                        "--max-ink-distance", "32")
+
+                    self.assertEqual(code, 1, err)
+                    self.assertIn("something else is drawn in", err)
+
+    def test_the_mark_of_a_small_control_is_judged_as_a_drawing(self):
+        def box(side, ink=WHITE, ground=(34, 170, 102)):
+            high = side * 3 // 10
+            return picture((40, 25, 30, 30, ground),
+                           (55 - side // 2, 40 - high // 2, side, high, ink))
+
+        for kind in ("checkbox", "radio", "toggle"):
+            shown = self.save("tree.json", tree((kind, 40, 25, 30, 30, True)))
+            for name, other, said in (
+                ("itself", box(14), None),
+                ("larger", box(18), "is another drawing"),
+                ("smaller", box(10), "is another drawing"),
+                ("another ink", box(14, (208, 240, 208)), "the ink of the mark of"),
+            ):
+                with self.subTest(kind=kind, name=name):
+                    code, _report, err = self.compare(
+                        box(14), other, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(code, 1 if said else 0, err)
+                    self.assertIn(said or "", err)
+
     def test_a_detailed_picture_that_another_scaler_made_small_is_the_same(self):
         grain = random.Random(4)
         detailed = Image.new("RGB", (200, 200))

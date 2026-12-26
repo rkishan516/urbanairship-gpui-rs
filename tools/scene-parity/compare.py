@@ -58,9 +58,13 @@ COLOUR_REACH = 64
 # The other kinds of node that may have a border. Its lines lie this close to the edge.
 BORDERED_KINDS = ("checkbox", "radio", "toggle", "image", "container")
 BORDER_REACH = 8
+# The border and the round corners of a small control lie within this share of its smaller side. Its
+# mark is what is further in.
+MARK_ROOM = 0.2
 # The kinds whose whole rectangle is one small picture. It shows something else when more than this
 # share of its pixels is further off than PICTURE_DISTANCE from every pixel next to it.
-PICTURE_KINDS = ("image", "checkbox", "radio", "toggle")
+SELECTABLE_KINDS = ("checkbox", "radio", "toggle")
+PICTURE_KINDS = ("image", *SELECTABLE_KINDS)
 PICTURE_DISTANCE = 32
 # A picture is judged by the mean of so many pixels around each, because two programs that make a
 # detailed picture smaller mix its pixels in different ways.
@@ -252,6 +256,23 @@ def arrows_of(trees, size):
     return clipped(made, size)
 
 
+def marks_of(trees, size):
+    """The places of the marks in the small controls, such as a check, as `drawings_of` gives them.
+    A control made of a layout holds nodes, which are judged one by one."""
+    nodes = [place for tree in trees
+             for _node, place in shown(tree, {node.get("kind") for node in tree["nodes"]})]
+    made = []
+    for node, place in without_twins(
+            found for tree in trees for found in shown(tree, SELECTABLE_KINDS)):
+        if any(holds(place, other) and other[2] * other[3] < place[2] * place[3]
+               and not is_same_place(place, other) for other in nodes):
+            continue
+        x, y, w, h = place
+        edge = MARK_ROOM * min(w, h)
+        made.append((node, place, (x + edge, y + edge, x + w - edge, y + h - edge)))
+    return clipped(made, size)
+
+
 def compare_drawings(drawings, reference, candidate, tolerance):
     """The shape, the place and the colour of each icon in both pictures."""
     compared, on_picture, not_judged = [], [], []
@@ -296,7 +317,8 @@ def placed(node):
 def name_of_drawing(node):
     if node["kind"] == "arrow":
         return f'the arrow of {placed({**node, "kind": "dropdown"})}'
-    return f"the icon of {placed(node)}"
+    what = "mark" if node["kind"] in SELECTABLE_KINDS else "icon"
+    return f"the {what} of {placed(node)}"
 
 
 def different_on_picture(node):
@@ -591,7 +613,7 @@ def find_marks(trees, judged, reference, candidate):
     beyond.paste(0, judged)
     draw = ImageDraw.Draw(beyond)
     for tree in trees:
-        for _node, (x, y, w, h) in shown(tree, PICTURE_KINDS):
+        for _node, (x, y, w, h) in shown(tree, ("image",)):
             draw.rectangle((x - 1, y - 1, x + w, y + h), fill=0)
     differs = beyond.point([0 if value <= PICTURE_DISTANCE else 255 for value in range(256)])
     thick = differs.filter(ImageFilter.MinFilter(MARK_SIDE)).filter(
@@ -1250,8 +1272,9 @@ def main(argv=None):
         only_trees = [tree for _name, tree in trees]
         cut_texts(only_trees)
         places = drawings_of(only_trees, size)
-        drawings = compare_drawings(places + arrows_of(only_trees, size), reference, candidate,
-                                    tolerance)
+        drawings = compare_drawings(
+            places + arrows_of(only_trees, size) + marks_of(only_trees, size),
+            reference, candidate, tolerance)
         icons = icon_areas(drawings, reference, candidate, tolerance)
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
