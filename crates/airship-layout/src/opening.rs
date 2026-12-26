@@ -106,6 +106,10 @@ fn is_at_grid_edge(scene: &SceneState, view: &View) -> bool {
 
 /// Whether the Web SDK has come to the view and fails on it.
 fn breaks(scene: &SceneState, view: &View, unsupported: &Unsupported) -> bool {
+    // It draws an image without a url as nothing. Only its search for pictures fails on one.
+    if unsupported.view_type == "media" && unsupported.stops_unseen {
+        return false;
+    }
     // It builds no indicator outside of a pager controller, so there it misses nothing.
     let counts_pages = || {
         unsupported.view_type == "pager_indicator"

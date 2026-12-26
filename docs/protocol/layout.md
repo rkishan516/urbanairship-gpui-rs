@@ -34,7 +34,7 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
   | Missing | Web shows nothing |
   | --- | --- |
-  | `items` of a `container` or `linear_layout`, and the `view` or `size` of an item in it; the `view` of an item of a `grid_layout` or `pager`; the `image` of an `image_button`; the `url` of an image in `media`. Also `items` or the one `view` of any other layout, controller or stack, if it is null | at all, wherever the view is, because web looks through the whole scene for pictures first |
+  | `items` of a `container` or `linear_layout`, and the `view` or `size` of an item in it; the `view` of an item of a `grid_layout` or `pager`; the `image` of an `image_button`; the `url` of an image in `media`. Also `items` or the one `view` of any other layout, controller or stack, if it is null | at all, wherever the view is, because web looks through the whole scene for pictures first. It leaves out the header and the footer of a grid: there an image in `media` without a `url` leaves its place empty, and any other of these parts stops the message once the grid is built |
   | `style` of a `checkbox`, `radio_input` or `toggle`; `items` of a `grid_layout`, and `columns` in its `config`; the `view` of its `header` or `footer` | once it builds what the view is in, even if the view is hidden |
   | the `view` of a layout or controller that has one; `items` of a `pager` or a stack; `text` or `text_appearance` of a `label`; `label` of a `label_button`; `text_appearance` of a `text_input` or `dropdown_input`; the `styles` in any of these looks, if they are null; `options` of a `dropdown_input`; `position` of an item of a `container`; `reporting_value` of a `radio_input`, a `radio_input_toggle_layout` or a `score_toggle_layout`; `type` or `toggle_colors` in the `style` of a `toggle`; `style` of a `score`; `source` or `style` of a `story_indicator`; `request` or `placeholder` of an `async_view_controller`; `shape` of a shape in a stack; `bindings` of a `pager_indicator` in a pager controller | once it builds the view |
 
@@ -47,7 +47,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   button, such as its colour, stops nothing.
 - When the user gets to such a view after all, web takes the whole message away at once and sends no
   `in_app_resolution`, not even if the same tap dismisses it. Ask `SceneState::is_broken` after each event
-  and do the same. The scene view does.
+  and do the same. The scene view does. An image in `media` without a `url` takes no open message away, also
+  not in content that loads late. Its place stays empty.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
