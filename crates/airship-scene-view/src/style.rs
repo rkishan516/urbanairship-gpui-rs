@@ -20,8 +20,12 @@ pub(crate) fn hsla(color: Rgba) -> Hsla {
     .into()
 }
 
+/// The longest length in Edge.
+const LONGEST: f64 = 33_554_428.;
+
+/// A larger number than the longest length can be infinite as one of GPUI's.
 pub(crate) fn points(value: f64) -> Pixels {
-    px(value as f32)
+    px(value.clamp(-LONGEST, LONGEST) as f32)
 }
 
 /// How long one side of an element is.
@@ -75,7 +79,11 @@ impl Extent {
 pub(crate) enum Shrink {
     #[default]
     ToContent,
+    /// To its longest word, in a row that says in the end how wide it is.
+    ToWords,
     ToNothing,
+    /// To this height.
+    DownTo(f32),
     /// To nothing, before anything else gives way.
     First,
     /// To nothing, after [`Shrink::First`] and before the rest.
@@ -83,6 +91,10 @@ pub(crate) enum Shrink {
     /// To the room of the parent, for what hugs its content and scrolls it.
     ToRoom,
     Never,
+    /// Never, but it is no higher than this.
+    UpTo(f32),
+    /// Never, and it can be wider than the parent, for the content of a scroll area.
+    PastRoom,
 }
 
 /// The place that a parent gives to a view.
@@ -95,6 +107,12 @@ pub(crate) struct Slot {
     /// to rectangles only, so children have to round themselves.
     pub corners: CornerRadius,
     pub shrink: Shrink,
+    /// How high the view is, if that is known before the layout.
+    pub points_high: Option<f32>,
+    /// Whether a parent of free width is only as wide as its other views.
+    pub adds_no_width: bool,
+    /// Whether a column around the view that is too low keeps the room for its content.
+    pub counts: bool,
     /// Where the view sits across the direction of its parent.
     pub align: Option<AlignSelf>,
     /// The plain colour that the view lies on, where that is known.
@@ -108,6 +126,9 @@ impl Slot {
         aspect_ratio: None,
         corners: SQUARE,
         shrink: Shrink::ToContent,
+        points_high: None,
+        adds_no_width: false,
+        counts: false,
         align: None,
         behind: None,
     };
@@ -118,6 +139,14 @@ impl Slot {
             width: Extent::new(size.width, true),
             height: Extent::new(size.height, parent.height.is_known()),
             aspect_ratio: size.aspect_ratio.map(|ratio| ratio as f32),
+            points_high: match size.height {
+                Dimension::Points(height) => Some(height.max(0.) as f32),
+                Dimension::Percent(part) => parent
+                    .known_height()
+                    .map(|height| height * part.max(0.) as f32 / 100.),
+                Dimension::Auto => None,
+            },
+            counts: parent.counts && size.height == Dimension::Auto,
             behind: parent.behind,
             ..Self::FILL
         }
@@ -132,7 +161,18 @@ impl Slot {
         self.width = self.width.within_wrapper();
         self.height = self.height.within_wrapper();
         self.shrink = Shrink::ToContent;
+        self.adds_no_width = false;
         self.align = None;
+        self
+    }
+
+    pub fn known_height(self) -> Option<f32> {
+        self.points_high.filter(|_| self.height.is_known())
+    }
+
+    /// This slot without what lies above and below in it.
+    pub fn less_high(mut self, by: f64) -> Self {
+        self.points_high = self.points_high.map(|height| (height - by as f32).max(0.));
         self
     }
 
@@ -140,6 +180,9 @@ impl Slot {
     pub fn around(mut self, margin: Margin) -> Self {
         self.width = self.width.plus(margin.start.max(0.) + margin.end.max(0.));
         self.height = self.height.plus(margin.top.max(0.) + margin.bottom.max(0.));
+        if let Shrink::DownTo(height) | Shrink::UpTo(height) = &mut self.shrink {
+            *height += (margin.top.max(0.) + margin.bottom.max(0.)) as f32;
+        }
         self.aspect_ratio = None;
         self
     }
@@ -163,11 +206,28 @@ impl Slot {
         self.width.is_whole()
     }
 
+    /// Whether the content has to find out how much of the room it takes. A row of flexbox cannot,
+    /// see [`one_cell`].
+    pub fn fits_content(self) -> bool {
+        !self.width.is_known() && self.shrink != Shrink::ToWords
+    }
+
+    /// A grid of one cell for the words of a label.
+    pub fn cell_of_words(self) -> StyleRefinement {
+        let grid = StyleRefinement::default().grid().grid_rows(1);
+        match (self.width, self.shrink) {
+            (Extent::Hug, Shrink::ToWords) => grid.grid_cols_min_content(1),
+            (Extent::Hug, _) => one_cell(),
+            _ => grid.grid_cols(1),
+        }
+    }
+
     pub fn apply<E: Styled>(self, element: E) -> E {
         let element = match self.width {
             Extent::Points(value) => element.w(px(value)),
             Extent::Part(part) => element.w(relative(part)).min_w_0(),
-            Extent::Hug => element.min_w_0(),
+            Extent::Hug if self.shrink == Shrink::PastRoom => element.min_w_0(),
+            Extent::Hug => element.min_w_0().max_w_full(),
         };
         let element = match self.height {
             Extent::Points(value) => element.h(px(value)),
@@ -175,13 +235,22 @@ impl Slot {
             Extent::Hug => element,
         };
         let mut element = match self.shrink {
-            Shrink::ToContent => element,
+            Shrink::ToContent | Shrink::ToWords => element,
             Shrink::ToNothing => element.min_w_0().min_h_0(),
+            Shrink::DownTo(height) => element.min_w_0().min_h(px(height)),
             Shrink::First => shrinking(element, SHRINKS_FIRST),
             Shrink::Second => shrinking(element, SHRINKS_SECOND),
             Shrink::ToRoom => element.min_h_0().max_h_full(),
-            Shrink::Never => element.flex_none(),
+            Shrink::Never | Shrink::PastRoom => element.flex_none(),
+            Shrink::UpTo(height) => element.flex_none().max_h(px(height)),
         };
+        // A part of a width that is not known yet counts as the content where it is the width,
+        // and as nothing where it is the least one.
+        if let Extent::Part(part) = self.width
+            && self.adds_no_width
+        {
+            element = element.w_0().min_w(relative(part));
+        }
         element.style().align_self = self.align;
         match self.aspect_ratio {
             Some(ratio) if ratio > 0. => element.aspect_ratio(ratio),
@@ -370,6 +439,14 @@ pub(crate) fn round_half_up<E: Styled>(panel: E, window: &Window) -> E {
         .mr(relative(-part))
         .mt(relative(part))
         .mb(relative(-part))
+}
+
+/// A grid of one cell that is as wide as its content and no wider than the room. A row of flexbox
+/// takes the width of its content whatever the room is, so one of free width goes into such a
+/// cell.
+pub(crate) fn one_cell() -> StyleRefinement {
+    let grid = StyleRefinement::default().grid();
+    grid.grid_cols_max_content(1).grid_rows(1)
 }
 
 /// Cuts what does not fit. The view still takes the room that its content needs.

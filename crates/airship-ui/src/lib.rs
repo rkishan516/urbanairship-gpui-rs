@@ -33,7 +33,7 @@ pub use button::Button;
 pub use color::{Scheme, parse_hex, parse_hex_alpha};
 pub use focus::FocusScope;
 #[doc(hidden)]
-pub use focus::{focus_first, is_focus_before_scope, keeps_focus, shows_focus_ring};
+pub use focus::{focus_first, is_focus_before_scope, keeps_focus, pressing_key, shows_focus_ring};
 pub use focus_ring::FocusRing;
 #[doc(hidden)]
 pub use focus_ring::focus_ring_layer;
@@ -55,7 +55,7 @@ pub use rich_text::text_baseline;
 pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
 #[doc(hidden)]
 pub use round_box::{fit_radii, paint_box};
-pub use round_clip::{Reach, RoundClip, paint_picture, round_clip};
+pub use round_clip::{Reach, RoundClip, paint_cut, paint_picture, round_clip};
 pub use scroll_area::{BarPress, ScrollArea, ScrollState};
 pub use scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub use select::{Select, SelectColors, SelectEvent, SelectOption};

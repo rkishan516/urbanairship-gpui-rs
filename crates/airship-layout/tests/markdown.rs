@@ -367,3 +367,26 @@ fn markers_that_never_close_do_not_stop_a_later_link() {
         [text(&open), linked("a", URL)]
     );
 }
+
+#[test]
+fn a_tab_at_the_start_of_a_line_is_four_spaces() {
+    for (source, shown) in [
+        ("\tx", "    x"),
+        ("\t\tx", "        x"),
+        (" \tx", "     x"),
+        ("\t x", "     x"),
+        ("a\n\tx", "a\n    x"),
+        ("a\r\n\tx\ry", "a\n    x\ny"),
+        ("a\n\t\nb", "a\n    \nb"),
+        ("\t- x\n\t1. y", "    - x\n    1. y"),
+        ("**\tx**", "**\tx**"),
+        ("a\tb \t", "a\tb \t"),
+        ("\u{a0}\tx", "\u{a0}\tx"),
+        ("x **\n\ty** \tz", "x **\n    y** \tz"),
+    ] {
+        assert_eq!(parse(source), [text(shown)], "{source:?}");
+    }
+    assert_eq!(parse("\t**x**"), [text("    "), bold("x")]);
+    assert_eq!(parse("**a\n\tx**"), [bold("a\n    x")]);
+    assert_eq!(plain("\tx"), [text("\tx")]);
+}

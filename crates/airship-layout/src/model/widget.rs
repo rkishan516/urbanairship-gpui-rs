@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use serde::de::Error as _;
+use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
@@ -58,9 +58,8 @@ pub struct Lacking {
 
 impl Label {
     pub(super) fn from_value(mut value: Value) -> serde_json::Result<Self> {
-        if let Value::Array(parts) = &value["text"] {
-            let text: String = parts.iter().filter_map(Value::as_str).collect();
-            value["text"] = text.into();
+        if value["text"].is_array() {
+            value["text"] = words(value["text"].take());
         }
         let text = !value["text"].is_string();
         let text_appearance = value["text_appearance"].is_null();
@@ -105,16 +104,60 @@ impl Label {
     }
 }
 
+/// The words of a label can be a list of texts.
+fn words(value: Value) -> Value {
+    let Value::Array(parts) = value else {
+        return value;
+    };
+    let text: String = parts.iter().filter_map(Value::as_str).collect();
+    text.into()
+}
+
+/// What is neither null nor an object says nothing about the look.
+fn look(value: Value) -> Value {
+    if value.is_null() || value.is_object() {
+        value
+    } else {
+        Value::Object(Map::new())
+    }
+}
+
+fn overriding_words<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Override<String>>, D::Error> {
+    overriding(d, words)
+}
+
+fn overriding_look<'de, D>(d: D) -> Result<Vec<Override<TextAppearance>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    overriding(d, look)
+}
+
+/// Overrides whose values are read with `read`, as the label reads its own.
+fn overriding<'de, D, T>(d: D, read: fn(Value) -> Value) -> Result<Vec<Override<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let mut overrides = Value::deserialize(d)?;
+    for it in overrides.as_array_mut().into_iter().flatten() {
+        if let Some(value) = it.get_mut("value") {
+            *value = read(value.take());
+        }
+    }
+    lossy::list(overrides).map_err(D::Error::custom)
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct LabelOverrides {
-    #[serde(deserialize_with = "lossy::list")]
+    #[serde(deserialize_with = "overriding_words")]
     pub text: Vec<Override<String>>,
     #[serde(deserialize_with = "lossy::list")]
     pub r#ref: Vec<Override<String>>,
     #[serde(deserialize_with = "lossy::list")]
     pub refs: Vec<Override<Vec<String>>>,
-    #[serde(deserialize_with = "lossy::list")]
+    #[serde(deserialize_with = "overriding_look")]
     pub text_appearance: Vec<Override<TextAppearance>>,
     #[serde(deserialize_with = "lossy::list")]
     pub icon_start: Vec<Override<FloatingIcon>>,

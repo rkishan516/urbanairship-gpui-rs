@@ -6,6 +6,7 @@ mod button;
 mod choice;
 mod composite;
 mod container;
+mod glyph_room;
 mod gradient;
 mod graphic;
 mod grid;
@@ -15,11 +16,13 @@ mod image;
 mod indicator;
 mod input;
 mod label;
+mod least;
 mod list;
 mod nest;
 mod pager;
 mod pager_controller;
 mod rows;
+mod share_row;
 mod squares;
 
 pub(crate) use container::can_scroll;
@@ -29,14 +32,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use airship_layout::model::{
-    Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind, View,
-    ViewKind,
+    Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind,
+    ToggleStyle, View, ViewKind,
 };
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, DrawnText, FocusRing, Reach, round_clip};
 use gpui::{
-    AnyElement, Context, ElementId, Hsla, IntoElement, Refineable, Role, SharedString,
-    StyleRefinement, Toggled, Window, div, prelude::*,
+    AnyElement, Context, Corners, ElementId, Hsla, IntoElement, Pixels, Refineable, Role,
+    SharedString, StyleRefinement, Toggled, Window, div, prelude::*,
 };
 
 pub(crate) use composite::Composite;
@@ -50,7 +53,7 @@ pub(crate) use pager::PagerMotion;
 use self::list::as_list;
 use crate::paint_order::{Mark, mark_of, shows_itself};
 use crate::scene_view::{SceneView, Under, note_front, note_front_button, note_link};
-use crate::style::{self, Extent, Slot};
+use crate::style::{self, Extent, SQUARE, Slot};
 
 /// The parts of one view that keep state need ids of their own.
 fn part_id(node: NodeId, part: &'static str) -> ElementId {
@@ -233,6 +236,7 @@ impl SceneView {
             behind: self.behind_content(view, slot),
             ..slot
                 .within_wrapper()
+                .less_high(self.borders(view))
                 .with_corners(self.inner_corners(view, slot))
         }
     }
@@ -253,7 +257,25 @@ impl SceneView {
     fn inner_corners(&self, view: &View, slot: Slot) -> CornerRadius {
         let border = self.line(view);
         let width = border.and_then(|it| it.stroke_width).unwrap_or(0.);
-        style::inside_border(self.corners(view, slot), width)
+        let corners = match cuts_content(view) {
+            true => self.corners(view, slot),
+            false if width > 0. => SQUARE,
+            false => slot.corners,
+        };
+        style::inside_border(corners, width)
+    }
+
+    /// The corners of what `view` holds, if its own do not cut that.
+    fn uncut_corners(&self, view: &View, slot: Slot) -> Option<Corners<Pixels>> {
+        if cuts_content(view) {
+            return None;
+        }
+        let inside = self.inside(view, slot);
+        let corners = match button_content(view) {
+            Some(ButtonContent::Layout { view, .. }) => self.corners(view, inside),
+            _ => inside.corners,
+        };
+        Some(graphic::in_pixels(corners))
     }
 
     /// The border to draw around `view`. As in the Web SDK, a picture takes only
@@ -339,6 +361,7 @@ impl SceneView {
         let selector = selector(view);
         let is_bare = frame.is_bare;
         let cover = self.cover(view, slot).filter(|_| !is_bare);
+        let uncut = self.uncut_corners(view, slot);
         let name = match frame.name {
             Name::Inside => None,
             Name::Description => self.description(view.id),
@@ -364,6 +387,7 @@ impl SceneView {
                 .children(cover)
                 .children(frame.children)
                 .map(|button| self.fade_if_off(button, view, slot))
+                .uncut_content(uncut)
                 .into_any_element();
         }
         let mut element = div()
@@ -395,6 +419,7 @@ impl SceneView {
             .children(frame.children);
         round_clip(element)
             .focus_ring(frame.ring)
+            .uncut_content(uncut)
             .into_any_element()
     }
 
@@ -438,6 +463,9 @@ impl SceneView {
             .when(matches!(view.kind, ViewKind::Button(_)), |button| {
                 let focus = self.button_focus(node, cx);
                 let button = button.stop_when_disabled().focus_handle(&focus);
+                let button = button.on_key_up(cx.listener(move |this, event, window, cx| {
+                    this.end_key_on(node, event, window, cx);
+                }));
                 button.on_key_down(cx.listener(move |this, event, window, cx| {
                     if focus.is_focused(window) {
                         this.pass_key_on(node, event, window, cx);
@@ -445,6 +473,14 @@ impl SceneView {
                 }))
             })
             .focus_ring(self.ring_of(view))
+            .when(
+                matches!(view.kind, ViewKind::Checkbox(_) | ViewKind::RadioInput(_)),
+                Button::ring_after_press,
+            )
+            .when(
+                matches!(&view.kind, ViewKind::Toggle(it) if matches!(it.style, ToggleStyle::Checkbox { .. })),
+                Button::square_content,
+            )
             .on_press(cx.listener(if is_control {
                 Self::take_press
             } else {
@@ -500,6 +536,16 @@ impl SceneView {
 
 fn empty(slot: Slot) -> AnyElement {
     slot.apply(div()).into_any_element()
+}
+
+/// Whether round corners of `view` cut what it holds. The Web SDK leaves the content of these
+/// square, over the round border.
+fn cuts_content(view: &View) -> bool {
+    match &view.kind {
+        ViewKind::Button(it) => matches!(it.content, ButtonContent::Label { .. }),
+        ViewKind::Toggle(_) | ViewKind::StackImageView(_) => false,
+        _ => true,
+    }
 }
 
 fn button_content(view: &View) -> Option<&ButtonContent> {
@@ -590,7 +636,7 @@ pub(crate) fn ends_clicks_when_off(view: &View, under: Under) -> bool {
         | ViewKind::Toggle(_)
         | ViewKind::Dropdown(_) => true,
         // Beside its numbers a score is no control.
-        ViewKind::Score(_) => under == Under::Control,
+        ViewKind::Score(_) => matches!(under, Under::Number(_)),
         _ => false,
     }
 }

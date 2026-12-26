@@ -195,7 +195,7 @@ impl SceneView {
         id: ElementId,
         cx: &mut Context<Self>,
     ) -> Button {
-        note_front_button(Button::new(id), node, Under::Control, cx)
+        note_front_button(Button::new(id), node, Under::Number(score), cx)
             .role(Role::RadioButton)
             .aria_label(score.to_string())
             .debug_selector(|| format!("score-{score}"))
@@ -203,6 +203,7 @@ impl SceneView {
             // The score is dimmed as a whole.
             .opacity(1.)
             .focus_ring(FocusRing::Auto)
+            .ring_after_press()
             .on_press(cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, event, window, cx| {
                 let selected = SceneEvent::ScoreSelected { input: node, score };

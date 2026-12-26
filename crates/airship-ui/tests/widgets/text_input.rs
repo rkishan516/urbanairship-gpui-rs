@@ -456,6 +456,32 @@ fn a_page_key_scrolls_the_page_once_the_caret_is_at_the_end(cx: &mut TestAppCont
     }
 }
 
+/// As in Edge, where it selects up to the end or the start and leaves the page where it is, also
+/// once there is nothing more to select.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn a_page_key_with_shift_does_not_scroll(cx: &mut TestAppContext) {
+    let (one, _, page, cx) = fields(cx);
+    one.update(cx, |input, cx| input.set_text("one two", cx));
+    let focus = one.read_with(cx, |input, cx| input.focus_handle(cx));
+    crate::focus(cx, &focus);
+    for (start, key, selected) in [
+        ("home", "shift-pagedown", [0, 7]),
+        ("end", "shift-pageup", [0, 7]),
+        ("end", "shift-pagedown", [7, 7]),
+        ("home", "shift-pageup", [0, 0]),
+    ] {
+        cx.simulate_keystrokes(start);
+        settle(cx);
+        page.handle().set_offset(point(px(0.), px(-2.)));
+        settle(cx);
+        cx.simulate_keystrokes(key);
+        settle(cx);
+        assert_eq!(selection(&one, cx), selected, "{key} from {start}");
+        assert_eq!(page.handle().offset().y, px(-2.), "{key} from {start}");
+    }
+}
+
 #[gpui::test]
 fn clipboard_and_undo(cx: &mut TestAppContext) {
     let (_, input, cx) = form(cx, false);

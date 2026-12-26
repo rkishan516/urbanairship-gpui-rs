@@ -10,7 +10,7 @@ use airship_layout::model::{
 use airship_layout::scene::{LabelContent, SceneEvent};
 use airship_ui::{DrawnText, FocusRing, RichText, SpanStyle, TextSpan, font_features};
 use gpui::{
-    AnyElement, Context, FontFeatures, FontWeight, Hsla, Pixels, Role, SharedString,
+    AnyElement, Context, Div, FontFeatures, FontWeight, Hsla, Pixels, Role, SharedString,
     StyleRefinement, div, font, prelude::*, px, relative, rgb,
 };
 
@@ -86,7 +86,13 @@ impl SceneView {
         };
         let children = self.draw_words(view.id, &content, &text, slot, words, cx);
         let mut frame = Frame::column(children);
-        frame.layout = self.words_layout(&appearance, cx);
+        frame.layout = if hugs(slot.height) {
+            let mut layout = self.text_style(&appearance, cx);
+            layout.refine(&style::clip(slot.cell_of_words()));
+            layout
+        } else {
+            self.words_layout(&appearance, slot, cx)
+        };
         if appearance.alignment.is_none() && self.state.is_in_button(view.id) {
             frame.layout = frame.layout.text_center();
         }
@@ -107,15 +113,28 @@ impl SceneView {
         self.frame(view, slot, frame, cx)
     }
 
-    /// The style of a row with words and icons in it. When the layout states no
-    /// alignment, words that leave room beside them are in the middle, and the
-    /// rows of a text that fills the width are at the start.
+    /// The style of the frame of a label or button in `slot`. In one of free width the words are
+    /// in a row in it, else it is that row.
     pub(super) fn words_layout(
         &self,
         appearance: &TextAppearance,
+        slot: Slot,
         cx: &mut Context<Self>,
     ) -> StyleRefinement {
-        let layout = self.text_style(appearance, cx).flex().items_center();
+        let mut layout = self.text_style(appearance, cx);
+        layout.refine(&if slot.fits_content() {
+            style::one_cell()
+        } else {
+            self.words_row(appearance)
+        });
+        layout
+    }
+
+    /// The style of a row with words and icons in it. When the layout states no
+    /// alignment, words that leave room beside them are in the middle, and the
+    /// rows of a text that fills the width are at the start.
+    fn words_row(&self, appearance: &TextAppearance) -> StyleRefinement {
+        let layout = StyleRefinement::default().flex().items_center();
         let layout = match appearance.alignment {
             Some(TextAlignment::Center) | None => layout.justify_center(),
             // GPUI's start is the left side also in a reversed row.
@@ -151,8 +170,12 @@ impl SceneView {
             .min_w_0()
             .letter_spacing(self.letter_spacing(content.appearance))
             .right_to_left(self.is_rtl())
-            .focus_ring(FocusRing::Auto);
+            .focus_ring(FocusRing::Auto)
+            .cut_focus_ring();
         let mut aside = None;
+        // Words that are higher than their label start at its top. Only in the cell of a grid do
+        // margins put them in the middle of the rest of the room.
+        let is_in_cell = matches!(words_of, WordsOf::Label { .. }) && hugs(slot.height);
         match words_of {
             WordsOf::Label { alert, drawn } => {
                 let selection = self.add_words(node, self.plain(node, content, text), &drawn);
@@ -169,8 +192,14 @@ impl SceneView {
             if self.is_on_pages(node) {
                 words = words.fixed_links();
             }
-            words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {
-                this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
+            let control = self.control_around(node);
+            words = words.links_in_control(control.is_some());
+            words = words.on_link(cx.listener(move |this, link: &SharedString, window, cx| {
+                let event = match control {
+                    Some(control) => SceneEvent::Tapped(control),
+                    None => SceneEvent::LinkTapped(link.to_string()),
+                };
+                this.apply(event, window, cx);
             }));
         }
         let size = self.font_size(content.appearance);
@@ -179,13 +208,25 @@ impl SceneView {
         if content.appearance.line_height_multiplier.is_some() && raised > 0. {
             words = words.raised(style::points(raised));
         }
-        let words = if hugs(slot.height) {
-            words.into_any_element()
-        } else {
-            let mut area = div().min_w_0().h_full().child(words.fill_height());
+        // Rows lower than their letters cut them, at the box of the rows together.
+        let cuts = raised < 0.;
+        let clipped = |area: Div| {
+            let mut area = area.min_w_0();
             area.style()
                 .refine(&style::clip(StyleRefinement::default()));
-            area.into_any_element()
+            area
+        };
+        let words = match (hugs(slot.height), cuts) {
+            (true, false) => words.into_any_element(),
+            (true, true) => clipped(div()).child(words).into_any_element(),
+            (false, false) => clipped(div().h_full())
+                .child(words.fill_height())
+                .into_any_element(),
+            (false, true) => {
+                let rows = clipped(div().min_h_0()).child(words.fill_height());
+                let area = div().min_w_0().h_full().flex().flex_col().justify_center();
+                area.child(rows).into_any_element()
+            }
         };
         let icon = |part, icon: Option<&FloatingIcon>, is_first: bool| {
             let icon = icon?;
@@ -203,7 +244,23 @@ impl SceneView {
         let start = icon("icon_start", content.icon_start, true);
         let end = icon("icon_end", content.icon_end, false);
         let words = start.into_iter().chain([words]).chain(end);
+        if slot.fits_content() || is_in_cell {
+            let row = div().min_w_0().children(words);
+            let mut row = row.when(is_in_cell, |row| row.my_auto());
+            row.style().refine(&self.words_row(content.appearance));
+            return [row.into_any_element()].into_iter().chain(aside).collect();
+        }
         words.chain(aside).collect()
+    }
+
+    /// The button around `node` that takes the clicks on its links, as in the Web SDK. One that is
+    /// off leaves them alone.
+    fn control_around(&self, node: NodeId) -> Option<NodeId> {
+        let around = self.state.with_parents(node);
+        let mut controls = around
+            .filter(|view| matches!(view.kind, ViewKind::Button(_) | ViewKind::ToggleLayout(_)));
+        let control = controls.find(|view| self.state.is_enabled(view.id))?;
+        Some(control.id)
     }
 
     fn span(&self, run: &Run, content: &LabelContent<'_>) -> TextSpan {

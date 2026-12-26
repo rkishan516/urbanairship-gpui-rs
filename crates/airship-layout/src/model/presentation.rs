@@ -1,6 +1,6 @@
 //! Where and how a layout is placed in the window.
 
-use serde::de::Error as _;
+use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -55,8 +55,20 @@ pub struct Modal {
     pub dismiss_on_touch_outside: bool,
     #[serde(default, deserialize_with = "lossy::field")]
     pub device: Device,
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "placements_of_modal")]
     pub placements: Placements<ModalPlacement>,
+}
+
+/// The Web SDK looks at the default of a modal even while a selector applies.
+fn placements_of_modal<'de, D>(d: D) -> Result<Placements<ModalPlacement>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let placements = Placements::deserialize(d)?;
+    if placements.lacks_default {
+        return Err(D::Error::custom("no default_placement with a size"));
+    }
+    Ok(placements)
 }
 
 /// Fills a slot that the app reserves under `embedded_id`.
@@ -68,36 +80,126 @@ pub struct Embedded {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(bound = "P: serde::de::DeserializeOwned")]
+#[serde(
+    try_from = "PlacementsWire",
+    bound = "P: Clone + Default + DeserializeOwned"
+)]
 pub struct Placements<P> {
-    #[serde(rename = "default_placement")]
     pub default: P,
-    #[serde(
-        default,
-        rename = "placement_selectors",
-        deserialize_with = "lossy::list"
-    )]
     pub selectors: Vec<PlacementSelector<P>>,
+    /// The default cannot be read, and an empty one stands in for it.
+    lacks_default: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlacementSelector<P> {
-    #[serde(flatten)]
     pub condition: Condition,
     pub placement: P,
+    /// The placement cannot be read, and an empty one stands in for it.
+    is_unplaced: bool,
+}
+
+#[derive(Deserialize)]
+struct PlacementsWire {
+    #[serde(default)]
+    default_placement: Value,
+    #[serde(default)]
+    placement_selectors: Value,
+}
+
+impl<P: Clone + Default + DeserializeOwned> TryFrom<PlacementsWire> for Placements<P> {
+    type Error = serde_json::Error;
+
+    fn try_from(wire: PlacementsWire) -> serde_json::Result<Self> {
+        let default = serde_json::from_value(wire.default_placement);
+        let selectors = match wire.placement_selectors {
+            Value::Null => Vec::new(),
+            Value::Array(items) => items
+                .into_iter()
+                .filter_map(|it| PlacementSelector::from_value(it, default.as_ref().ok()))
+                .collect(),
+            _ => vec![PlacementSelector::without_placement(Condition::default())],
+        };
+        let lacks_default = default.is_err();
+        let default = match default {
+            Err(error) if selectors.is_empty() => return Err(error),
+            default => default.unwrap_or_default(),
+        };
+        Ok(Self {
+            default,
+            selectors,
+            lacks_default,
+        })
+    }
+}
+
+impl<P: Clone + Default + DeserializeOwned> PlacementSelector<P> {
+    /// None if it never applies.
+    ///
+    /// The Web SDK cannot ask null for its conditions and shows nothing. It finds none in any other
+    /// value that is no object. Without a placement the default counts.
+    fn from_value(value: Value, default: Option<&P>) -> Option<Self> {
+        let placement = value.get("placement").cloned().unwrap_or_default();
+        let condition = match value {
+            Value::Null => return Some(Self::without_placement(Condition::default())),
+            Value::Object(_) => serde_json::from_value(value).ok()?,
+            _ => Condition::default(),
+        };
+        let placement = if placement.is_null() {
+            default.cloned()
+        } else {
+            serde_json::from_value(placement).ok()
+        };
+        Some(match placement {
+            Some(placement) => Self {
+                condition,
+                placement,
+                is_unplaced: false,
+            },
+            None => Self::without_placement(condition),
+        })
+    }
+
+    fn without_placement(condition: Condition) -> Self {
+        Self {
+            condition,
+            placement: P::default(),
+            is_unplaced: true,
+        }
+    }
 }
 
 impl<P> Placements<P> {
     /// The placement of the first selector that matches, or the default.
     pub fn resolve(&self, environment: &Environment) -> &P {
+        self.selector(environment)
+            .map_or(&self.default, |it| &it.placement)
+    }
+
+    /// Whether what applies cannot be read. The Web SDK shows nothing of the scene then.
+    fn is_unplaced(&self, environment: &Environment) -> bool {
+        self.selector(environment)
+            .map_or(self.lacks_default, |it| it.is_unplaced)
+    }
+
+    fn selector(&self, environment: &Environment) -> Option<&PlacementSelector<P>> {
         self.selectors
             .iter()
             .find(|it| it.condition.matches(environment))
-            .map_or(&self.default, |it| &it.placement)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+impl Presentation {
+    pub(crate) fn is_unplaced(&self, environment: &Environment) -> bool {
+        match self {
+            Self::Banner(it) => it.placements.is_unplaced(environment),
+            Self::Modal(it) => it.placements.is_unplaced(environment),
+            Self::Embedded(it) => it.placements.is_unplaced(environment),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct BannerPlacement {
     #[serde(default, deserialize_with = "lossy::field")]
     pub margin: Margin,
@@ -167,7 +269,7 @@ fn bool_or_yes<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     lossy::field::<D, Option<bool>>(d).map(|it| it.unwrap_or(true))
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct ModalPlacement {
     #[serde(default, deserialize_with = "lossy::field")]
     pub margin: Margin,
@@ -204,7 +306,7 @@ pub struct WebPlacement {
     pub ignore_shade: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct EmbeddedPlacement {
     #[serde(default, deserialize_with = "lossy::field")]
     pub margin: Margin,

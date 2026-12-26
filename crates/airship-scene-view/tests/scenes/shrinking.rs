@@ -1,7 +1,7 @@
 //! How the items of rows and columns share the room that they have, and give way when there is too
 //! little. The numbers were measured in the Web SDK, in a window of 480 by 640.
 
-use gpui::{TestAppContext, px};
+use gpui::{TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -291,4 +291,330 @@ fn a_short_label_beside_a_long_one_stays_in_one_row(cx: &mut TestAppContext) {
     let mut scene = scene(cx, list("horizontal", items.to_vec()));
     let height = scene.at("right side").size.height;
     assert!(height < px(20.), "{height}");
+}
+
+/// Two views of a kind stand over a label of 20 in a column of 30. The numbers are where that
+/// label begins. What gives way to nothing leaves it at 10.
+#[gpui::test]
+fn what_holds_a_control_keeps_the_room_for_it_in_a_low_column(cx: &mut TestAppContext) {
+    let block = || sized(json!(30), json!(30), empty("#0000FF"));
+    let words = || hugging(label("Words"));
+    let press = || hugging(button("press", json!({ "label": label("Go") })));
+    let field = || {
+        let looks = json!({ "text_appearance": { "font_size": 14 } });
+        hugged(text_input("name", "text", looks))
+    };
+    let column = |items| list("vertical", items);
+    let row = |items| list("horizontal", items);
+    let middle = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+    let stack = |items: Vec<Value>| {
+        let items = items.into_iter().map(|item| merged(item, middle.clone()));
+        json!({ "type": "container", "items": items.collect::<Vec<_>>() })
+    };
+    let kinds = [
+        ("a text", words(), 10.),
+        ("a button", press(), 48.),
+        ("a field", field(), 20.),
+        ("a stack of a box", hugging(stack(vec![block()])), 60.),
+        ("a stack of a button", hugging(stack(vec![press()])), 48.),
+        ("a stack of a text", hugging(stack(vec![words()])), 10.),
+        (
+            "a row with a box",
+            hugging(row(vec![words(), block()])),
+            60.,
+        ),
+        ("a row of a text", hugging(row(vec![words()])), 10.),
+        ("texts", hugging(column(vec![words(), words()])), 10.),
+        ("one box", hugging(column(vec![block()])), 10.),
+        ("boxes", hugging(column(vec![block(), block()])), 120.),
+        ("buttons", hugging(column(vec![press(), press()])), 96.),
+        (
+            "text, button",
+            hugging(column(vec![words(), press()])),
+            81.6,
+        ),
+        ("button, text", hugging(column(vec![press(), words()])), 48.),
+        (
+            "a list, button",
+            hugging(column(vec![hugging(scrolling(label(&rows(9)))), press()])),
+            48.,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, view, begins) in kinds {
+        let end = sized(json!(50), json!(20), label("end"));
+        let low = sized(json!(200), json!(30), column(vec![view.clone(), view, end]));
+        let top = f32::from(scene(cx, column(vec![low])).at("end").top());
+        if (top - begins).abs() > 1. {
+            wrong.push(format!("{name}: {top}, not {begins}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A button under a text, with a long label, in a column of 90 that is itself in a low column.
+#[gpui::test]
+fn a_long_button_in_a_low_column_is_no_wider_than_its_column(cx: &mut TestAppContext) {
+    let words = label("several words that take some rows");
+    let press = button("press", json!({ "label": words }));
+    let press = sized(json!("100%"), json!("auto"), press);
+    let inner = list("vertical", vec![hugging(label("Words")), press]);
+    let inner = sized(json!(90), json!("auto"), inner);
+    let end = sized(json!(50), json!(20), label("end"));
+    let low = sized(json!(200), json!(30), list("vertical", vec![inner, end]));
+    let mut scene = scene(cx, list("vertical", vec![low]));
+    assert_eq!(scene.at("press").size.width, px(90.));
+}
+
+/// The first button does not get lower than 24, so nothing of it lies over the one below.
+#[gpui::test]
+fn a_press_in_a_column_that_is_too_low_is_for_one_button(cx: &mut TestAppContext) {
+    let margin = json!({ "margin": { "top": 4, "bottom": 4 } });
+    let first = merged(hugged(button("first", json!({}))), margin);
+    let second =
+        json!({ "type": "button_layout", "identifier": "second", "view": empty("#FF0000") });
+    let second = sized(json!("100%"), json!(20), second);
+    let column = list("vertical", vec![first, second]);
+    let low = sized(json!("100%"), json!(40), column);
+    let mut scene = scene(cx, list("vertical", vec![low]));
+    let mut taps = Vec::new();
+    for y in 0..40 {
+        scene.reports();
+        scene.click_at(point(px(240.), px(y as f32 + 0.5)));
+        let reports = scene.reports().into_iter();
+        taps.push(reports.filter(|it| it[0] == "in_app_button_tap").count());
+    }
+    assert!(taps.contains(&1));
+    assert!(taps.iter().all(|taps| *taps <= 1), "{taps:?}");
+}
+
+/// A text has nothing left once boxes of fixed height fill the column. Then it shows in full, but
+/// no higher than the column.
+#[gpui::test]
+fn a_text_that_has_no_room_left_shows_in_full(cx: &mut TestAppContext) {
+    let red_height = |scene: &mut Scene<'_>| {
+        let boxes = scene.boxes("panel", RED);
+        boxes.iter().map(|it| it[3]).collect::<Vec<_>>()
+    };
+    let text = |count| hugged(red(label(&rows(count))));
+    for (room, count, expected) in [
+        (json!(30), 1, 16.8),
+        (json!(30), 4, 30.),
+        (json!(41), 4, 1.),
+        (json!("5%"), 1, 16.8),
+        (json!("10%"), 4, 24.),
+    ] {
+        let column = list("vertical", vec![text(count), block(json!(40), "#0000FF")]);
+        let low = sized(json!("100%"), room.clone(), column);
+        let stack = json!({ "type": "container", "items": [merged(low, json!({
+            "position": { "horizontal": "start", "vertical": "top" },
+        }))] });
+        let shown = red_height(&mut scene(cx, stack));
+        assert!(
+            shown.len() == 1 && (shown[0] - expected).abs() <= 0.5,
+            "{count} rows in {room}: {shown:?}, not {expected}"
+        );
+    }
+}
+
+/// The margins alone fill these columns, so the texts show in full. The margins do not count for
+/// what is no higher than the column.
+#[gpui::test]
+fn a_text_between_margins_that_fill_the_column_shows_in_full(cx: &mut TestAppContext) {
+    for (room, count, margin, expected) in [(40, 1, 14, 16.8), (20, 2, 6, 20.), (20, 1, 10, 16.8)] {
+        for width in ["100%", "auto"] {
+            let text = |text: &str| {
+                let text = sized(json!(width), json!("auto"), label(text));
+                merged(
+                    text,
+                    json!({ "margin": { "top": margin, "bottom": margin } }),
+                )
+            };
+            let first: &'static str = rows(count).leak();
+            let second: &'static str = first.replace("One", "Another").leak();
+            let column = list("vertical", vec![text(first), text(second)]);
+            let low = sized(json!(300), json!(room), column);
+            let mut scene = scene(cx, list("vertical", vec![low]));
+            let shown = [first, second].map(|text| scene.at(text));
+            let step = expected + 2. * margin as f32;
+            for (text, top) in shown.iter().zip([margin as f32, margin as f32 + step]) {
+                let is_there = (text.top().as_f32() - top).abs() <= 0.6;
+                let is_as_high = (text.size.height.as_f32() - expected).abs() <= 0.6;
+                assert!(
+                    is_there && is_as_high,
+                    "{count} rows between {margin} in {room}: {shown:?}, not {expected} at {top}"
+                );
+            }
+        }
+    }
+}
+
+/// The fixed heights fill these columns to the pixel. The Web SDK then shows the text in full,
+/// unless something of `auto` height keeps a part of its own, here the button.
+#[gpui::test]
+fn a_text_gives_way_to_a_button_that_just_fits(cx: &mut TestAppContext) {
+    let fixed = |height: u32| sized(json!("100%"), json!(height), empty("#FFFFFF"));
+    let go = || sized(json!("100%"), json!("auto"), button("go", json!({})));
+    let around = || {
+        let column = list("vertical", vec![fixed(24)]);
+        sized(json!("100%"), json!("auto"), column)
+    };
+    for (what, items, expected) in [
+        ("fixed heights", vec![fixed(24), fixed(36)], 16.8),
+        ("a button", vec![go(), fixed(36)], 0.),
+        ("a button that does not fit", vec![go(), fixed(37)], 16.8),
+        ("a column", vec![around(), fixed(36)], 0.),
+    ] {
+        let text = sized(json!("100%"), json!("auto"), label("One"));
+        let items = [vec![text], items].concat();
+        let low = sized(json!(300), json!(60), list("vertical", items));
+        let mut scene = scene(cx, list("vertical", vec![low]));
+        let height = scene.at("One").size.height.as_f32();
+        let is_as_high = (height - expected).abs() <= 0.6;
+        assert!(is_as_high, "beside {what}: {height}, not {expected}");
+    }
+}
+
+/// Each gives way by a part of its whole height, the padding of the buttons included, until the
+/// buttons are down to their padding. The Web SDK shows a text of 22 above buttons of 24.
+#[gpui::test]
+fn a_text_and_buttons_give_way_in_proportion_to_their_heights(cx: &mut TestAppContext) {
+    let mut high = |room: f64| {
+        let items = vec![
+            hugged(red(label(&rows(4)))),
+            hugged(button("up", json!({}))),
+            hugged(button("down", json!({}))),
+        ];
+        let column = sized(json!(300), json!(room), list("vertical", items));
+        let boxes = scene(cx, list("vertical", vec![column])).boxes("panel", RED);
+        boxes.iter().map(|it| it[3]).collect::<Vec<_>>()
+    };
+    assert_eq!(high(70.), [22.]);
+    // 148.8 has to become 100, of which the text is 67.2.
+    assert_eq!(high(100.), [45.]);
+}
+
+/// A label button in a container keeps its padding at the sides also where its width is a part of
+/// the container, so 6 of its 30 are left for the text. In a column the text has all of the 30.
+#[gpui::test]
+fn a_label_button_of_partial_width_keeps_its_padding_in_a_container(cx: &mut TestAppContext) {
+    let go = |width: Value| {
+        let label = json!({ "label": label("Aa Bb") });
+        sized(width, json!("auto"), button("go", label))
+    };
+    let placed = |item: Value| {
+        merged(
+            item,
+            json!({ "position": { "horizontal": "center", "vertical": "center" } }),
+        )
+    };
+    let stack = |width| json!({ "type": "container", "items": [placed(go(width))] });
+    let mut high = |view: Value| {
+        let view = sized(json!(60), json!(200), view);
+        let mut scene = scene(cx, list("vertical", vec![view]));
+        let place = scene.at("go");
+        [place.size.width, place.size.height].map(f32::from)
+    };
+    for (view, width, height) in [
+        (stack(json!("50%")), 30., 24. + 4. * 16.8),
+        (stack(json!("100%")), 60., 24. + 2. * 16.8),
+        (stack(json!(40)), 40., 24. + 2. * 16.8),
+        (
+            list("vertical", vec![go(json!("50%"))]),
+            30.,
+            24. + 2. * 16.8,
+        ),
+    ] {
+        let shown = high(view);
+        assert!(
+            (shown[0] - width).abs() <= 1. && (shown[1] - height).abs() <= 1.,
+            "{shown:?}, not {width} by {height}"
+        );
+    }
+}
+
+/// A label button in a column in a column that is too low has room for its padding only, but shows
+/// in full from there down. The next one lies over it and takes the press.
+#[gpui::test]
+fn label_buttons_in_a_nested_low_column_lie_over_each_other(cx: &mut TestAppContext) {
+    let items = ["up", "down"].map(|it| hugged(button(it, json!({}))));
+    let nested = hugged(list("vertical", items.to_vec()));
+    let column = sized(json!(200), json!(30), list("vertical", vec![nested]));
+    let mut scene = scene(cx, list("vertical", vec![column]));
+    let [up, down] = ["up", "down"].map(|it| scene.at(it));
+    let close = |it: gpui::Pixels, expected: f32| (f32::from(it) - expected).abs() <= 1.;
+    assert!(close(down.top() - up.top(), 24.), "{up:?} {down:?}");
+    for place in [up, down] {
+        assert!(close(place.size.height, 40.8), "{place:?}");
+    }
+    scene.click_at(point(up.center().x, up.top() + px(27.)));
+    let reports = scene.reports().into_iter();
+    let taps: Vec<_> = reports
+        .filter(|it| it[0] == "in_app_button_tap")
+        .map(|it| it[1]["button_identifier"].clone())
+        .collect();
+    assert_eq!(taps, ["down"]);
+}
+
+/// Where the width of that column comes from its items, its buttons give way.
+#[gpui::test]
+fn label_buttons_in_a_nested_low_column_of_automatic_width_shrink(cx: &mut TestAppContext) {
+    let items = ["up", "down"].map(|it| hugged(button(it, json!({}))));
+    let nested = json!({
+        "size": { "width": "auto", "height": "auto" },
+        "view": list("vertical", items.to_vec()),
+    });
+    let column = sized(json!(200), json!(30), list("vertical", vec![nested]));
+    let mut scene = scene(cx, list("vertical", vec![column]));
+    for it in ["up", "down"] {
+        let place = scene.at(it);
+        assert!(
+            (f32::from(place.size.height) - 24.).abs() <= 1.,
+            "{place:?}"
+        );
+    }
+}
+
+/// The row gets the 30 that the box leaves of 70. The buttons in it are higher.
+#[gpui::test]
+fn items_too_high_for_a_low_row_go_past_the_edges_that_they_are_not_placed_at(
+    cx: &mut TestAppContext,
+) {
+    let items = ["top", "center", "bottom"].map(|place| {
+        let position = json!({ "position": { "horizontal": "center", "vertical": place } });
+        merged(
+            sized(json!(100), json!("auto"), button(place, json!({}))),
+            position,
+        )
+    });
+    let unplaced = sized(json!(100), json!("auto"), button("unplaced", json!({})));
+    let row = list("horizontal", [items.to_vec(), vec![unplaced]].concat());
+    let rest = sized(json!("100%"), json!(40), empty("#FF0000"));
+    let column = list("vertical", vec![rest, hugged(row)]);
+    let column = sized(json!(400), json!(70), column);
+    let mut scene = scene(cx, list("vertical", vec![column]));
+    let [top, center, bottom, unplaced] =
+        ["top", "center", "bottom", "unplaced"].map(|it| scene.at(it));
+    let row = top.top();
+    let middle = f32::from(center.center().y - row);
+    let end = f32::from(bottom.bottom() - row);
+    assert!((middle - 15.).abs() <= 1., "{middle}");
+    assert!((end - 30.).abs() <= 1., "{end}");
+    assert_eq!(unplaced.top(), row);
+}
+
+/// Without a spacing and with items of automatic size only, but as wide as its parent.
+#[gpui::test]
+fn label_buttons_of_automatic_width_in_a_nested_low_column_lie_over_each_other(
+    cx: &mut TestAppContext,
+) {
+    let items = ["up", "down"].map(|it| {
+        let size = json!({ "width": "auto", "height": "auto" });
+        json!({ "size": size, "view": button(it, json!({})) })
+    });
+    let nested = hugged(list("vertical", items.to_vec()));
+    let column = sized(json!(200), json!(30), list("vertical", vec![nested]));
+    let mut scene = scene(cx, list("vertical", vec![column]));
+    let [up, down] = ["up", "down"].map(|it| f32::from(scene.at(it).top()));
+    assert!((down - up - 24.).abs() <= 1., "{up} {down}");
 }

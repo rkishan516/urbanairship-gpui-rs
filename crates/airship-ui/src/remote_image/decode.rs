@@ -21,8 +21,8 @@ pub(super) const MAX_DECODED_BYTES: u64 = 128 * 1024 * 1024;
 /// What a still image may take while it is decoded, so that a large photo can be
 /// kept in a smaller size. A file of a few kilobytes can ask for gigabytes.
 const MAX_STILL_BYTES: u64 = 512 * 1024 * 1024;
-/// How far into a file `<svg` is looked for. A licence can come before it.
-const SVG_HEAD_BYTES: usize = 16 * 1024;
+/// The same for a damaged image, which is there twice for a moment.
+const MAX_DAMAGED_BYTES: u64 = 384 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// A frame costs memory of its own, also when it has only one pixel.
 const MAX_FRAMES: u64 = 1000;
@@ -41,6 +41,7 @@ impl LoadedImage {
     /// Reads the file of an image, as [`RemoteImage`](super::RemoteImage) does. It takes long
     /// for a large image, so do it in the background.
     pub fn decode(bytes: Vec<u8>) -> Result<Self, ImageError> {
+        let bytes = in_utf8(bytes);
         let may_show = match sniff(&bytes) {
             Some(format) => header::is_enough(format, &bytes),
             None => is_foreign(&bytes),
@@ -101,6 +102,7 @@ pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<LoadedImage> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(failure("the image file is too large").into());
     }
+    let bytes = in_utf8(bytes);
     let format = sniff(&bytes).ok_or_else(|| failure("unknown image format"))?;
     let frames = match format {
         ImageFormat::Svg => return svg::decode(bytes),
@@ -199,18 +201,43 @@ fn without_gray_end(image: DynamicImage) -> DynamicImage {
 
 /// What can be decoded of a damaged image. The rest is transparent, as in a browser.
 fn beginning<D: ImageDecoder>(open: impl Fn() -> ImageResult<D>) -> gpui::Result<DynamicImage> {
+    if open()?.total_bytes() > MAX_DAMAGED_BYTES {
+        return Err(failure("the damaged image has too many pixels").into());
+    }
     let over = |ground| {
         let decoder = open()?;
-        DynamicImage::from_decoder(Tolerant { decoder, ground }).map(DynamicImage::into_rgba8)
+        DynamicImage::from_decoder(Tolerant { decoder, ground })
     };
     // The decoders do not tell how far they came. What they leave alone keeps the ground.
-    let (mut pixels, other) = (over(0)?, over(u8::MAX)?);
-    for (pixel, other) in pixels.pixels_mut().zip(other.pixels()) {
-        if pixel != other {
+    let (image, other) = (over(0)?, over(u8::MAX)?);
+    let missing = differences(&image, &other);
+    // Before the pixels take their final form, which can be four times as large.
+    drop(other);
+    let mut pixels = image.into_rgba8();
+    for (ix, pixel) in pixels.pixels_mut().enumerate() {
+        if missing[ix / 8] >> (ix % 8) & 1 == 1 {
             *pixel = Rgba([0; 4]);
         }
     }
     Ok(pixels.into())
+}
+
+/// One bit for each pixel in which two images of the same kind differ.
+fn differences(one: &DynamicImage, other: &DynamicImage) -> Vec<u8> {
+    let pixel = usize::from(one.color().bytes_per_pixel());
+    let eight = one.as_bytes().chunks(pixel * 8);
+    eight
+        .zip(other.as_bytes().chunks(pixel * 8))
+        .map(|(one, other)| {
+            if one == other {
+                return 0;
+            }
+            let pairs = one.chunks(pixel).zip(other.chunks(pixel)).enumerate();
+            pairs.fold(0, |bits, (ix, (one, other))| {
+                bits | u8::from(one != other) << ix
+            })
+        })
+        .collect()
 }
 
 /// Decodes over a ground of equal bytes, and takes an error for the end of the image.
@@ -265,6 +292,19 @@ fn blue_first(pixels: &mut RgbaImage) {
     }
 }
 
+/// The text of a file in UTF-16, which browsers know by its first two bytes. Any other file stays
+/// as it is.
+fn in_utf8(bytes: Vec<u8>) -> Vec<u8> {
+    let unit = match bytes.first_chunk() {
+        Some(b"\xff\xfe") => u16::from_le_bytes,
+        Some(b"\xfe\xff") => u16::from_be_bytes,
+        _ => return bytes,
+    };
+    let units = bytes[2..].as_chunks().0.iter().map(|two| unit(*two));
+    let text = char::decode_utf16(units).collect::<Result<String, _>>();
+    text.map_or(bytes, String::into_bytes)
+}
+
 pub(super) fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
     let starts = |magic: &[u8]| bytes.starts_with(magic);
     if starts(b"\x89PNG\r\n\x1a\n") {
@@ -276,9 +316,10 @@ pub(super) fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
     } else if starts(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         Some(ImageFormat::Webp)
     } else {
-        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(SVG_HEAD_BYTES)]);
-        let head = head.trim_start_matches('\u{feff}').trim_start();
-        (head.starts_with('<') && head.contains("<svg")).then_some(ImageFormat::Svg)
+        let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let is_svg = text.trim_ascii_start().starts_with(b"<")
+            && text.windows(4).any(|four| four == b"<svg");
+        is_svg.then_some(ImageFormat::Svg)
     }
 }
 
@@ -308,6 +349,8 @@ mod tests {
         let licence = "Permission is hereby granted, free of charge. ".repeat(100);
         let licensed = format!("<!--{licence}-->\n<svg/>");
         assert_eq!(sniff(licensed.as_bytes()), Some(ImageFormat::Svg));
+        let far = format!("<!--{}-->\n<svg/>", "x".repeat(20_000));
+        assert_eq!(sniff(far.as_bytes()), Some(ImageFormat::Svg));
         assert_eq!(sniff(b"<!DOCTYPE html><html></html>"), None);
         assert_eq!(sniff(b"RIFF\0\0\0\0WAVE"), None);
         assert_eq!(sniff(b""), None);
@@ -342,6 +385,23 @@ mod tests {
                 "{error:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_svg_in_utf_16_shows_if_it_begins_with_a_byte_order_mark() {
+        let text = concat!(
+            r#"<?xml version="1.0" encoding="UTF-16"?>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4">"#,
+            "<desc>\u{1F388}</desc></svg>",
+        );
+        let size_of = |bytes: Vec<u8>| LoadedImage::decode(bytes).map(|it| it.natural_size);
+        let marked = || std::iter::once(0xFEFF).chain(text.encode_utf16());
+        let little: Vec<u8> = marked().flat_map(u16::to_le_bytes).collect();
+        let big: Vec<u8> = marked().flat_map(u16::to_be_bytes).collect();
+        for bytes in [little.clone(), big] {
+            assert_eq!(size_of(bytes), Ok(size(px(8.), px(4.))));
+        }
+        assert_eq!(size_of(little[2..].to_vec()), Err(ImageError::NotAnImage));
     }
 
     fn file(format: image::ImageFormat, picture: impl Into<DynamicImage>) -> Vec<u8> {
@@ -449,6 +509,21 @@ mod tests {
         let mut padded = gif(1, 1);
         padded.resize(MAX_FILE_BYTES + 1, 0);
         assert!(decoded(padded).is_err());
+    }
+
+    #[test]
+    fn a_damaged_image_may_be_less_large_than_a_whole_one() {
+        let damaged = |side: u32| {
+            let mut png = file(image::ImageFormat::Png, RgbaImage::new(1, 1));
+            png[16..20].copy_from_slice(&side.to_be_bytes());
+            png[20..24].copy_from_slice(&side.to_be_bytes());
+            let ihdr = crc32(&png[12..29]);
+            png[29..33].copy_from_slice(&ihdr.to_be_bytes());
+            decode(png)
+        };
+        assert!(damaged(1000).is_ok());
+        let error = damaged(11_000).err().unwrap().to_string();
+        assert!(error.contains("too many pixels"), "{error}");
     }
 
     #[test]

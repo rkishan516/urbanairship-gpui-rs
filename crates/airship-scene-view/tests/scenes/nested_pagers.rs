@@ -172,7 +172,8 @@ fn a_story_goes_on_when_a_hold_loses_its_page(cx: &mut TestAppContext) {
         "press_behavior": { "behaviors": ["pager_pause"] }, "release_behavior": {},
     }] });
     let stories = vec![page("in1", lasts(1.5)), page("in2", json!({}))];
-    let inner = tour(gestures, stories, vec![]);
+    let mut inner = tour(gestures, stories, vec![]);
+    inner["identifier"] = json!("inner tour");
     let first = merged(json!({ "identifier": "inner", "view": inner }), lasts(2.));
     let outer = tour(json!({}), vec![first, page("two", json!({}))], vec![]);
     let mut scene = Scene::settled(cx, measured(outer));
@@ -203,7 +204,8 @@ fn a_carousel_leaves_the_story_around_it_its_gestures(cx: &mut TestAppContext) {
             "behavior": { "behaviors": ["pager_next"] },
         },
     ]);
-    let carousel = tour(json!({}), pages(&["in1", "in2"]), vec![]);
+    let mut carousel = tour(json!({}), pages(&["in1", "in2"]), vec![]);
+    carousel["identifier"] = json!("inner tour");
     let first = json!({ "identifier": "inner", "view": carousel });
     let pages = vec![merged(first, lasts(2.)), page("two", json!({}))];
     let story = measured(tour(json!({ "gestures": gestures }), pages, vec![]));

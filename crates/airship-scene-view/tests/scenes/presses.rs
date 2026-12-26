@@ -1,6 +1,6 @@
 //! Which view a press is for.
 
-use gpui::{TestAppContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -233,4 +233,26 @@ fn a_covered_pager_is_not_dragged(cx: &mut TestAppContext) {
         let swipes = swipes.filter(|it| it[0] == "in_app_page_swipe").count();
         assert_eq!(swipes, expected);
     }
+}
+
+#[gpui::test]
+fn a_click_on_a_covered_button_leaves_the_press_in_another_window_alone(cx: &mut TestAppContext) {
+    let view = || {
+        let cover = placed(json!(100), json!(40), empty("#336699"));
+        under(vec![cover])
+    };
+    let mut other = cx.clone();
+    let mut one = Scene::settled(cx, full(view()));
+    let mut two = Scene::settled(&mut other, full(view()));
+    let start = one.at("under").origin;
+    let (covered, free) = (point(px(20.), px(20.)), point(px(200.), px(200.)));
+    for between in [free, covered] {
+        let held = start + free;
+        let none = Modifiers::none();
+        two.cx.simulate_mouse_down(held, MouseButton::Left, none);
+        one.click_at(start + between);
+        two.release(held);
+        assert_eq!(taps(&mut two), ["under"], "{between:?}");
+    }
+    assert_eq!(taps(&mut one), ["under"]);
 }

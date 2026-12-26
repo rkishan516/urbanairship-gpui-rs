@@ -86,8 +86,10 @@ pub struct RichText {
     raised: Pixels,
     is_rtl: bool,
     focus_ring: FocusRing,
+    cuts_ring: bool,
     on_link: Option<LinkHandler>,
     has_fixed_links: bool,
+    has_links_in_control: bool,
     alert: Option<SharedString>,
     drawn: DrawnText,
     selection: Option<TextSelection>,
@@ -106,8 +108,10 @@ impl RichText {
             raised: px(0.),
             is_rtl: false,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
+            cuts_ring: false,
             on_link: None,
             has_fixed_links: false,
+            has_links_in_control: false,
             alert: None,
             drawn: DrawnText::default(),
             selection: None,
@@ -157,6 +161,13 @@ impl RichText {
         self
     }
 
+    /// The rows of the text cut the ring of a link, so that only what is beside its letters shows.
+    #[doc(hidden)]
+    pub fn cut_focus_ring(mut self) -> Self {
+        self.cuts_ring = true;
+        self
+    }
+
     /// Makes the text an alert. A screen reader says `name` at once when the
     /// text appears, and again when `name` changes.
     pub fn alert(mut self, name: impl Into<SharedString>) -> Self {
@@ -180,6 +191,14 @@ impl RichText {
     /// that is dragged does not open.
     pub fn fixed_links(mut self) -> Self {
         self.has_fixed_links = true;
+        self
+    }
+
+    /// Leaves a click on a link to the control around the text. The handler of
+    /// [`on_link`](Self::on_link) only gets those of the keyboard then.
+    #[doc(hidden)]
+    pub fn links_in_control(mut self, is_in_control: bool) -> Self {
+        self.has_links_in_control = is_in_control;
         self
     }
 
@@ -213,6 +232,7 @@ pub(crate) fn plain_text(
         link_press: None,
         selection: None,
         focused_link: None,
+        cuts_ring: false,
         last_layout: LastLayout::default(),
     }
 }
@@ -303,7 +323,7 @@ impl RenderOnce for RichText {
                             });
                         }
                     });
-                stops.push(clickable(stop, move |click, window, cx| {
+                stops.push(clickable(stop, Some(focus), move |click, window, cx| {
                     // Space scrolls, as in a browser.
                     let is_space = matches!(click, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Space);
                     if !is_space {
@@ -328,6 +348,7 @@ impl RenderOnce for RichText {
             link_press: self.on_link.is_some().then(|| pressed.clone()),
             selection: self.selection,
             focused_link,
+            cuts_ring: self.cuts_ring,
             last_layout,
         };
         self.base
@@ -347,8 +368,9 @@ impl RenderOnce for RichText {
                 let end = pressed.clone();
                 let under = drawn.clone();
                 let has_fixed_links = self.has_fixed_links;
-                base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                    if is_covered() {
+                let has_links_in_control = self.has_links_in_control;
+                base.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    if is_covered(window) {
                         return;
                     }
                     let press = under.link_at(event.position).map(|link| LinkPress {
@@ -365,6 +387,9 @@ impl RenderOnce for RichText {
                         window.defer(cx, move |_, cx| {
                             end.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                         });
+                    } else {
+                        // It ends the press of the left button, as in a browser.
+                        end.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                     }
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
@@ -376,7 +401,7 @@ impl RenderOnce for RichText {
                         && drawn.link_at(event.position) == Some(press.link)
                     {
                         press.follow(event.position);
-                        if press.is_dragged && !has_fixed_links {
+                        if has_links_in_control || press.is_dragged && !has_fixed_links {
                             return;
                         }
                         cx.stop_propagation();

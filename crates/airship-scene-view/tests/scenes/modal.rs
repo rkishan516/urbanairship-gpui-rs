@@ -296,3 +296,19 @@ fn content_keeps_clear_of_round_corners(cx: &mut TestAppContext) {
         "and ends at the arc"
     );
 }
+
+#[gpui::test]
+fn a_press_beside_the_controls_of_a_dialog_takes_the_focus(cx: &mut TestAppContext) {
+    let view = column(vec![button("one", json!({})), button("two", json!({}))]);
+    let placement = json!({ "size": { "width": 300, "height": 200 } });
+    let mut scene = Scene::settled(cx, layout(&modal(placement, json!({}), view)));
+    let beside = scene.at("panel").bottom_right() - point(px(20.), px(20.));
+    scene.click("two");
+    assert_eq!(scene.stop(), "two label");
+    scene.click_at(beside);
+    assert_eq!(scene.stop(), "scene");
+    scene.press("enter");
+    assert_eq!(scene.lines_around("two"), []);
+    scene.press("tab");
+    assert_eq!(scene.stop(), "one label");
+}

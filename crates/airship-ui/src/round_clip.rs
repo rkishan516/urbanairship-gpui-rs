@@ -6,17 +6,18 @@
 //! they scroll or slide past.
 
 use std::cell::RefCell;
+use std::f32::consts::FRAC_1_SQRT_2;
 use std::panic::Location;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    A11ySubtreeBuilder, AnyElement, App, Bounds, ContentMask, Corners, CornersRefinement, Edges,
-    Element, ElementId, Fill, GlobalElementId, Hsla, InspectorElementId, InteractiveElement,
-    Interactivity, LayoutId, ParentElement, Pixels, Point, Refineable, RenderImage, Size,
-    StatefulInteractiveElement, Style, StyleRefinement, Styled, Window,
+    A11ySubtreeBuilder, AnyElement, App, Background, Bounds, ContentMask, Corners,
+    CornersRefinement, Edges, Element, ElementId, Fill, GlobalElementId, Hsla, InspectorElementId,
+    InteractiveElement, Interactivity, LayoutId, ParentElement, Pixels, Point, Refineable,
+    RenderImage, Size, StatefulInteractiveElement, Style, StyleRefinement, Styled, Window,
     accesskit::{Node, Role},
-    px, transparent_black,
+    point, px, size, transparent_black,
 };
 
 use crate::focus_ring::{FocusRing, strips_around};
@@ -39,18 +40,37 @@ pub(crate) struct RoundedRect {
 pub(crate) struct Cut {
     /// The part of the box that is inside the bounds of them all.
     pub visible: Bounds<Pixels>,
-    /// How round the corners of that part have to be.
-    pub radii: Corners<Pixels>,
-    /// The outline that does all of the rounding, if it is a single one. Seen
-    /// through `visible` it is the exact shape. `radii` cut a little more where
-    /// a corner of the part is not a corner of the outline.
-    pub outline: Option<RoundedRect>,
+    /// A box that has the exact shape if it is seen through `visible`.
+    pub shape: Option<RoundedRect>,
+    /// Whether an outline takes more of the box than its own corners do.
+    pub is_cut: bool,
 }
 
 impl RoundedRect {
     pub fn new(bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> Self {
         let radii = fit_radii(radii, bounds.size);
         Self { bounds, radii }
+    }
+
+    /// The outline of what a border of these widths leaves.
+    pub fn inside(&self, border: Edges<Pixels>) -> Self {
+        let bounds = self.bounds.extend(border.map(|width| -*width));
+        Self::new(bounds, self.radii.map(|radius| *radius - border.max()))
+    }
+
+    /// What its round corners leave free of its bounds.
+    fn beside_corners(&self, scale: f32) -> impl Iterator<Item = Bounds<Pixels>> + use<> {
+        let bounds = self.bounds;
+        let rows = rows(bounds, self.radii, bounds, scale).into_iter();
+        let sides = rows.flat_map(move |row| {
+            let left = point(bounds.left(), row.top());
+            let right = point(bounds.right(), row.bottom());
+            [
+                Bounds::from_corners(left, row.bottom_left()),
+                Bounds::from_corners(row.top_right(), right),
+            ]
+        });
+        sides.filter(|side| !side.is_empty())
     }
 
     fn contains(&self, point: Point<Pixels>) -> bool {
@@ -69,18 +89,25 @@ impl RoundedRect {
             && is_in(self.radii.bottom_right, right, bottom)
     }
 
-    pub fn is_square(&self) -> bool {
-        self.radii == Corners::default()
+    /// Whether the round corners of `other`, a box inside this one, keep to those of this one.
+    fn covers_corners_of(&self, other: &RoundedRect) -> bool {
+        // The arc of a corner passes its corner at this part of the radius.
+        let near = |radius: Pixels| radius * (1. - FRAC_1_SQRT_2) + CLOSE;
+        let (bounds, radii) = (other.bounds, other.radii);
+        [
+            (bounds.origin, radii.top_left, 1., 1.),
+            (bounds.top_right(), radii.top_right, -1., 1.),
+            (bounds.bottom_right(), radii.bottom_right, -1., -1.),
+            (bounds.bottom_left(), radii.bottom_left, 1., -1.),
+        ]
+        .into_iter()
+        .all(|(corner, radius, across, down)| {
+            self.contains(corner + point(near(radius) * across, near(radius) * down))
+        })
     }
 
-    /// The parts that together have this shape and that GPUI can give to a picture.
-    pub fn picture_parts(self, scale: f32) -> Vec<RoundedRect> {
-        if suits_quad(self.radii, self.bounds.size) {
-            return vec![self];
-        }
-        let square = |bounds| RoundedRect::new(bounds, Corners::default());
-        let rows = rows(self.bounds, self.radii, scale);
-        rows.into_iter().map(square).collect()
+    pub fn is_square(&self) -> bool {
+        self.radii == Corners::default()
     }
 
     /// What is left of this box inside `outlines`, or nothing.
@@ -90,44 +117,66 @@ impl RoundedRect {
         if visible.is_empty() {
             return None;
         }
-        let mut radii = Corners::<Pixels>::default();
-        let mut outline = None;
-        let mut is_single = true;
-        for shape in outlines.iter().chain([&self]) {
-            let needed = shape.rounding_of(visible);
-            if needed == Corners::default() {
-                continue;
+        let mut shapes = vec![self];
+        for outline in outlines {
+            if !shapes.contains(outline) && !self.is_inside_corners_of(outline, visible) {
+                shapes.push(*outline);
             }
-            radii = Corners {
-                top_left: radii.top_left.max(needed.top_left),
-                top_right: radii.top_right.max(needed.top_right),
-                bottom_right: radii.bottom_right.max(needed.bottom_right),
-                bottom_left: radii.bottom_left.max(needed.bottom_left),
-            };
-            is_single &= outline.is_none_or(|other| other == *shape);
-            outline = Some(*shape);
         }
+        let is_cut = shapes.len() > 1;
+        shapes.retain(|shape| shape.rounding_of(visible) != Corners::default());
+        let single = (shapes.len() == 1).then(|| shapes[0]);
         Some(Cut {
             visible,
-            radii,
-            outline: outline.filter(|_| is_single),
+            shape: Self::meeting(visible, &shapes).or(single),
+            is_cut,
         })
     }
 
-    /// The part to paint of a picture that lies at `placed` in this frame, which
-    /// is inside `outlines`. A corner of the picture is round where it reaches a
-    /// round corner, so not where the picture is smaller than its frame.
-    fn picture_in(self, placed: Bounds<Pixels>, outlines: &[RoundedRect]) -> Option<RoundedRect> {
-        let picture = RoundedRect {
-            bounds: placed.intersect(&self.bounds),
-            radii: Corners::default(),
+    /// Whether this box keeps to the round corners of `outline` in `visible` by itself.
+    fn is_inside_corners_of(&self, outline: &RoundedRect, visible: Bounds<Pixels>) -> bool {
+        let needed = clockwise(outline.rounding_of(visible));
+        let near = clockwise(self.distance_to(visible));
+        let own = clockwise(self.radii);
+        (0..4).all(|at| needed[at] == px(0.) || near[at] < CLOSE && own[at] + CLOSE >= needed[at])
+    }
+
+    /// The box `visible` with the corners of `shapes`, if each is a corner of one of them.
+    fn meeting(visible: Bounds<Pixels>, shapes: &[RoundedRect]) -> Option<Self> {
+        let mut radii = [px(0.); 4];
+        let mut is_corner = [true; 4];
+        for shape in shapes {
+            let needed = clockwise(shape.rounding_of(visible));
+            let near = clockwise(shape.distance_to(visible));
+            for at in 0..4 {
+                if needed[at] > radii[at] {
+                    radii[at] = needed[at];
+                    is_corner[at] = near[at] < CLOSE;
+                }
+            }
+        }
+        let [top_left, top_right, bottom_right, bottom_left] = radii;
+        let radii = Corners {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
         };
-        let around: Vec<_> = outlines.iter().copied().chain([self]).collect();
-        let cut = picture.cut_by(&around)?;
-        Some(RoundedRect {
-            bounds: cut.visible,
-            radii: cut.radii,
-        })
+        let shape = Self::new(visible, radii);
+        let has_room = (0..4).all(|at| clockwise(shape.radii)[at] + CLOSE > clockwise(radii)[at]);
+        (has_room && is_corner == [true; 4]).then_some(shape)
+    }
+
+    /// How far each corner of `part` is from the same corner of this box.
+    fn distance_to(&self, part: Bounds<Pixels>) -> Corners<Pixels> {
+        let near = part.origin - self.bounds.origin;
+        let far = self.bounds.bottom_right() - part.bottom_right();
+        Corners {
+            top_left: near.x.max(near.y),
+            top_right: far.x.max(near.y),
+            bottom_right: far.x.max(far.y),
+            bottom_left: near.x.max(far.y),
+        }
     }
 
     /// How round each corner of `part` has to be to stay inside this outline.
@@ -143,14 +192,17 @@ impl RoundedRect {
     }
 }
 
-impl Cut {
-    /// What to paint through a mask of `visible`.
-    pub fn shape(&self) -> RoundedRect {
-        self.outline.unwrap_or(RoundedRect {
-            bounds: self.visible,
-            radii: self.radii,
-        })
-    }
+/// Two corners that are no further apart are in the same place.
+const CLOSE: Pixels = px(0.01);
+
+/// From the top left on.
+fn clockwise(corners: Corners<Pixels>) -> [Pixels; 4] {
+    [
+        corners.top_left,
+        corners.top_right,
+        corners.bottom_right,
+        corners.bottom_left,
+    ]
 }
 
 /// The smallest radius that keeps a corner inside a round corner of `radius`
@@ -166,15 +218,31 @@ fn rounding(radius: Pixels, across: Pixels, down: Pixels) -> Pixels {
     px((radius - across - down - (2. * across * down).sqrt()).max(0.))
 }
 
-/// What the outlines around what is painted now leave of `rect`.
-fn cut(rect: RoundedRect) -> Option<Cut> {
-    OUTLINES.with_borrow(|outlines| rect.cut_by(outlines))
-}
-
-/// The part to paint of a picture that lies at `placed` in `frame`, inside the
-/// outlines around what is painted now.
-pub(crate) fn picture(frame: RoundedRect, placed: Bounds<Pixels>) -> Option<RoundedRect> {
-    OUTLINES.with_borrow(|outlines| frame.picture_in(placed, outlines))
+/// Calls `paint` for each part to paint of a picture that lies at `placed` in `frame`, inside the
+/// outlines around what is painted now. GPUI can give each part to a picture. A corner of the
+/// picture is round where it reaches a round corner, so not where it is smaller than its frame.
+pub(crate) fn paint_parts(
+    frame: RoundedRect,
+    placed: Bounds<Pixels>,
+    window: &mut Window,
+    paint: &mut dyn FnMut(RoundedRect, &mut Window),
+) {
+    let mut around = outlines();
+    around.push(frame);
+    let square = |bounds| RoundedRect::new(bounds, Corners::default());
+    let Some(cut) = square(placed.intersect(&frame.bounds)).cut_by(&around) else {
+        return;
+    };
+    if let Some(shape) = cut.shape
+        && shape.bounds == cut.visible
+        && suits_quad(shape.radii, shape.bounds.size)
+    {
+        return paint(shape, window);
+    }
+    paint_inside(&around, cut.visible, window, &mut |window| {
+        let part = window.content_mask().bounds.intersect(&cut.visible);
+        paint(square(part), window);
+    });
 }
 
 /// Calls `paint`, which paints in `bounds`, once for each part that the round corners of
@@ -189,10 +257,12 @@ pub(crate) fn paint_inside(
         return paint(window);
     };
     let visible = bounds.intersect(&outline.bounds);
+    let visible = visible.intersect(&window.content_mask().bounds);
     if visible.is_empty() || outline.rounding_of(visible) == Corners::default() {
         return paint_inside(others, bounds, window, paint);
     }
-    let rows = rows(outline.bounds, outline.radii, window.scale_factor());
+    let scale = window.scale_factor();
+    let rows = rows(outline.bounds, outline.radii, visible, scale);
     for row in rows.into_iter().filter(|row| row.intersects(&visible)) {
         // GPUI rounds the edges of a mask outwards, also the last digits of a whole pixel.
         let bounds = row.inset(px(0.01));
@@ -211,15 +281,19 @@ pub(crate) fn outlines() -> Vec<RoundedRect> {
 /// it. It is for a canvas in one of them, because GPUI cuts to rectangles only.
 pub fn paint_picture(image: Arc<RenderImage>, bounds: Bounds<Pixels>, window: &mut Window) {
     let frame = RoundedRect::new(bounds, Corners::default());
-    let Some(shown) = picture(frame, bounds) else {
-        return;
-    };
-    for part in shown.picture_parts(window.scale_factor()) {
+    paint_parts(frame, bounds, window, &mut |part, window| {
         // Fails if the graphics card takes no texture of this size.
         window
             .paint_image(part.bounds, bounds, part.radii, image.clone(), 0, false)
             .ok();
-    }
+    });
+}
+
+/// Calls `paint`, which paints in `bounds`, for each part that the [`round_clip`] elements around
+/// it leave of them.
+#[doc(hidden)]
+pub fn paint_cut(bounds: Bounds<Pixels>, window: &mut Window, paint: &mut dyn FnMut(&mut Window)) {
+    paint_inside(&outlines(), bounds, window, paint);
 }
 
 /// Ends when it is dropped, so also when painting panics.
@@ -248,24 +322,38 @@ impl Drop for Inside {
 pub struct RoundClip<E> {
     element: E,
     ring: Option<Ring>,
+    has_square_content: bool,
     reach: Reach,
+    /// The corners of what the element holds, if its own do not cut that.
+    uncut: Option<Corners<Pixels>>,
+    veil: Option<Hsla>,
 }
 
 /// Where a painted element can be pressed: not in the corners that are cut off, neither its own
 /// nor those of the outlines around it.
 #[doc(hidden)]
 #[derive(Clone, Default)]
-pub struct Reach(Rc<RefCell<Vec<RoundedRect>>>);
+pub struct Reach(Rc<RefCell<Shapes>>);
+
+#[derive(Default)]
+struct Shapes {
+    around: Vec<RoundedRect>,
+    /// The element itself, and what sticks out of its corners.
+    own: Vec<RoundedRect>,
+}
 
 impl Reach {
     pub fn contains(&self, point: Point<Pixels>) -> bool {
-        self.0.borrow().iter().all(|shape| shape.contains(point))
+        let Shapes { around, own } = &*self.0.borrow();
+        around.iter().all(|shape| shape.contains(point))
+            && own.iter().any(|shape| shape.contains(point))
     }
 
-    fn note(&self, own: RoundedRect) {
-        let mut shapes = outlines();
-        shapes.push(own);
-        self.0.replace(shapes);
+    fn note(&self, own: RoundedRect, content: Option<RoundedRect>) {
+        self.0.replace(Shapes {
+            around: outlines(),
+            own: [own].into_iter().chain(content).collect(),
+        });
     }
 }
 
@@ -273,7 +361,8 @@ impl Reach {
 #[derive(Clone, Copy)]
 struct Ring {
     look: FocusRing,
-    /// Leaves out what is inside the border. A layer below the content has that part.
+    /// Leaves out what is inside the border, also at its round corners. A layer below the content
+    /// has that part.
     is_outside: bool,
 }
 
@@ -283,7 +372,10 @@ pub fn round_clip<E: Element + Styled>(element: E) -> RoundClip<E> {
     RoundClip {
         element,
         ring: None,
+        has_square_content: false,
         reach: Reach::default(),
+        uncut: None,
+        veil: None,
     }
 }
 
@@ -296,9 +388,29 @@ impl<E: Element + Styled> RoundClip<E> {
         self
     }
 
+    /// Whether the element holds a square as wide as its inside, which the ring goes around too.
+    pub(crate) fn square_content(mut self, is_square: bool) -> Self {
+        self.has_square_content = is_square;
+        self
+    }
+
     /// Keeps `reach` up to date.
     pub(crate) fn reach(mut self, reach: Reach) -> Self {
         self.reach = reach;
+        self
+    }
+
+    /// The round corners of the element do not cut what it holds, which covers them and the round
+    /// border there. `corners` are those of the content itself.
+    #[doc(hidden)]
+    pub fn uncut_content(mut self, corners: Option<Corners<Pixels>>) -> Self {
+        self.uncut = corners;
+        self
+    }
+
+    /// Paints `color` over the element, its border and what it holds, but not over the ring.
+    pub(crate) fn veil(mut self, color: Option<Hsla>) -> Self {
+        self.veil = color;
         self
     }
 
@@ -311,6 +423,17 @@ impl<E: Element + Styled> RoundClip<E> {
         self
     }
 
+    /// The area of what the element holds, which a square can be higher than its `inside`.
+    fn content_area(&self, inside: Bounds<Pixels>) -> Bounds<Pixels> {
+        let Size { width, height } = inside.size;
+        let least = if self.has_square_content {
+            width
+        } else {
+            height
+        };
+        Bounds::new(inside.origin, size(width, height.max(least)))
+    }
+
     /// What paints the ring once the element is painted. That can change the style.
     fn prepare_ring(
         &mut self,
@@ -320,16 +443,30 @@ impl<E: Element + Styled> RoundClip<E> {
         let Ring { look, is_outside } = self.ring?;
         let style = self.element.style();
         let radii = radii_of(style, bounds.size, window);
-        let opacity = style.opacity.unwrap_or(1.);
+        let veiled = self.veil.map_or(1., |color| 1. - color.a);
+        let opacity = style.opacity.unwrap_or(1.) * veiled;
         let border = border_widths(style, window);
         let has_border = border != Edges::default();
+        let inner = bounds.extend(border.map(|width| -*width));
+        let content = self.content_area(inner);
         Some(move |window: &mut Window| {
+            if content.bottom() > bounds.bottom() {
+                return look.paint_around(&[bounds, content], window);
+            }
             if !is_outside {
                 return look.paint(bounds, radii, has_border, opacity, window);
             }
-            let inner = bounds.extend(border.map(|width| -*width));
-            for strip in strips_around(inner, bounds.dilate(look.reach())) {
-                window.with_content_mask(Some(ContentMask { bounds: strip }), |window| {
+            let mut parts = strips_around(inner, bounds.dilate(look.reach())).to_vec();
+            if has_border {
+                let inside = RoundedRect::new(bounds, radii).inside(border);
+                parts.extend(inside.beside_corners(window.scale_factor()));
+            }
+            for part in parts {
+                // GPUI rounds the edges of a mask outwards, also the last digits of a whole pixel.
+                let mask = ContentMask {
+                    bounds: part.inset(px(0.01)),
+                };
+                window.with_content_mask(Some(mask), |window| {
                     look.paint(bounds, radii, has_border, opacity, window);
                 });
             }
@@ -337,74 +474,53 @@ impl<E: Element + Styled> RoundClip<E> {
     }
 
     /// Gives the element the corners that are left of it, and paints here what GPUI cannot make
-    /// as round. Returns the outline for what is inside, and the border that is still to paint.
+    /// so. Returns the border that is still to paint. With `is_below`, all of the look goes below
+    /// the element.
     fn cut_to_outlines(
         &mut self,
-        bounds: Bounds<Pixels>,
+        own: RoundedRect,
+        is_below: bool,
         window: &mut Window,
-    ) -> (RoundedRect, Option<Border>) {
-        let radii = radii_of(self.element.style(), bounds.size, window);
-        let own = RoundedRect::new(bounds, radii);
-        self.reach.note(own);
-        let own_suits = suits_quad(own.radii, bounds.size);
-        let Some(cut) = cut(own) else {
-            return (own, None);
-        };
+    ) -> Option<Border> {
+        let bounds = own.bounds;
+        let mut outlines = outlines();
+        let cut = own.cut_by(&outlines)?;
         self.paint_shadows_of(own, window);
-        let is_cut = cut.outline != Some(own) && cut.radii != Corners::default();
-        if !is_cut && own_suits {
-            return (own, None);
+        if !cut.is_cut {
+            if !is_below && suits_quad(own.radii, bounds.size) {
+                return None;
+            }
+            outlines.clear();
         }
-        let is_whole = cut.visible == bounds;
         let style = self.element.style();
-        if is_cut && is_whole && suits_quad(cut.radii, bounds.size) {
-            style.corner_radii = CornersRefinement {
-                top_left: Some(cut.radii.top_left.into()),
-                top_right: Some(cut.radii.top_right.into()),
-                bottom_right: Some(cut.radii.bottom_right.into()),
-                bottom_left: Some(cut.radii.bottom_left.into()),
-            };
-            return (RoundedRect::new(bounds, cut.radii), None);
-        }
-        let fill = match &style.background {
-            Some(Fill::Color(fill)) => Some(*fill),
-            _ => None,
-        };
-        let is_plain = fill.is_some_and(|fill| fill.as_solid().is_some());
-        let around = if is_cut && is_whole {
-            RoundedRect::new(bounds, cut.radii)
-        } else {
-            own
-        };
-        let opacity = style.opacity.unwrap_or(1.);
-        // The element would paint it as round as GPUI can.
-        let border = (!own_suits || is_whole)
-            .then(|| style.border_color.take())
-            .flatten()
-            .map(|color| Border {
-                around,
-                widths: border_widths(style, window),
-                color: color.opacity(opacity),
-            });
-        if let Some(fill) = fill
-            && (is_plain || is_whole || !own_suits)
+        let widths = border_widths(style, window);
+        let color = style.border_color.filter(|color| !color.is_transparent());
+        let color = color.filter(|_| widths != Edges::default());
+        if color.is_none()
+            && !is_below
+            && let Some(shape) = cut.shape
+            && shape.bounds == bounds
+            && suits_quad(shape.radii, bounds.size)
         {
-            style.background = None;
-            let shape = if is_cut && is_plain {
-                cut.shape()
-            } else {
-                around
+            style.corner_radii = CornersRefinement {
+                top_left: Some(shape.radii.top_left.into()),
+                top_right: Some(shape.radii.top_right.into()),
+                bottom_right: Some(shape.radii.bottom_right.into()),
+                bottom_left: Some(shape.radii.bottom_left.into()),
             };
-            let mask = ContentMask {
-                bounds: cut.visible,
-            };
-            window.with_content_mask(Some(mask), |window| {
-                let fill = fill.opacity(opacity);
-                let (none, no_color) = (Edges::default(), transparent_black());
-                paint_box(shape.bounds, shape.radii, fill, none, no_color, window);
-            });
+            return None;
         }
-        (own, border)
+        let opacity = style.opacity.unwrap_or(1.);
+        style.border_color = None;
+        if let Some(Fill::Color(fill)) = style.background.take() {
+            paint_fill(own, cut, &outlines, fill.opacity(opacity), window);
+        }
+        color.map(|color| Border {
+            around: own,
+            outlines,
+            widths,
+            color: color.opacity(opacity),
+        })
     }
 
     /// The element would paint them over a background that is painted here, and would not make
@@ -423,9 +539,63 @@ impl<E: Element + Styled> RoundClip<E> {
     }
 }
 
-/// A border that goes over what the element holds.
+/// Fills what `outlines` leave of `own`, which is `cut`.
+fn paint_fill(
+    own: RoundedRect,
+    cut: Cut,
+    outlines: &[RoundedRect],
+    fill: Background,
+    window: &mut Window,
+) {
+    let paint = |shape: RoundedRect, window: &mut Window| {
+        let (none, no_color) = (Edges::default(), transparent_black());
+        paint_box(shape.bounds, shape.radii, fill, none, no_color, window);
+    };
+    if let Some(shape) = cut.shape
+        && fill.as_solid().is_some()
+    {
+        let bounds = cut.visible;
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            paint(shape, window);
+        });
+    } else {
+        paint_inside(outlines, own.bounds, window, &mut |window| {
+            paint(own, window);
+        });
+    }
+}
+
+/// Paints `color` once over `own` and over the `content` that covers its corners.
+fn paint_veil(own: RoundedRect, content: Option<RoundedRect>, color: Hsla, window: &mut Window) {
+    let outlines = outlines();
+    let paint = |shape: RoundedRect, window: &mut Window| {
+        if let Some(cut) = shape.cut_by(&outlines) {
+            paint_fill(shape, cut, &outlines, color.into(), window);
+        }
+    };
+    let Some(content) = content else {
+        return paint(own, window);
+    };
+    for bounds in strips_around(content.bounds, own.bounds) {
+        if !bounds.is_empty() {
+            let bounds = bounds.inset(px(0.01));
+            window.with_content_mask(Some(ContentMask { bounds }), |window| paint(own, window));
+        }
+    }
+    let bounds = content.bounds.inset(px(0.01));
+    let shape = if own.covers_corners_of(&content) {
+        own
+    } else {
+        content
+    };
+    window.with_content_mask(Some(ContentMask { bounds }), |window| paint(shape, window));
+}
+
+/// A border that is not painted yet.
 struct Border {
     around: RoundedRect,
+    /// Those that cut it.
+    outlines: Vec<RoundedRect>,
     widths: Edges<Pixels>,
     color: Hsla,
 }
@@ -434,7 +604,9 @@ impl Border {
     fn paint(self, window: &mut Window) {
         let RoundedRect { bounds, radii } = self.around;
         let nothing = transparent_black();
-        paint_box(bounds, radii, nothing, self.widths, self.color, window);
+        paint_inside(&self.outlines, bounds, window, &mut |window| {
+            paint_box(bounds, radii, nothing, self.widths, self.color, window);
+        });
     }
 }
 
@@ -517,13 +689,34 @@ impl<E: Element + Styled> Element for RoundClip<E> {
         cx: &mut App,
     ) {
         let ring = self.prepare_ring(bounds, window);
-        let (outline, border) = self.cut_to_outlines(bounds, window);
-        let inside = (!outline.is_square()).then(|| Inside::enter(outline));
-        self.element
-            .paint(id, inspector, bounds, layout, prepaint, window, cx);
-        drop(inside);
-        if let Some(border) = border {
-            border.paint(window);
+        let style = self.element.style();
+        let own = RoundedRect::new(bounds, radii_of(style, bounds.size, window));
+        let widths = border_widths(style, window);
+        let content = self.uncut.filter(|_| !own.is_square());
+        let content = content
+            .map(|radii| RoundedRect::new(bounds.extend(widths.map(|width| -*width)), radii));
+        self.reach.note(own, content);
+        let border = self.cut_to_outlines(own, content.is_some(), window);
+        if let Some(RoundedRect { bounds: area, .. }) = content {
+            if let Some(border) = border {
+                border.paint(window);
+            }
+            let seen = self.content_area(area);
+            window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
+                self.element
+                    .paint(id, inspector, bounds, layout, prepaint, window, cx);
+            });
+        } else {
+            let inside = (!own.is_square()).then(|| Inside::enter(own));
+            self.element
+                .paint(id, inspector, bounds, layout, prepaint, window, cx);
+            drop(inside);
+            if let Some(border) = border {
+                border.paint(window);
+            }
+        }
+        if let Some(veil) = self.veil {
+            paint_veil(own, content, veil, window);
         }
         if let Some(paint_ring) = ring {
             paint_ring(window);
@@ -562,61 +755,58 @@ mod tests {
         RoundedRect::new(bounds, Corners::all(px(radius)))
     }
 
-    fn radii(cut: &Cut) -> [f32; 4] {
-        let radii = cut.radii;
-        [
-            radii.top_left,
-            radii.top_right,
-            radii.bottom_right,
-            radii.bottom_left,
-        ]
-        .map(f32::from)
-    }
-
     /// A panel of 300 by 200 with corners of 20.
     fn panel() -> RoundedRect {
         rect(100., 100., 300., 200., 20.)
     }
 
+    fn cut(card: RoundedRect, outlines: &[RoundedRect]) -> Cut {
+        card.cut_by(outlines).expect("a part is in sight")
+    }
+
     #[test]
-    fn a_box_on_its_own_keeps_its_shape() {
+    fn a_box_keeps_its_shape_away_from_the_corners() {
         let card = rect(0., 0., 80., 40., 8.);
-        let cut = card.cut_by(&[]).unwrap();
-        assert_eq!(cut.outline, Some(card));
-        assert_eq!(cut.shape(), card);
+        assert_eq!(cut(card, &[]).shape, Some(card), "on its own");
+        for (name, card) in [
+            ("between them", rect(100., 150., 300., 40., 0.)),
+            ("inside the arc", rect(108., 108., 100., 50., 0.)),
+        ] {
+            let inside = cut(card, &[panel()]);
+            assert_eq!((inside.shape, inside.is_cut), (Some(card), false), "{name}");
+            assert_eq!(inside.visible, card.bounds, "{name}");
+        }
     }
 
     #[test]
-    fn a_box_away_from_the_corners_stays_square() {
-        let row = rect(100., 150., 300., 40., 0.);
-        let cut = row.cut_by(&[panel()]).unwrap();
-        assert_eq!(radii(&cut), [0.; 4]);
-        assert_eq!(cut.visible, row.bounds);
+    fn a_box_inside_a_round_border_can_be_round_enough() {
+        let content = |radius| rect(102., 102., 296., 196., radius);
+        assert!(!cut(content(18.), &[panel()]).is_cut);
+        assert!(cut(content(8.), &[panel()]).is_cut);
     }
 
     #[test]
-    fn a_box_at_the_top_takes_the_two_corners_there() {
-        let photo = rect(100., 100., 300., 120., 0.);
-        let cut = photo.cut_by(&[panel()]).unwrap();
-        assert_eq!(radii(&cut), [20., 20., 0., 0.]);
-        assert_eq!(cut.visible, photo.bounds);
+    fn a_box_takes_the_corners_that_it_reaches() {
+        let [top, whole] = [
+            rect(100., 100., 300., 120., 0.),
+            rect(100., 40., 300., 600., 0.),
+        ];
+        let shape = cut(top, &[panel()]).shape.expect("one box");
+        assert_eq!(shape.bounds, top.bounds);
+        assert_eq!(clockwise(shape.radii).map(f32::from), [20., 20., 0., 0.]);
+        assert_eq!(cut(whole, &[panel()]).shape, Some(panel()));
     }
 
     #[test]
-    fn a_box_that_scrolls_past_is_cut_to_the_outline() {
-        let tall = rect(100., 40., 300., 600., 0.);
-        let cut = tall.cut_by(&[panel()]).unwrap();
-        assert_eq!(cut.visible, panel().bounds);
-        assert_eq!(radii(&cut), [20.; 4]);
-        assert_eq!(cut.shape(), panel(), "the exact shape");
-    }
-
-    #[test]
-    fn a_strip_that_is_left_of_a_box_has_the_exact_shape() {
-        let leaving = rect(100., 0., 300., 104., 0.);
-        let cut = leaving.cut_by(&[panel()]).unwrap();
-        assert_eq!(cut.visible.size, size(px(300.), px(4.)));
-        assert_eq!(cut.shape(), panel(), "corners of 20 do not fit in 4");
+    fn a_box_beside_a_corner_has_the_shape_of_the_outline() {
+        for (name, card) in [
+            ("a strip is left", rect(100., 0., 300., 104., 0.)),
+            ("beside the corner", rect(108., 100., 100., 50., 0.)),
+        ] {
+            let part = cut(card, &[panel()]);
+            assert_eq!((part.shape, part.is_cut), (Some(panel()), true), "{name}");
+            assert_eq!(part.visible, card.bounds.intersect(&panel().bounds));
+        }
     }
 
     #[test]
@@ -626,57 +816,16 @@ mod tests {
     }
 
     #[test]
-    fn a_corner_inside_the_arc_stays_square() {
-        let padded = rect(108., 108., 100., 50., 0.);
-        let cut = padded.cut_by(&[panel()]).unwrap();
-        assert_eq!(radii(&cut), [0.; 4], "8 in and 8 down is inside the arc");
-    }
+    fn two_outlines_make_one_box_only_if_its_corners_are_theirs() {
+        let above = cut(rect(100., 95., 300., 80., 12.), &[panel()]);
+        let shape = above.shape.expect("one box");
+        assert_eq!(shape.bounds, above.visible);
+        assert_eq!(clockwise(shape.radii).map(f32::from), [20., 20., 12., 12.]);
 
-    #[test]
-    fn a_corner_beside_the_arc_is_cut_as_much_as_it_takes() {
-        let beside = rect(108., 100., 100., 50., 0.);
-        let cut = beside.cut_by(&[panel()]).unwrap();
-        assert_eq!(radii(&cut), [12., 0., 0., 0.]);
-        assert_eq!(cut.shape(), panel());
-    }
-
-    #[test]
-    fn the_roundest_of_two_outlines_wins_where_they_meet() {
-        let card = rect(100., 95., 300., 80., 12.);
-        let cut = card.cut_by(&[panel()]).unwrap();
-        assert_eq!(cut.outline, None, "both round the top");
-        assert_eq!(radii(&cut), [20., 20., 12., 12.]);
-        assert_eq!(cut.shape().bounds, cut.visible);
-    }
-
-    #[test]
-    fn a_picture_that_fills_its_frame_has_the_corners_of_the_frame() {
-        let frame = rect(100., 100., 300., 120., 20.);
-        let cover = Bounds::new(point(px(60.), px(100.)), size(px(380.), px(120.)));
-        let shown = frame.picture_in(cover, &[]).unwrap();
-        assert_eq!(shown, frame);
-    }
-
-    #[test]
-    fn a_picture_smaller_than_its_frame_keeps_its_square_corners() {
-        let frame = rect(0., 0., 100., 100., 20.);
-        let contained = Bounds::new(point(px(0.), px(37.5)), size(px(100.), px(25.)));
-        let shown = frame.picture_in(contained, &[]).unwrap();
-        assert_eq!(shown.bounds, contained);
-        assert_eq!(shown.radii, Corners::default());
-    }
-
-    #[test]
-    fn a_picture_that_scrolls_past_takes_the_corners_around_it() {
-        let frame = rect(100., 40., 300., 120., 0.);
-        let shown = frame.picture_in(frame.bounds, &[panel()]).unwrap();
-        let top = Bounds::new(point(px(100.), px(100.)), size(px(300.), px(60.)));
-        assert_eq!(shown.bounds, top);
-        let radii = shown.radii;
-        assert_eq!(radii.top_left, px(20.));
-        assert_eq!(radii.top_right, px(20.));
-        assert_eq!(radii.bottom_left, px(0.));
-        assert_eq!(radii.bottom_right, px(0.));
+        let beside = cut(rect(108., 100., 100., 50., 6.), &[panel()]);
+        assert_eq!((beside.shape, beside.is_cut), (None, true));
+        let strip = cut(rect(100., 0., 300., 110., 12.), &[panel()]);
+        assert_eq!(strip.shape, None, "corners of 20 and 12 have no room in 10");
     }
 
     #[test]

@@ -230,17 +230,102 @@ pub struct Score {
 /// The Web SDK shows nothing of a score without both bindings, or without a look for the numbers that
 /// nobody picked. It misses the look of the picked one only at a click.
 fn score_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ScoreStyle, D::Error> {
-    let value = Value::deserialize(deserializer)?;
+    let mut value = Value::deserialize(deserializer)?;
     let bindings = &value["bindings"];
     if bindings["selected"].is_null() || bindings["unselected"].is_null() {
         return Err(D::Error::custom("the score lacks a binding"));
     }
     let has_look = !bindings["unselected"]["text_appearance"].is_null();
+    if let Value::Object(style) = &mut value {
+        let start = style.remove("start").and_then(primitive);
+        let end = style.remove("end").and_then(primitive);
+        if let Some((first, last)) = start.zip(end) {
+            let ends = ends(&first, &last).map_err(D::Error::custom)?;
+            if let Some((first, last)) = ends {
+                style.extend([("start".into(), first.into()), ("end".into(), last.into())]);
+            }
+        }
+    }
     let style: ScoreStyle = lossy::tagged(value, &[], "number_range").map_err(D::Error::custom)?;
     if !has_look && style.numbers().is_some_and(|it| !it.is_empty()) {
         return Err(D::Error::custom("the numbers lack a text_appearance"));
     }
     Ok(style)
+}
+
+/// The first and the last number of a score, if it has any. The Web SDK counts from `start` in a
+/// JavaScript loop, which reads texts as numbers, but compares two texts as texts.
+fn ends(start: &Value, end: &Value) -> Result<Option<(i64, i64)>, &'static str> {
+    /// The most items of a JavaScript array.
+    const MOST_ITEMS: f64 = u32::MAX as f64;
+    /// From here on, one more is the same number.
+    const LARGEST: f64 = 9_007_199_254_740_992.;
+    let Some((first, mut last)) = number(start).zip(number(end)) else {
+        return Ok(None);
+    };
+    if let (Value::String(start), Value::String(end)) = (start, end) {
+        if start > end {
+            return Ok(None);
+        }
+        last = last.max(first);
+    }
+    if first > last {
+        return Ok(None);
+    }
+    if last - first >= MOST_ITEMS || last >= LARGEST || first <= -LARGEST {
+        return Err("the score has no end of numbers");
+    }
+    Ok((first.fract() == 0.).then_some((first as i64, last.floor() as i64)))
+}
+
+/// What JavaScript compares and counts with. A list stands for the text of its only item.
+fn primitive(value: Value) -> Option<Value> {
+    match value {
+        Value::Array(mut items) if items.len() < 2 => {
+            let text = match items.pop().map(primitive) {
+                None | Some(Some(Value::Null)) => String::new(),
+                Some(Some(Value::String(text))) => text,
+                Some(item) => item?.to_string(),
+            };
+            Some(text.into())
+        }
+        Value::Array(_) | Value::Object(_) => None,
+        other => Some(other),
+    }
+}
+
+/// `Number(value)` of JavaScript.
+fn number(value: &Value) -> Option<f64> {
+    let text = match value {
+        Value::Null => return Some(0.),
+        Value::Bool(it) => return Some(f64::from(u8::from(*it))),
+        Value::Number(it) => return it.as_f64(),
+        Value::String(text) => text.trim(),
+        _ => return None,
+    };
+    if text.is_empty() {
+        return Some(0.);
+    }
+    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
+        let digits = text.get(..2).filter(|it| it.eq_ignore_ascii_case(prefix));
+        if digits.is_some() {
+            let digits = &text[2..];
+            let is_plain = digits.chars().all(|it| it.is_digit(radix));
+            return u64::from_str_radix(digits, radix)
+                .ok()
+                .filter(|_| is_plain)
+                .map(|it| it as f64);
+        }
+    }
+    match text.trim_start_matches(['+', '-']) {
+        "Infinity" => {}
+        // Rust knows more names of numbers than JavaScript.
+        it if it.contains(|it: char| it.is_alphabetic() && !matches!(it, 'e' | 'E')) => {
+            return None;
+        }
+        _ => {}
+    }
+    text.parse().ok()
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

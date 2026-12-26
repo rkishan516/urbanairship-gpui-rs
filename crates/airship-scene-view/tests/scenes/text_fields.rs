@@ -131,6 +131,35 @@ fn a_text_area_without_a_size_grows_inside_its_container(cx: &mut TestAppContext
     }
 }
 
+/// Measured with the Web SDK at 480 points, with the button 40 wide.
+#[gpui::test]
+fn a_text_area_without_a_size_grows_no_wider_than_the_room_of_automatic_boxes(
+    cx: &mut TestAppContext,
+) {
+    let notes = || auto(text_input("notes", "text_multiline", json!({})));
+    let send = || sized(json!(40), json!(20), button("send", json!({})));
+    let column = |view| list("vertical", vec![view]);
+    let row = || auto(list("horizontal", vec![notes(), send()]));
+    let stack = auto(json!({ "type": "container", "items": [
+        merged(notes(), json!({ "position": { "horizontal": "center", "vertical": "center" } })),
+    ] }));
+    let narrow = sized(json!(300), json!("auto"), column(row()));
+    for (content, widest) in [
+        (row(), 440.),
+        (narrow, 260.),
+        (auto(column(notes())), 480.),
+        (stack, 480.),
+    ] {
+        let mut scene = Scene::settled(cx, full(form(vec![column(content)])));
+        scene.resize_window(480., 640.);
+        scene.fill("notes", &["word"; 48].join(" "));
+        let size = scene.at("notes").size;
+        let is_full = widest - 48. < size.width.as_f32() && size.width.as_f32() <= widest + 0.26;
+        assert!(is_full, "{size:?} of {widest}");
+        assert!(size.height > px(40.), "{size:?}");
+    }
+}
+
 /// Measured with the Web SDK, where such a field is a `<textarea cols="20">`: 20 letters and the
 /// room for a scroll bar, whatever is in it.
 #[gpui::test]

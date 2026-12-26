@@ -617,6 +617,27 @@ impl Scene<'_> {
         })
     }
 
+    /// How round the lines around the box are on their outside, the lowest line first.
+    pub fn radii_around(&mut self, selector: &'static str) -> Vec<f32> {
+        let bounds = self.at(selector);
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let bounds = bounds.scale(scale);
+            let quads = window.painted_quads().into_iter();
+            let lines = quads.filter(|quad| {
+                let reach = bounds.origin.x - quad.bounds.origin.x;
+                reach > gpui::ScaledPixels::from(0.)
+                    && quad.bounds == bounds.dilate(reach)
+                    && quad.background.is_transparent()
+            });
+            let mut radii: Vec<_> = lines
+                .map(|quad| quad.corner_radii.top_left.as_f32() / scale)
+                .collect();
+            radii.dedup();
+            radii
+        })
+    }
+
     /// Whether the line around some box shows at `position`.
     pub fn shows_line_at(&mut self, position: Point<Pixels>) -> bool {
         self.cx.update(|window, _| {
@@ -668,8 +689,12 @@ impl Scene<'_> {
 }
 
 fn is_on_border(quad: &Quad, at: Point<ScaledPixels>) -> bool {
-    let inside = quad.bounds.extend(quad.border_widths.map(|width| -*width));
-    !inside.contains(&at)
+    let mut inside = *quad;
+    inside.bounds = quad.bounds.extend(quad.border_widths.map(|width| -*width));
+    inside.corner_radii = quad
+        .corner_radii
+        .map(|radius| *radius - quad.border_widths.top);
+    !is_inside(&inside, at)
 }
 
 impl Scene<'_> {
@@ -974,6 +999,29 @@ impl Scene<'_> {
                     && is_in(radius.bottom_right, far.x, far.y)
                     && is_in(radius.bottom_left, near.x, far.y)
             })
+        })
+    }
+}
+
+impl Scene<'_> {
+    /// The part in sight of each box that is painted with a border of this colour, as its left,
+    /// top, right and bottom.
+    pub fn lines_in_sight(&mut self, color: u32) -> Vec<[f32; 4]> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads().into_iter();
+            let lines = quads.filter(|quad| {
+                quad.border_widths.top.as_f32() > 0.
+                    && u32::from(Rgba::from(quad.border_color)) >> 8 == color
+            });
+            let seen = lines.map(|quad| quad.bounds.intersect(&quad.content_mask.bounds));
+            let seen =
+                seen.filter(|it| it.size.width.as_f32() > 0. && it.size.height.as_f32() > 0.);
+            seen.map(|it| {
+                let (near, far) = (it.origin, it.bottom_right());
+                [near.x, near.y, far.x, far.y].map(|side| side.as_f32() / scale)
+            })
+            .collect()
         })
     }
 }

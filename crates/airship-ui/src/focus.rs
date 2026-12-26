@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, Global, InteractiveElement,
-    IntoElement, KeyContext, Keystroke, Modifiers, MouseButton, StatefulInteractiveElement, Styled,
-    WeakFocusHandle, Window, actions, canvas,
+    IntoElement, KeyContext, KeyboardButton, KeyboardClickEvent, Keystroke, Modifiers, MouseButton,
+    StatefulInteractiveElement, Styled, WeakFocusHandle, Window, actions, canvas,
 };
 
 use crate::keys;
@@ -303,24 +303,64 @@ pub(crate) fn disable<E: StatefulInteractiveElement>(
     }
 }
 
+/// The key of a stroke that presses a control. As in a browser, shift, ctrl and alt change nothing.
+#[doc(hidden)]
+pub fn pressing_key(stroke: &Keystroke) -> Option<KeyboardButton> {
+    if stroke.modifiers.platform || stroke.modifiers.function {
+        return None;
+    }
+    match stroke.key.as_str() {
+        "enter" => Some(KeyboardButton::Enter),
+        "space" => Some(KeyboardButton::Space),
+        _ => None,
+    }
+}
+
 /// Handles clicks, also those that assistive technology asks for. GPUI would turn
 /// the latter into a mouse click at the middle of the element, which hits something
 /// else if the element is covered or scrolled out of view.
+///
+/// GPUI has no click for enter and space with another key held. The element with this `focus`
+/// gets one when they go down.
 pub(crate) fn clickable<E: StatefulInteractiveElement>(
     element: E,
+    focus: Option<FocusHandle>,
     handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> E {
     let handler = Rc::new(handler);
     let by_request = handler.clone();
+    let by_key = handler.clone();
     element
+        .on_key_down(move |event, window, cx| {
+            let stroke = &event.keystroke;
+            let is_left_to_gpui = !stroke.modifiers.modified();
+            let is_focused = focus.as_ref().is_some_and(|it| it.is_focused(window));
+            if is_left_to_gpui || event.is_held || !is_focused {
+                return;
+            }
+            if let Some(button) = pressing_key(stroke) {
+                let click = KeyboardClickEvent {
+                    button,
+                    ..Default::default()
+                };
+                by_key(&ClickEvent::Keyboard(click), window, cx);
+            }
+        })
         .on_mouse_down(MouseButton::Left, |_, window, _| {
-            if is_covered() {
+            if is_covered(window) {
                 // The focus stays where it is.
                 window.prevent_default();
             }
         })
         .on_click(move |event, window, cx| {
-            if !(matches!(event, ClickEvent::Mouse(_)) && is_covered()) {
+            // GPUI also ends the press at the release of another button.
+            let is_click = match event {
+                ClickEvent::Mouse(click) => {
+                    click.up.button == MouseButton::Left && !is_covered(window)
+                }
+                _ => true,
+            };
+            if is_click {
                 handler(event, window, cx);
             }
         })
