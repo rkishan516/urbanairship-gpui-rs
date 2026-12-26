@@ -11,7 +11,7 @@ pub(crate) fn joined(text: &str) -> Vec<Range<usize>> {
     let mut brackets = Vec::new();
     let mut found: Vec<Range<usize>> = Vec::new();
     for (at, character) in text.char_indices() {
-        if character == ' ' {
+        if matches!(character, ' ' | '\u{a0}') {
             continue;
         }
         if let Some(script) = script_of(character) {
@@ -88,7 +88,8 @@ mod tests {
             ("สวัสดี", "สวัสดี"),
             ("سلام سلام", "____ ____"),
             ("سَلام", "_____"),
-            ("سلام\u{a0}سلام", "_________"),
+            ("سلام\u{a0}سلام", "____\u{a0}____"),
+            ("سلام\u{a0}\u{a0}12", "____\u{a0}\u{a0}__"),
             ("سلام\n12 ab", "_______ ab"),
             ("12 سلام", "__ ____"),
             ("!!سلام", "______"),
