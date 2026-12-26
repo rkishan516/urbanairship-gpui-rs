@@ -438,11 +438,15 @@ impl TextLayout {
     /// Whether the carets at both ends of `range` belong to text from right to left, or the
     /// paragraph runs so if only one of them does.
     pub(super) fn runs_from_right_to_left(&self, range: &Range<usize>) -> bool {
-        let is_rtl = |offset: usize| {
-            let row = &self.rows[self.row_of(offset.into())?];
-            self.cells(row).is_rtl_at(offset)
+        let is_rtl = |place: Place| {
+            let row = &self.rows[self.row_of(place)?];
+            self.cells(row).is_rtl_at(place.offset)
         };
-        match (is_rtl(range.start), is_rtl(range.end)) {
+        let end = Place {
+            offset: range.end,
+            at_row_end: true,
+        };
+        match (is_rtl(range.start.into()), is_rtl(end)) {
             (Some(start), Some(end)) if start == end => start,
             _ => self.is_rtl,
         }

@@ -32,6 +32,7 @@ struct Case {
     carets: Vec<(usize, usize, f32)>,
     ends: Vec<(usize, [usize; 2])>,
     keys: Vec<(usize, Vec<Option<usize>>)>,
+    over: Vec<([usize; 2], [usize; 2])>,
     selected: Vec<([usize; 2], Vec<Stretch>)>,
 }
 
@@ -77,6 +78,7 @@ fn cases() -> Vec<Case> {
                 carets: Vec::new(),
                 ends: Vec::new(),
                 keys: Vec::new(),
+                over: Vec::new(),
                 selected: Vec::new(),
             });
             continue;
@@ -122,6 +124,11 @@ fn cases() -> Vec<Case> {
                     let [offset, places] = split(item, ">");
                     let places = places.split('/').map(|it| it.parse().ok()).collect();
                     case.keys.push((number(&offset), places));
+                }
+                "over" => {
+                    let [selected, places] = split(item, ">");
+                    let places = split(&places, "/").map(|it| number(&it));
+                    case.over.push((range(&selected), places));
                 }
                 "selected" => {
                     let [selected, areas] = split(item, ">");
@@ -409,6 +416,24 @@ fn keys_go_where_they_go_in_edge() {
                 let found = selection(input, cx);
                 if found != [*wanted; 2] {
                     wrong.push(format!("{key} from {from}: {found:?}, not {wanted}"));
+                }
+            }
+        }
+        wrong
+    });
+}
+
+#[test]
+fn left_and_right_leave_a_selection_at_the_end_that_edge_takes() {
+    compare(|case, input, cx| {
+        let mut wrong = Vec::new();
+        for (range, places) in &case.over {
+            for (key, wanted) in ["left", "right"].into_iter().zip(places) {
+                select(input, *range, cx);
+                cx.simulate_keystrokes(key);
+                let found = selection(input, cx);
+                if found != [*wanted; 2] {
+                    wrong.push(format!("{key} over {range:?}: {found:?}, not {wanted}"));
                 }
             }
         }
