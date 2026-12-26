@@ -438,6 +438,9 @@ impl SceneView {
             .when(matches!(view.kind, ViewKind::Button(_)), |button| {
                 let focus = self.button_focus(node, cx);
                 let button = button.stop_when_disabled().focus_handle(&focus);
+                let button = button.on_key_up(cx.listener(move |this, event, window, cx| {
+                    this.end_key_on(node, event, window, cx);
+                }));
                 button.on_key_down(cx.listener(move |this, event, window, cx| {
                     if focus.is_focused(window) {
                         this.pass_key_on(node, event, window, cx);

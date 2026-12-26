@@ -22,8 +22,8 @@ use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus, pressing_key};
 use gpui::{
     AnyElement, AnyWindowHandle, App, BackgroundExecutor, ClickEvent, Context, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, KeyboardButton, MouseButton, MouseDownEvent, Render,
-    Subscription, Task, WeakFocusHandle, Window, div,
+    Focusable, IntoElement, KeyDownEvent, KeyUpEvent, KeyboardButton, MouseButton, MouseDownEvent,
+    Render, Subscription, Task, WeakFocusHandle, Window, div,
 };
 
 use clock::Clock;
@@ -90,6 +90,14 @@ pub(crate) enum Phase {
     Closed,
 }
 
+/// A press of enter or space that a button has left to what it is in.
+#[derive(Clone, Copy)]
+struct PassedKey {
+    button: NodeId,
+    /// Whether the key has begun to repeat.
+    is_held: bool,
+}
+
 /// Draws a layout and runs it. See the crate documentation.
 pub struct SceneView {
     pub(crate) state: SceneState,
@@ -112,6 +120,8 @@ pub struct SceneView {
     pressed: Option<(NodeId, Under)>,
     /// Whether a view has kept the click that the last release was from all that it is in.
     is_click_kept: bool,
+    /// The key that is down on a button that was off when it went down.
+    passed_key: Option<PassedKey>,
     /// The focus of each button, as long as the button is drawn.
     button_focus: HashMap<NodeId, WeakFocusHandle>,
     /// The press that is under way, for each pager that it is on. The inner one
@@ -194,6 +204,7 @@ impl SceneView {
             front: None,
             pressed: None,
             is_click_kept: false,
+            passed_key: None,
             button_focus: HashMap::new(),
             pager_presses: Vec::new(),
             hold_due: None,
@@ -377,8 +388,9 @@ impl SceneView {
                 return false;
             }
             self.is_click_kept = keeps;
+            return true;
         }
-        true
+        self.passed_key.is_none_or(|it| it.button != node)
     }
 
     /// The caller has to keep it until the next frame.
@@ -391,7 +403,8 @@ impl SceneView {
         })
     }
 
-    /// Whether the Web SDK draws `node` as a button of the browser.
+    /// Whether the Web SDK draws `node` as a button of the browser. It draws others as a box that
+    /// hears only the first press of a key that is held.
     fn is_native_button(&self, node: NodeId) -> bool {
         let view = self.state.with_parents(node).next();
         view.is_some_and(|view| {
@@ -399,7 +412,8 @@ impl SceneView {
         })
     }
 
-    /// A button that is off leaves enter and space to what it is in, as it leaves a click.
+    /// A button that is off leaves enter and space to what it is in, as it leaves a click. A browser
+    /// clicks its own buttons again for each repeat of enter.
     pub(crate) fn pass_key_on(
         &mut self,
         button: NodeId,
@@ -407,12 +421,70 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !event.is_held {
+            self.passed_key = None;
+        }
         let Some(key) = pressing_key(&event.keystroke) else {
             return;
         };
-        if event.is_held || self.state.is_enabled(button) {
-            return;
+        if event.is_held {
+            if let Some(passed) = &mut self.passed_key {
+                passed.is_held = true;
+            }
+            if key == KeyboardButton::Enter && self.is_native_button(button) {
+                self.press_again(button, key, window, cx);
+            }
+        } else if !self.state.is_enabled(button) {
+            let is_held = false;
+            self.passed_key = Some(PassedKey { button, is_held });
+            self.tap_around(button, key, window, cx);
         }
+    }
+
+    /// The end of the key. A browser clicks its own buttons then if space was held.
+    pub(crate) fn end_key_on(
+        &mut self,
+        button: NodeId,
+        event: &KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_held = |it: PassedKey| it.button == button && it.is_held;
+        let key = pressing_key(&event.keystroke);
+        if key == Some(KeyboardButton::Space)
+            && self.passed_key.is_some_and(is_held)
+            && self.is_native_button(button)
+        {
+            self.press_again(button, KeyboardButton::Space, window, cx);
+        }
+        // GPUI may still make a click of the same release.
+        cx.defer_in(window, |this, _, _| this.passed_key = None);
+    }
+
+    /// The key that is held on `button` clicks it once more. The press before may have turned the
+    /// button on.
+    fn press_again(
+        &mut self,
+        button: NodeId,
+        key: KeyboardButton,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.is_enabled(button) {
+            self.tap_around(button, key, window, cx);
+        } else if self.passed_key.is_some_and(|it| it.button == button) {
+            self.apply(SceneEvent::Tapped(button), window, cx);
+        }
+    }
+
+    /// Taps what `button` is in, for a key that it leaves.
+    fn tap_around(
+        &mut self,
+        button: NodeId,
+        key: KeyboardButton,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // In the Web SDK a container takes only enter from what is in it.
         let is_for_containers = key == KeyboardButton::Enter || self.is_native_button(button);
         let mut takers = Vec::new();

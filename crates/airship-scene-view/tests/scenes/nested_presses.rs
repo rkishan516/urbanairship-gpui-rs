@@ -1,6 +1,8 @@
 //! What a press does on a control that is inside something that can be tapped.
 
-use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
+use gpui::{
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, point, px,
+};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -529,6 +531,83 @@ fn buttons_that_are_off(enabled: Value) -> [(Value, bool); 2] {
         (inner_button(off.clone()), false),
         (view("button_layout", "inner", merged(words, off)), true),
     ]
+}
+
+/// Holds `key` for as many repeats as given.
+fn hold(scene: &mut Scene<'_>, key: &'static str, repeats: usize) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    for ix in 0..=repeats {
+        scene.cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: ix > 0,
+            prefer_character_input: false,
+        });
+    }
+    scene.cx.simulate_event(KeyUpEvent { keystroke });
+    scene.cx.run_until_parked();
+}
+
+/// The first press of a held key is one click on what the button is in. What a browser makes of the
+/// rest is a click of a real button: one for each repeat of enter, one at the end of space.
+#[gpui::test]
+fn a_key_held_on_a_button_that_is_off(cx: &mut TestAppContext) {
+    let runs = |is_native: bool, key: &str, repeats: usize| match key {
+        _ if !is_native || repeats == 0 => 1,
+        "space" => 2,
+        _ => 1 + repeats,
+    };
+    for (inner, is_native) in buttons_that_are_off(json!(["form_validation"])) {
+        for key in ["enter", "space"] {
+            for repeats in [0, 1, 2, 5] {
+                let mut scene =
+                    Scene::settled(cx, full(nested("basic_toggle_layout", inner.clone())));
+                has_focus(&mut scene, "inner label");
+                hold(&mut scene, key, repeats);
+                let is_on = scene.named("Around inner label")["toggled"].clone();
+                let expected = runs(is_native, key, repeats) % 2 == 1;
+                let case = format!("{key}, {repeats} repeats, on {inner}");
+                let expected = if expected { "True" } else { "False" };
+                assert_eq!(is_on, json!(expected), "{case}");
+                assert_eq!(ran(&mut scene), (true, false), "{case}");
+            }
+        }
+    }
+}
+
+/// The outer view is all that the form still needs, so that its press turns the inner button on.
+#[gpui::test]
+fn a_press_that_turns_the_button_on_does_not_press_it_too(cx: &mut TestAppContext) {
+    for (inner, is_native) in buttons_that_are_off(json!(["form_validation"])) {
+        for key in ["enter", "space", "shift-enter", "shift-space"] {
+            for repeats in [0, 3] {
+                let around = list(
+                    "vertical",
+                    vec![label("Around"), inner.clone()]
+                        .into_iter()
+                        .map(|view| sized(json!("100%"), json!(40), view))
+                        .collect(),
+                );
+                let around = json!({ "required": true, "view": around });
+                let around = view(
+                    "basic_toggle_layout",
+                    "outer",
+                    merged(tapped("outer"), around),
+                );
+                let around = sized(json!("100%"), json!(80), around);
+                let said =
+                    |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
+                let views = vec![said("outer"), said("inner"), list("vertical", vec![around])];
+                let mut scene = Scene::settled(cx, full(with_state(form(views))));
+                has_focus(&mut scene, "inner label");
+                hold(&mut scene, key, repeats);
+                let case = format!("{key}, {repeats} repeats, on {inner}");
+                let goes_on = is_native && repeats > 0;
+                assert_eq!(ran(&mut scene), (true, goes_on), "{case}");
+                hold(&mut scene, key, 0);
+                assert_eq!(ran(&mut scene), (true, true), "{case}, and once more");
+            }
+        }
+    }
 }
 
 /// A key on the outer one works after a click that the inner one has kept.

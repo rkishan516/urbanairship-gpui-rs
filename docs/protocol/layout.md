@@ -348,7 +348,10 @@ keep the click, and a toggle layout leaves it. A press with the left mouse butto
 mouse button goes up before it ends. A key and the action of a screen reader run only what has the focus. The
 one exception is a button that is off: the keyboard reaches it, and enter and space there run what a click
 on it would. Shift, ctrl and alt held with enter or space change nothing, on any control but a dropdown. A
-`container` with a tap handler is not run by space on a `label_button` that is off, only by enter.
+`container` with a tap handler is not run by space on a `label_button` that is off, only by enter. A key
+that is held on a button that is off runs what the button is in once, and not the button if that turns it
+on. Only on a `button_layout` and an `image_button` each repeat of enter is one more click, and so is the
+end of space, on whichever of the two takes clicks by then.
 
 ## Pagers
 
