@@ -5,7 +5,7 @@
 mod support;
 
 use airship_layout::model::ViewKind;
-use airship_layout::scene::SceneEvent;
+use airship_layout::scene::{AsyncViewPhase, SceneEvent};
 use serde_json::{Value, json};
 use support::stage::{Stage, black, button, column, key_equals, label, setter};
 
@@ -575,4 +575,133 @@ fn setting_the_environment_begins_the_state_and_changes_nothing() {
     }
     assert_eq!(stage.state("outside")["k"], Value::Null);
     assert_eq!(stage.state("outside")["$environment"], environment);
+}
+
+/// A pager inside the first page of another one, with a trigger in each and one around both.
+fn nested_pagers(when: &dyn Fn() -> Value) -> Value {
+    let inner = pager(
+        "u",
+        vec![once(blank(), when(), "q", json!("inner")), blank()],
+    );
+    let page = column(vec![inner, once(blank(), when(), "q", json!("page"))]);
+    let around = once(blank(), when(), "q", json!("around"));
+    column(vec![pager("t", vec![page, blank()]), around])
+}
+
+#[test]
+fn triggers_on_new_pages_look_a_step_after_those_around_the_pager() {
+    let on_a = || key_equals("k", json!("A"));
+    let none = || absent("k");
+    let (stage, _) = opened(vec![holding(k("A"), vec![nested_pagers(&on_a)])]);
+    assert_eq!(stage.state("outside")["q"], json!("inner"));
+    let (stage, _) = opened(vec![nested_pagers(&none)]);
+    assert_eq!(stage.state("outside")["q"], json!("inner"));
+
+    // A page that a turn builds is there at once, but a pager on it is a new one.
+    let paged = |first: Value| {
+        let inner = pager(
+            "u",
+            vec![once(blank(), on_a(), "q", json!("inner")), blank()],
+        );
+        let around = once(blank(), on_a(), "q", json!("around"));
+        let page = column(vec![inner, around]);
+        vec![
+            blank(),
+            blank(),
+            if first.is_null() {
+                page
+            } else {
+                holding(first, vec![page])
+            },
+        ]
+    };
+    let turned = |stage: &mut Stage| {
+        stage.tap("t next");
+        stage.state("outside")["q"].clone()
+    };
+    let (mut stage, _) = opened(vec![holding(k("A"), vec![pager("t", paged(Value::Null))])]);
+    assert_eq!(turned(&mut stage), json!("inner"));
+    // The controller comes with that page, and its values reach both at once.
+    let (mut stage, _) = opened(vec![pager("t", paged(k("A")))]);
+    assert_eq!(turned(&mut stage), json!("around"));
+}
+
+#[test]
+fn a_page_that_comes_with_a_change_of_the_state_is_no_later_than_the_rest() {
+    let on_x = || key_equals("k", json!("X"));
+    let turning = |pages: Vec<Value>| {
+        let mut view = pager("t", pages);
+        let button = &mut view["view"]["items"][1]["view"];
+        button["event_handlers"] = json!([{
+            "type": "tap", "state_actions": [{ "type": "set", "key": "k", "value": "X" }],
+        }]);
+        view
+    };
+    let on_page = || once(blank(), on_x(), "q", json!("page"));
+    let around = || once(blank(), on_x(), "q", json!("around"));
+    for (name, views, q) in [
+        (
+            "before it",
+            vec![turning(vec![blank(), blank(), on_page()]), around()],
+            "around",
+        ),
+        (
+            "after it",
+            vec![around(), turning(vec![blank(), blank(), on_page()])],
+            "page",
+        ),
+        (
+            "with a controller on the page",
+            vec![
+                turning(vec![blank(), blank(), holding(k("A"), vec![on_page()])]),
+                around(),
+            ],
+            "around",
+        ),
+    ] {
+        let (mut stage, _) = opened(views);
+        stage.tap("t next");
+        assert_eq!(stage.state("outside")["q"], json!(q), "{name}");
+    }
+}
+
+#[test]
+fn a_controller_on_a_page_is_there_before_the_pages_of_a_pager_beside_or_in_it() {
+    let watch = |when: Value| pager("u", vec![once(blank(), when, "q", json!(1)), blank()]);
+    let on_a = || key_equals("k", json!("A"));
+    for (when, q) in [(absent("k"), Value::Null), (on_a(), json!(1))] {
+        for views in [
+            vec![pager(
+                "t",
+                vec![holding(k("A"), vec![]), watch(when.clone())],
+            )],
+            vec![pager(
+                "t",
+                vec![holding(k("A"), vec![watch(when.clone())]), blank()],
+            )],
+        ] {
+            let (stage, seen) = opened(views);
+            assert_eq!(seen, json!("A"), "{when}");
+            assert_eq!(stage.state("outside")["q"], q, "{when}");
+        }
+    }
+}
+
+/// The page after the current one is built already, and one further on is not.
+#[test]
+fn content_on_a_page_is_asked_for_once_the_page_is_built() {
+    let late = || {
+        json!({
+            "type": "async_view_controller", "identifier": "late",
+            "request": { "type": "content", "url": "https://example.com/late" },
+            "placeholder": blank(),
+        })
+    };
+    let phase = |stage: &Stage| stage.scene.async_view(stage.id("late"));
+    let (stage, _) = opened(vec![pager("t", vec![blank(), late()])]);
+    assert_eq!(phase(&stage), Some(AsyncViewPhase::Loading));
+    let (mut stage, _) = opened(vec![pager("t", vec![blank(), blank(), late()])]);
+    assert_eq!(phase(&stage), Some(AsyncViewPhase::Idle));
+    stage.tap("t next");
+    assert_eq!(phase(&stage), Some(AsyncViewPhase::Loading));
 }

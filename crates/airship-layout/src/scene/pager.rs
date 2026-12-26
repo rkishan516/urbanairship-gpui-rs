@@ -80,6 +80,8 @@ pub(super) struct Pager {
     pub pages: Vec<PagerItem>,
     /// The pages that the Web SDK has built and not taken away since.
     built: HashSet<usize>,
+    /// It was built when the triggers last looked at the state.
+    is_known: bool,
     /// With the page that each is on.
     loading_media: HashSet<(usize, NodeId)>,
     /// The current page has been reported and started. While a turn is open,
@@ -293,6 +295,7 @@ impl Pager {
                 .map(|it| it.completions.clone()),
             pages: Vec::new(),
             built: HashSet::new(),
+            is_known: false,
             loading_media: HashSet::new(),
             is_page_announced: false,
             viewed: None,
@@ -606,6 +609,34 @@ impl SceneState {
                 pager.built.clear();
             }
         }
+    }
+
+    /// How many pagers are around the view that the triggers have not met. The Web SDK builds the
+    /// pages of a new one a step after what is around it.
+    pub(super) fn new_pagers_around(&self, node: NodeId) -> usize {
+        let around = self.with_parents(node).skip(1);
+        around
+            .filter(|view| {
+                let mut pagers = self.pagers.iter();
+                pagers.any(|it| it.node == view.id && !it.is_known)
+            })
+            .count()
+    }
+
+    /// Lets the triggers meet the pages of the new pagers that are in no other new one. Returns
+    /// whether there were any.
+    pub(super) fn meet_pagers(&mut self) -> bool {
+        let is_known: Vec<bool> = self
+            .pagers
+            .iter()
+            .map(|it| self.has_built(it.node, false) && self.new_pagers_around(it.node) == 0)
+            .collect();
+        let mut has_met = false;
+        for (pager, is_known) in self.pagers.iter_mut().zip(is_known) {
+            has_met |= is_known && !pager.is_known;
+            pager.is_known = is_known;
+        }
+        has_met
     }
 
     /// Whether the Web SDK has built `page` of the pager `node`, counted into `Pager::items`.
