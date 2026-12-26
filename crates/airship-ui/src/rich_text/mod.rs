@@ -358,8 +358,8 @@ impl RenderOnce for RichText {
                 let end = pressed.clone();
                 let under = drawn.clone();
                 let has_fixed_links = self.has_fixed_links;
-                base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                    if is_covered() {
+                base.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    if is_covered(window) {
                         return;
                     }
                     let press = under.link_at(event.position).map(|link| LinkPress {

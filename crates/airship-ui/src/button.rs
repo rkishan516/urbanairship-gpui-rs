@@ -204,7 +204,7 @@ impl RenderOnce for Button {
             let reach = reach.clone();
             let on_press = self.on_press;
             move |event, window, cx| {
-                if is_covered() || !reach.contains(event.position) {
+                if is_covered(window) || !reach.contains(event.position) {
                     // The focus stays where it is.
                     window.prevent_default();
                 } else if let Some(on_press) = &on_press {

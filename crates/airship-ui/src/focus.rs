@@ -314,13 +314,13 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
     let by_request = handler.clone();
     element
         .on_mouse_down(MouseButton::Left, |_, window, _| {
-            if is_covered() {
+            if is_covered(window) {
                 // The focus stays where it is.
                 window.prevent_default();
             }
         })
         .on_click(move |event, window, cx| {
-            if !(matches!(event, ClickEvent::Mouse(_)) && is_covered()) {
+            if !(matches!(event, ClickEvent::Mouse(_)) && is_covered(window)) {
                 handler(event, window, cx);
             }
         })
