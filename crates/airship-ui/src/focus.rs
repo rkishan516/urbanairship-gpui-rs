@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -316,36 +317,86 @@ pub fn pressing_key(stroke: &Keystroke) -> Option<KeyboardButton> {
     }
 }
 
+/// What the repeats of a key that is held do to a control.
+#[derive(Clone)]
+pub(crate) enum Repeats {
+    Nothing,
+    /// They click it, as a browser does with a `<button>`. The cell says whether space has repeated
+    /// there.
+    Click(Rc<Cell<bool>>),
+}
+
+impl Repeats {
+    /// Whether the control is clicked when `key` goes down, or once more if it `is_held`.
+    fn click_down(&self, key: KeyboardButton, is_held: bool) -> bool {
+        let Self::Click(space) = self else {
+            return !is_held;
+        };
+        if key == KeyboardButton::Space {
+            space.set(is_held);
+        }
+        !is_held || key == KeyboardButton::Enter
+    }
+
+    /// Whether the control is clicked when `key` comes up. Space only clicks then, for all of its
+    /// repeats together.
+    fn click_up(&self, key: KeyboardButton) -> bool {
+        matches!(self, Self::Click(space) if key == KeyboardButton::Space && space.take())
+    }
+}
+
+/// Clicks the element with this `focus` when enter or space goes down on it, as the Web SDK does.
+pub(crate) fn with_keys<E: InteractiveElement>(
+    element: E,
+    focus: FocusHandle,
+    repeats: Repeats,
+    handler: Rc<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+) -> E {
+    let click = |button| {
+        ClickEvent::Keyboard(KeyboardClickEvent {
+            button,
+            ..Default::default()
+        })
+    };
+    let at_end = (focus.clone(), repeats.clone(), handler.clone());
+    element
+        .on_key_down(move |event, window, cx| {
+            if focus.is_focused(window)
+                && let Some(key) = pressing_key(&event.keystroke)
+                && repeats.click_down(key, event.is_held)
+            {
+                handler(&click(key), window, cx);
+            }
+        })
+        .on_key_up(move |event, window, cx| {
+            let (focus, repeats, handler) = &at_end;
+            if focus.is_focused(window)
+                && let Some(key) = pressing_key(&event.keystroke)
+                && repeats.click_up(key)
+            {
+                handler(&click(key), window, cx);
+            }
+        })
+}
+
 /// Handles clicks, also those that assistive technology asks for. GPUI would turn
 /// the latter into a mouse click at the middle of the element, which hits something
 /// else if the element is covered or scrolled out of view.
 ///
-/// GPUI has no click for enter and space with another key held. The element with this `focus`
-/// gets one when they go down.
+/// The element with this `focus` also gets the clicks of [`with_keys`].
 pub(crate) fn clickable<E: StatefulInteractiveElement>(
     element: E,
     focus: Option<FocusHandle>,
+    repeats: Repeats,
     handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> E {
     let handler = Rc::new(handler);
     let by_request = handler.clone();
-    let by_key = handler.clone();
+    let element = match focus {
+        Some(focus) => with_keys(element, focus, repeats, handler.clone()),
+        None => element,
+    };
     element
-        .on_key_down(move |event, window, cx| {
-            let stroke = &event.keystroke;
-            let is_left_to_gpui = !stroke.modifiers.modified();
-            let is_focused = focus.as_ref().is_some_and(|it| it.is_focused(window));
-            if is_left_to_gpui || event.is_held || !is_focused {
-                return;
-            }
-            if let Some(button) = pressing_key(stroke) {
-                let click = KeyboardClickEvent {
-                    button,
-                    ..Default::default()
-                };
-                by_key(&ClickEvent::Keyboard(click), window, cx);
-            }
-        })
         .on_mouse_down(MouseButton::Left, |_, window, _| {
             if is_covered(window) {
                 // The focus stays where it is.
@@ -358,6 +409,8 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
                 ClickEvent::Mouse(click) => {
                     click.up.button == MouseButton::Left && !is_covered(window)
                 }
+                // GPUI makes it at the end of the key, and none if another key is held or let go.
+                ClickEvent::Keyboard(_) => false,
                 _ => true,
             };
             if is_click {
@@ -402,4 +455,59 @@ pub fn shows_focus_ring(
         shown.update(cx, |shown, _| *shown = is_shown);
     }
     is_shown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENTER: KeyboardButton = KeyboardButton::Enter;
+    const SPACE: KeyboardButton = KeyboardButton::Space;
+
+    /// Down, a repeat or up.
+    enum Step {
+        Down(KeyboardButton),
+        Again(KeyboardButton),
+        Up(KeyboardButton),
+    }
+    use Step::*;
+
+    /// As measured in Edge, on a box of the Web SDK and on a `<button>`.
+    #[test]
+    fn the_clicks_of_a_held_key() {
+        let cases: [(&[Step], [usize; 2]); 10] = [
+            (&[Down(ENTER), Up(ENTER)], [1, 1]),
+            (&[Down(SPACE), Up(SPACE)], [1, 1]),
+            (
+                &[Down(ENTER), Again(ENTER), Again(ENTER), Up(ENTER)],
+                [1, 3],
+            ),
+            (
+                &[Down(SPACE), Again(SPACE), Again(SPACE), Up(SPACE)],
+                [1, 2],
+            ),
+            // The key went down elsewhere.
+            (&[Again(ENTER), Up(ENTER)], [0, 1]),
+            (&[Again(SPACE), Up(SPACE)], [0, 1]),
+            (&[Up(ENTER), Up(SPACE)], [0, 0]),
+            (&[Down(SPACE), Down(ENTER), Up(SPACE), Up(ENTER)], [2, 2]),
+            (
+                &[Down(SPACE), Again(SPACE), Down(ENTER), Up(ENTER), Up(SPACE)],
+                [2, 3],
+            ),
+            // The end of the first space was lost.
+            (&[Down(SPACE), Again(SPACE), Down(SPACE), Up(SPACE)], [2, 2]),
+        ];
+        for (ix, (steps, expected)) in cases.into_iter().enumerate() {
+            let clicks = [Repeats::Nothing, Repeats::Click(Rc::default())].map(|repeats| {
+                let clicks = steps.iter().filter(|step| match step {
+                    Down(key) => repeats.click_down(*key, false),
+                    Again(key) => repeats.click_down(*key, true),
+                    Up(key) => repeats.click_up(*key),
+                });
+                clicks.count()
+            });
+            assert_eq!(clicks, expected, "case {ix}");
+        }
+    }
 }

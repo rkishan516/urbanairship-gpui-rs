@@ -16,14 +16,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use airship_layout::environment::{Environment, Extent};
-use airship_layout::model::{AirshipLayout, ButtonContent, NodeId, ViewKind};
+use airship_layout::model::{AirshipLayout, NodeId, ViewKind};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
-use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus, pressing_key};
+use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
 use gpui::{
     AnyElement, AnyWindowHandle, App, BackgroundExecutor, ClickEvent, Context, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, KeyUpEvent, KeyboardButton, MouseButton, MouseDownEvent,
-    Render, Subscription, Task, WeakFocusHandle, Window, div,
+    Focusable, IntoElement, KeyboardButton, MouseButton, MouseDownEvent, Render, Subscription,
+    Task, Window, div,
 };
 
 use clock::Clock;
@@ -36,7 +36,7 @@ pub(crate) use selection::{BEHIND, BEHIND_OPACITY, PressOn, Texts};
 use crate::check::can_display_in;
 use crate::draw::{
     Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage, ends_clicks,
-    ends_clicks_when_off, is_control,
+    ends_clicks_when_off, is_control, is_native_button,
 };
 use crate::event::SceneViewEvent;
 use crate::host_style::HostStyle;
@@ -90,13 +90,8 @@ pub(crate) enum Phase {
     Closed,
 }
 
-/// A press of enter or space that a button has left to what it is in.
-#[derive(Clone, Copy)]
-struct PassedKey {
-    button: NodeId,
-    /// Whether the key has begun to repeat.
-    is_held: bool,
-}
+/// The Web SDK passes over a click on a button that comes sooner than this after the last one.
+const BETWEEN_CLICKS: Duration = Duration::from_millis(100);
 
 /// Draws a layout and runs it. See the crate documentation.
 pub struct SceneView {
@@ -120,10 +115,8 @@ pub struct SceneView {
     pressed: Option<(NodeId, Under)>,
     /// Whether a view has kept the click that the last release was from all that it is in.
     is_click_kept: bool,
-    /// The key that is down on a button that was off when it went down.
-    passed_key: Option<PassedKey>,
-    /// The focus of each button, as long as the button is drawn.
-    button_focus: HashMap<NodeId, WeakFocusHandle>,
+    /// When each button was clicked last.
+    last_clicks: HashMap<NodeId, Instant>,
     /// The press that is under way, for each pager that it is on. The inner one
     /// comes first.
     pager_presses: Vec<PagerPress>,
@@ -204,8 +197,7 @@ impl SceneView {
             front: None,
             pressed: None,
             is_click_kept: false,
-            passed_key: None,
-            button_focus: HashMap::new(),
+            last_clicks: HashMap::new(),
             pager_presses: Vec::new(),
             hold_due: None,
             scrolls: HashMap::new(),
@@ -399,118 +391,71 @@ impl SceneView {
                 return false;
             }
             self.is_click_kept = keeps;
-            return true;
         }
-        self.passed_key.is_none_or(|it| it.button != node)
+        true
     }
 
-    /// The caller has to keep it until the next frame.
-    pub(crate) fn button_focus(&mut self, node: NodeId, cx: &App) -> FocusHandle {
-        let known = self.button_focus.get(&node);
-        known.and_then(|it| it.upgrade()).unwrap_or_else(|| {
-            let focus = cx.focus_handle();
-            self.button_focus.insert(node, focus.downgrade());
-            focus
-        })
-    }
-
-    /// Whether the Web SDK draws `node` as a button of the browser. It draws others as a box that
-    /// hears only the first press of a key that is held.
-    fn is_native_button(&self, node: NodeId) -> bool {
-        let view = self.state.with_parents(node).next();
-        view.is_some_and(|view| {
-            matches!(&view.kind, ViewKind::Button(it) if !matches!(it.content, ButtonContent::Label { .. }))
-        })
-    }
-
-    /// A button that is off leaves enter and space to what it is in, as it leaves a click. A browser
-    /// clicks its own buttons again for each repeat of enter.
-    pub(crate) fn pass_key_on(
+    /// A click on `node`, which is tappable. A button leaves one that comes too soon to what it is
+    /// in.
+    pub(crate) fn tap(
         &mut self,
-        button: NodeId,
-        event: &KeyDownEvent,
+        node: NodeId,
+        event: &ClickEvent,
+        keeps: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !event.is_held {
-            self.passed_key = None;
-        }
-        let Some(key) = pressing_key(&event.keystroke) else {
-            return;
-        };
-        if event.is_held {
-            if let Some(passed) = &mut self.passed_key {
-                passed.is_held = true;
+        if let ClickEvent::Keyboard(click) = event {
+            self.tap_by_key(node, click.button, window, cx);
+        } else if self.takes_click(node, event, keeps) {
+            if self.is_too_soon(node) {
+                self.is_click_kept = false;
+            } else {
+                self.apply(SceneEvent::Tapped(node), window, cx);
             }
-            if key == KeyboardButton::Enter && self.is_native_button(button) {
-                self.press_again(button, key, window, cx);
-            }
-        } else if !self.state.is_enabled(button) {
-            let is_held = false;
-            self.passed_key = Some(PassedKey { button, is_held });
-            self.tap_around(button, key, window, cx);
         }
     }
 
-    /// The end of the key. A browser clicks its own buttons then if space was held.
-    pub(crate) fn end_key_on(
+    /// Taps `node` with a key that went down on it or on a link in it, and what it is in as far as
+    /// `node` leaves the key as it leaves a click: a button does while it is off, or for a click
+    /// that comes too soon.
+    pub(crate) fn tap_by_key(
         &mut self,
-        button: NodeId,
-        event: &KeyUpEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let is_held = |it: PassedKey| it.button == button && it.is_held;
-        let key = pressing_key(&event.keystroke);
-        if key == Some(KeyboardButton::Space)
-            && self.passed_key.is_some_and(is_held)
-            && self.is_native_button(button)
-        {
-            self.press_again(button, KeyboardButton::Space, window, cx);
-        }
-        // GPUI may still make a click of the same release.
-        cx.defer_in(window, |this, _, _| this.passed_key = None);
-    }
-
-    /// The key that is held on `button` clicks it once more. The press before may have turned the
-    /// button on.
-    fn press_again(
-        &mut self,
-        button: NodeId,
+        node: NodeId,
         key: KeyboardButton,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.state.is_enabled(button) {
-            self.tap_around(button, key, window, cx);
-        } else if self.passed_key.is_some_and(|it| it.button == button) {
-            self.apply(SceneEvent::Tapped(button), window, cx);
-        }
-    }
-
-    /// Taps what `button` is in, for a key that it leaves.
-    fn tap_around(
-        &mut self,
-        button: NodeId,
-        key: KeyboardButton,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // In the Web SDK a container takes only enter from what is in it.
-        let is_for_containers = key == KeyboardButton::Enter || self.is_native_button(button);
-        let mut takers = Vec::new();
-        for view in self.state.with_parents(button) {
+        let mut around = self.state.with_parents(node).peekable();
+        // In the Web SDK a container takes only enter from what is in it, but any click of a button
+        // of the browser.
+        let is_for_containers =
+            key == KeyboardButton::Enter || around.peek().is_some_and(|it| is_native_button(it));
+        let takers = around.filter(|view| {
             let is_container = matches!(view.kind, ViewKind::Container(..));
-            if self.state.is_tappable(view.id) && (is_for_containers || !is_container) {
-                takers.push(view.id);
-                if is_control(view) {
-                    break;
-                }
+            self.state.is_tappable(view.id) && (is_for_containers || !is_container)
+        });
+        let takers: Vec<_> = takers.cloned().collect();
+        for view in takers {
+            if self.is_too_soon(view.id) {
+                continue;
+            }
+            self.apply(SceneEvent::Tapped(view.id), window, cx);
+            if is_control(&view) {
+                break;
             }
         }
-        for node in takers {
-            self.apply(SceneEvent::Tapped(node), window, cx);
+    }
+
+    /// Whether a button passes over the click that it gets now. It counts for the next one.
+    fn is_too_soon(&mut self, node: NodeId) -> bool {
+        let view = self.state.view(node);
+        if !view.is_some_and(|it| matches!(it.kind, ViewKind::Button(_))) {
+            return false;
         }
+        let now = self.executor.now();
+        let last = self.last_clicks.insert(node, now);
+        last.is_some_and(|last| now.duration_since(last) < BETWEEN_CLICKS)
     }
 
     /// Whether the press and the release were both on the same view in `node` that keeps clicks

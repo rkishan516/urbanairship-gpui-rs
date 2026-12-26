@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::{
-    focus::{clickable, disable, shown_on_focus},
+    focus::{Repeats, clickable, disable, shown_on_focus},
     keys::bind,
     over_pages::over_pages,
     rich_text::plain_text,
@@ -542,6 +542,7 @@ impl Select {
             clickable(
                 row,
                 None,
+                Repeats::Nothing,
                 cx.listener(move |select, _, _, cx| select.choose(Some(ix), cx)),
             )
         });

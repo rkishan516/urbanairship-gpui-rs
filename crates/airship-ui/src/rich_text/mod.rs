@@ -17,7 +17,7 @@ use gpui::{
     px,
 };
 
-use crate::focus::{clickable, control_focus, shows_focus_ring};
+use crate::focus::{Repeats, clickable, control_focus, shows_focus_ring};
 use crate::focus_ring::FocusRing;
 use crate::layers::is_covered;
 use crate::scroll_area::IDLE;
@@ -323,7 +323,7 @@ impl RenderOnce for RichText {
                             });
                         }
                     });
-                stops.push(clickable(stop, Some(focus), move |click, window, cx| {
+                stops.push(clickable(stop, Some(focus), Repeats::Nothing, move |click, window, cx| {
                     // Space scrolls, as in a browser.
                     let is_space = matches!(click, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Space);
                     if !is_space {

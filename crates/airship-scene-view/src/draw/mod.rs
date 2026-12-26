@@ -32,7 +32,6 @@ use airship_layout::model::{
     Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind,
     ToggleStyle, View, ViewKind,
 };
-use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, DrawnText, FocusRing, Reach, round_clip};
 use gpui::{
     AnyElement, Context, Corners, ElementId, Hsla, IntoElement, Pixels, Refineable, Role,
@@ -456,18 +455,8 @@ impl SceneView {
                 role
             })
             .disabled(!self.state.is_enabled(node))
-            .when(matches!(view.kind, ViewKind::Button(_)), |button| {
-                let focus = self.button_focus(node, cx);
-                let button = button.stop_when_disabled().focus_handle(&focus);
-                let button = button.on_key_up(cx.listener(move |this, event, window, cx| {
-                    this.end_key_on(node, event, window, cx);
-                }));
-                button.on_key_down(cx.listener(move |this, event, window, cx| {
-                    if focus.is_focused(window) {
-                        this.pass_key_on(node, event, window, cx);
-                    }
-                }))
-            })
+            .when(matches!(view.kind, ViewKind::Button(_)), Button::stop_when_disabled)
+            .when(is_native_button(view), Button::click_on_repeat)
             .focus_ring(self.ring_of(view))
             .when(
                 matches!(view.kind, ViewKind::Checkbox(_) | ViewKind::RadioInput(_)),
@@ -483,7 +472,7 @@ impl SceneView {
                 Self::take_tap
             }))
             .on_click(cx.listener(move |this, event, window, cx| {
-                this.click(node, event, keeps, SceneEvent::Tapped(node), window, cx);
+                this.tap(node, event, keeps, window, cx);
             }))
     }
 
@@ -498,12 +487,10 @@ impl SceneView {
 
     /// A page can give what is a `<button>` in the Web SDK another ring.
     fn ring_of(&self, view: &View) -> FocusRing {
-        match &view.kind {
-            ViewKind::Button(it) if !matches!(it.content, ButtonContent::Label { .. }) => {
-                self.host_style.button_focus_ring
-            }
-            ViewKind::ToggleLayout(_) => self.host_style.button_focus_ring,
-            _ => FocusRing::Auto,
+        if is_native_button(view) {
+            self.host_style.button_focus_ring
+        } else {
+            FocusRing::Auto
         }
     }
 
@@ -616,6 +603,15 @@ pub(crate) fn is_control(view: &View) -> bool {
             | ViewKind::Toggle(_)
             | ViewKind::ToggleLayout(_)
     )
+}
+
+/// Whether the view is a `<button>` in the Web SDK, and not a box that acts like one.
+pub(crate) fn is_native_button(view: &View) -> bool {
+    match &view.kind {
+        ViewKind::Button(it) => !matches!(it.content, ButtonContent::Label { .. }),
+        ViewKind::ToggleLayout(_) => true,
+        _ => false,
+    }
 }
 
 /// Whether a click on the view is none on what it is in, also if nothing comes of it.
