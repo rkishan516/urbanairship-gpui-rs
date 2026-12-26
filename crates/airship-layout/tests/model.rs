@@ -591,7 +591,6 @@ fn a_size_reads_as_in_css() {
         json!("1in2"),
         json!("1inch"),
         json!("in"),
-        json!("1e38in"),
         json!("10\u{fc}"),
         json!("50 %"),
         json!("50.%"),
@@ -606,7 +605,28 @@ fn a_size_reads_as_in_css() {
         let read = serde_json::from_value::<Dimension>(size.clone());
         assert!(matches!(read, Ok(Dimension::Auto)), "{size} is {read:?}");
     }
-    assert!(serde_json::from_value::<Dimension>(json!(1e39)).is_err());
+}
+
+/// Edge has no length above 33,554,428.
+#[test]
+fn a_size_without_measure_is_the_longest_length() {
+    for size in [
+        json!(33_554_428),
+        json!(33_554_429),
+        json!(u64::MAX),
+        json!(1e39),
+        json!(1e300),
+        json!("1e39px"),
+        json!("1e400px"),
+        json!("1e38in"),
+    ] {
+        let read = serde_json::from_value::<Dimension>(size.clone()).unwrap();
+        assert_eq!(read, Dimension::Points(33_554_428.0), "{size}");
+    }
+    for size in ["1e39%", "1e400%"] {
+        let read = serde_json::from_value::<Dimension>(json!(size)).unwrap();
+        assert_eq!(read, Dimension::Percent(33_554_428.0), "{size}");
+    }
 }
 
 #[test]

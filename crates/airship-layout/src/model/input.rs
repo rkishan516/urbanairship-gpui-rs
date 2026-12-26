@@ -15,7 +15,7 @@ use super::graphic::{Background, Bindings, Icon, Override, ToggleStyle};
 use super::inference::AiInference;
 use super::outcome::Outcomes;
 use super::preset;
-use super::style::TextAppearance;
+use super::style::{TextAppearance, length};
 use super::view::{EnableBehavior, View};
 use crate::lossy;
 
@@ -342,7 +342,7 @@ pub enum ScoreStyle {
         start: Option<i64>,
         #[serde(default, deserialize_with = "lossy::field")]
         end: Option<i64>,
-        #[serde(default, deserialize_with = "lossy::field")]
+        #[serde(default, deserialize_with = "length")]
         spacing: f64,
         bindings: Bindings,
         /// Absent keeps all numbers on one line.
@@ -363,7 +363,7 @@ impl ScoreStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct ScoreWrapping {
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "length")]
     pub line_spacing: f64,
     #[serde(deserialize_with = "lossy::field")]
     pub max_items_per_line: Option<u32>,

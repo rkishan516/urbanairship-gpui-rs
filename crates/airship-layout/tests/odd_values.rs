@@ -750,3 +750,78 @@ fn a_page_shows_whatever_its_identifier_is() {
     }
     assert_eq!(first(None), "");
 }
+
+/// Every length that a view can state, as this one.
+fn of_length(length: f64) -> AirshipLayout {
+    let red = json!({ "default": { "hex": "#FF0000", "alpha": 1 } });
+    let size = json!({ "width": length.abs(), "height": length.abs() });
+    let margin = json!({ "top": length, "bottom": length, "start": length, "end": length });
+    let corners = json!({
+        "top_left": length, "top_right": length, "bottom_left": length, "bottom_right": length,
+    });
+    let shadow = json!({
+        "color": red, "radius": length, "blur_radius": length, "offset_x": length,
+        "offset_y": length,
+    });
+    let icon = json!({
+        "type": "floating", "space": length,
+        "icon": { "type": "icon", "icon": "close", "color": red },
+    });
+    let mut words = label("Words", json!({}));
+    words["border"] = json!({ "radius": length, "stroke_width": length, "corner_radius": corners });
+    words["shadow"] = json!({ "selectors": [{ "shadow": { "box_shadow": shadow } }] });
+    words["icon_start"] = icon;
+    words["markdown"] = json!({ "appearance": { "highlight": { "corner_radius": length } } });
+    let marks = json!({ "shapes": [], "text_appearance": {} });
+    let marks = json!({ "selected": marks, "unselected": marks });
+    let score = json!({
+        "type": "score", "identifier": "it",
+        "style": {
+            "type": "number_range", "start": 0, "end": 3, "spacing": length, "bindings": marks,
+            "wrapping": { "line_spacing": length },
+        },
+    });
+    let progress = json!({
+        "type": "linear_progress", "spacing": length, "progress_color": red, "track_color": red,
+    });
+    let grid = |columns: Value, spacing: Value| {
+        json!({
+            "type": "grid_layout", "items": [],
+            "config": { "columns": columns, "column_spacing": spacing, "row_spacing": spacing },
+        })
+    };
+    let views = [
+        words,
+        score,
+        json!({ "type": "pager_indicator", "spacing": length, "bindings": marks }),
+        json!({ "type": "story_indicator", "source": { "type": "pager" }, "style": progress }),
+        grid(
+            json!({ "type": "fit", "min_width": { "type": "fixed", "size": length } }),
+            json!({ "type": "fixed", "space": length }),
+        ),
+        grid(
+            json!({ "type": "fit", "min_width": { "type": "text_scaled", "size": length } }),
+            json!({ "type": "spread", "min_space": length, "max_space": length }),
+        ),
+    ];
+    let items = views.map(|view| json!({ "size": size, "margin": margin, "view": view }));
+    let view = json!({
+        "type": "linear_layout", "direction": "vertical", "spacing": length, "items": items,
+    });
+    layout("modal", json!({ "size": size }), view)
+}
+
+#[test]
+fn a_length_without_measure_is_the_longest_one_of_edge() {
+    for (length, longest) in [
+        (33_554_429., 33_554_428.),
+        (1e39, 33_554_428.),
+        (1e300, 33_554_428.),
+        (-1e39, -33_554_428.),
+    ] {
+        let read = of_length(length);
+        assert_eq!(read.unsupported_views(), Vec::<&_>::new(), "{length}");
+        assert_eq!(read.view, of_length(longest).view, "{length}");
+    }
+    assert_ne!(of_length(33_554_427.).view, of_length(33_554_428.).view);
+}

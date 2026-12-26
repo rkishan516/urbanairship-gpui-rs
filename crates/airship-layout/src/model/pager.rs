@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use super::color::{LayoutColor, or_unseen, unpainted};
 use super::graphic::{Background, Bindings};
 use super::outcome::{ActionsPayload, Outcome, Outcomes, StateAction};
-use super::style::Direction;
+use super::style::{Direction, length};
 use super::view::{LocalizedText, View};
 use crate::lossy;
 use crate::predicate::Predicate;
@@ -329,7 +329,7 @@ pub struct PagerCompletion {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PagerIndicator {
     pub bindings: Bindings,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "length")]
     pub spacing: f64,
     #[serde(default, deserialize_with = "lossy::list")]
     pub automated_accessibility_actions: Vec<IndicatorAnnouncement>,
@@ -379,7 +379,7 @@ pub enum StoryStyle {
         #[serde(default, deserialize_with = "lossy::field")]
         sizing: StorySizing,
         /// Points between segments. Absent means 10.
-        #[serde(default, deserialize_with = "lossy::field")]
+        #[serde(default, deserialize_with = "length")]
         spacing: Option<f64>,
         #[serde(default = "unpainted", deserialize_with = "or_unseen")]
         progress_color: LayoutColor,
