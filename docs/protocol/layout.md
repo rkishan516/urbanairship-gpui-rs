@@ -507,9 +507,12 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
   after a switch reads `trueabc`.
 - Pagers of one identifier are one pager, wherever they are: one page index, one path, one clock, one
   history. A turn or a pause of one holds for all. Each shows its own page at that index, or nothing if
-  it has fewer, and the last one says how far they go. Each page is viewed and runs its
-  `display_outcomes`, but only the one viewed last runs its `automated_actions`. There is one summary. A
-  pager that was switched off and comes back is the last.
+  it has fewer, and the last one of the layout that is switched on says how far they go. Each page is
+  viewed and runs its `display_outcomes`, but only the one viewed last runs its `automated_actions`. There
+  is one summary.
+- A pager that was switched off and comes back takes its place in the layout again. Its page is viewed and
+  runs its `automated_actions`, until the next turn. Web 2.25.2 does so only with as many pages as the last
+  one has. Else it runs those of the last one on the first page, and none on another.
 - Pagers without an identifier turn together too. Their pages are neither viewed nor completed in any
   report, have no summary and are no part of the context. Only the first page runs its
   `automated_actions`, each time it is shown.

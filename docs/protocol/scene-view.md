@@ -133,6 +133,8 @@ A press on a pager can also be a gesture that the scene waits for:
 - A tap ends within 0.4 s and at most 30 px from where it began. The area where it ends is the one that was tapped.
 - From 0.4 s on a press holds the page, until the button comes up, wherever that is, or until the pager does not show
   any more. In the last case the hold is neither reported nor released, and a page that it has paused goes on.
+  On the web it is released for the pager that still shows, if a pager around it turned the page away by the
+  clock, and also for the one that went, if it is back by then.
 - A swipe up or down goes 250 px or more and leans to a side by 15 degrees at most. It can take any time. It also
   counts where `disable_swipe` keeps the pages from being dragged.
 - A tap and a swipe have to end on the pager.

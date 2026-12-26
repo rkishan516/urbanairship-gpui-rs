@@ -52,11 +52,18 @@ fn two_tours(a: usize, b: usize) -> Value {
 
 /// `view`, and buttons that switch the second of the two off and on.
 fn with_switch(a: Value, b: Value) -> Value {
+    switched(vec![a, switchable(b)])
+}
+
+fn switchable(view: Value) -> Value {
     let is_off =
         json!({ "default": true, "invert_when_state_matches": key_equals("off", json!(true)) });
+    with(view, json!({ "visibility": is_off }))
+}
+
+fn switched(views: Vec<Value>) -> Value {
     with_state(column(vec![
-        a,
-        with(b, json!({ "visibility": is_off })),
+        column(views),
         setter("off", "off", json!(true)),
         setter("on", "off", json!(false)),
     ]))
@@ -238,7 +245,7 @@ fn a_pager_inside_another_of_its_name_goes_first() {
 }
 
 #[test]
-fn a_pager_that_comes_back_is_the_last_of_them() {
+fn the_last_pager_of_the_layout_begins_its_page_when_it_comes_back() {
     let (a, b) = (pages("A", 2), pages("B", 2));
     let view = with_switch(tour("one", "A", a), tour("one", "B", b));
     let mut stage = opened(view);
@@ -264,6 +271,28 @@ fn a_pager_that_comes_back_is_the_last_of_them() {
     assert_eq!(ran(&mut stage), ["show B2", "start B2"]);
     stage.effects = reports;
     assert_eq!(views(&mut stage), ["B2 1/2 x1 done after A1>B1>A2"]);
+}
+
+#[test]
+fn a_pager_that_comes_back_takes_its_place_in_the_layout_again() {
+    // The first of them is off and on again. The path stays that of the last one.
+    for (a, b) in [(2, 3), (3, 2), (3, 3)] {
+        let first = tour("one", "A", pages("A", a));
+        let last = tour("one", "B", pages("B", b));
+        let mut stage = opened(switched(vec![switchable(first), last]));
+        stage.tap("off");
+        stage.tap("on");
+        for letter in ["A", "B"] {
+            let count = position(&stage, letter).path.len();
+            assert_eq!(count, b, "{letter} with {a} and {b} pages");
+        }
+        // Its own page begins anew, and the next one is again that of the last.
+        ran(&mut stage);
+        stage.tap("next B");
+        stage.wait(1.0);
+        let next = ["show A2", "show B2", "start B2", "late B2"];
+        assert_eq!(ran(&mut stage), next, "{a} and {b} pages");
+    }
 }
 
 #[test]

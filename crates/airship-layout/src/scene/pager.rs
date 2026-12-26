@@ -46,7 +46,8 @@ pub(super) struct PagerState {
     turn: Option<Turn>,
     /// Whether the last turn came to the last page of the path or left it.
     has_changed_end: bool,
-    /// The pagers that are switched on, in the order in which they came.
+    /// The pagers that are switched on, in the order of the layout with an inner one before the one
+    /// around it.
     members: Vec<usize>,
     /// The pager whose pages decide where the path leads: the last member.
     /// When all are switched off, the one that was it before.
@@ -471,9 +472,8 @@ impl SceneState {
             .min()
     }
 
-    /// Finds out which pagers are switched on. One that comes back is the last
-    /// of its identifier and ends their pause. Until the scene shows, the layout
-    /// decides the order, with an inner pager before the one around it.
+    /// Finds out which pagers are switched on. One that comes back ends the pause
+    /// of its identifier.
     pub(super) fn refresh_registrations(&mut self) -> bool {
         let mut has_changed = false;
         let is_at_rest = self.queue.is_empty();
@@ -487,9 +487,6 @@ impl SceneState {
         }
         for index in 0..self.pager_states.len() {
             let mut members = std::mem::take(&mut self.pager_states[index].members);
-            if self.first_displayed_at.is_none() {
-                members.clear();
-            }
             members.retain(|it| {
                 let is_member = !is_at_rest || self.is_built(self.pagers[*it].node);
                 if !is_member {
@@ -506,6 +503,7 @@ impl SceneState {
                     has_new = true;
                 }
             }
+            members.sort_by_key(|it| self.pager_order.iter().position(|pager| pager == it));
             let state = &mut self.pager_states[index];
             has_changed |= has_new && std::mem::take(&mut state.is_paused);
             state.ruler = members.last().copied().unwrap_or(state.ruler);
@@ -590,8 +588,8 @@ impl SceneState {
     /// Ends the turns whose commands have run, and announces the pages that are
     /// new on screen. Pagers that are switched off do so when they are back.
     pub(super) fn refresh_pages(&mut self) -> bool {
-        // The layout decides whose place comes first, and among those of one
-        // state the one that was switched on first takes the first place.
+        // As the scene opens an outer pager has the first place, but of one state the inner one goes
+        // first.
         let mut places = self.pagers_in_turn();
         places.retain(|it| {
             let pager = &self.pagers[*it];
