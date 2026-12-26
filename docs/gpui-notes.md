@@ -133,6 +133,8 @@ If the host renders nothing of the SDK, open a window of your own instead.
 - GPUI says only at which whole pixel a panel begins. `draw/panel_room.rs` works out where it exactly
   is from what is around it, and the rows in it are counted from there. Otherwise a row in a panel of
   243.17 px in the middle of the window lies a pixel beside the one of a browser. (W)
+  If the app itself puts an embedded scene of automatic height in the middle of a higher box, the
+  scene knows only the whole pixel at which it begins. A row of text can then lie a pixel off. (W)
 - A browser starts an inline `svg` on a whole pixel and draws it in its exact size. A path that is
   painted on a canvas starts where the canvas starts, so an icon gets an element that begins where
   the icon does. (W)
