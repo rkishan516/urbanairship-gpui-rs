@@ -502,6 +502,7 @@ impl<'a> Solver<'a> {
             Length::Points(width) => width,
             _ => f32::INFINITY,
         };
+        let least = least.max(layout.padding.across());
         wish.map(|width| width.min(most).max(least) + layout.margin.across())
     }
 

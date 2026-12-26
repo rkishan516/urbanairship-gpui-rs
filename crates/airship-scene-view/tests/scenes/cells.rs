@@ -140,3 +140,19 @@ fn a_grid_behind_a_controller_takes_the_whole_width(cx: &mut TestAppContext) {
         assert_eq!(red, [[65., 0., 20., 10.]]);
     }
 }
+
+#[gpui::test]
+fn the_margins_of_a_part_are_the_least_width_of_a_column(cx: &mut TestAppContext) {
+    let margin = json!({ "margin": { "start": 7.75, "end": 7.75, "top": 0, "bottom": 0 } });
+    let part = merged(sized(json!("33.3%"), json!("auto"), label("Words")), margin);
+    let column = colored(
+        list(
+            "vertical",
+            vec![part, sized(json!("auto"), json!(3), empty("#00FF00"))],
+        ),
+        "#0000FF",
+    );
+    let row = list("horizontal", vec![auto(column)]);
+    let [_, blue] = seen(cx, cell(json!("100%"), json!("auto"), row));
+    assert_eq!([blue[0][0], blue[0][2]], [0., 15.5]);
+}
