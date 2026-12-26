@@ -435,3 +435,42 @@ fn a_text_and_buttons_give_way_in_proportion_to_their_heights(cx: &mut TestAppCo
     // 148.8 has to become 100, of which the text is 67.2.
     assert_eq!(high(100.), [45.]);
 }
+
+/// A label button in a container keeps its padding at the sides also where its width is a part of
+/// the container, so 6 of its 30 are left for the text. In a column the text has all of the 30.
+#[gpui::test]
+fn a_label_button_of_partial_width_keeps_its_padding_in_a_container(cx: &mut TestAppContext) {
+    let go = |width: Value| {
+        let label = json!({ "label": label("Aa Bb") });
+        sized(width, json!("auto"), button("go", label))
+    };
+    let placed = |item: Value| {
+        merged(
+            item,
+            json!({ "position": { "horizontal": "center", "vertical": "center" } }),
+        )
+    };
+    let stack = |width| json!({ "type": "container", "items": [placed(go(width))] });
+    let mut high = |view: Value| {
+        let view = sized(json!(60), json!(200), view);
+        let mut scene = scene(cx, list("vertical", vec![view]));
+        let place = scene.at("go");
+        [place.size.width, place.size.height].map(f32::from)
+    };
+    for (view, width, height) in [
+        (stack(json!("50%")), 30., 24. + 4. * 16.8),
+        (stack(json!("100%")), 60., 24. + 2. * 16.8),
+        (stack(json!(40)), 40., 24. + 2. * 16.8),
+        (
+            list("vertical", vec![go(json!("50%"))]),
+            30.,
+            24. + 2. * 16.8,
+        ),
+    ] {
+        let shown = high(view);
+        assert!(
+            (shown[0] - width).abs() <= 1. && (shown[1] - height).abs() <= 1.,
+            "{shown:?}, not {width} by {height}"
+        );
+    }
+}

@@ -83,9 +83,9 @@ impl SceneView {
                 if matches!(slot.height, Extent::Part(_)) {
                     inside = inside.less_high(margin.top + margin.bottom);
                 }
-                self.draw_in_place(&item.view, inside, Margin::default(), window, cx)
+                self.draw_in_stack(&item.view, inside, Margin::default(), window, cx)
             } else {
-                self.draw_in_place(&item.view, slot, margin, window, cx)
+                self.draw_in_stack(&item.view, slot, margin, window, cx)
             };
             let Some(child) = child else { continue };
             let layer = layers.layer(open_edges, !self.is_in_what_is_tapped());
@@ -379,6 +379,38 @@ impl SceneView {
         let mut frame = Frame::column(children);
         frame.layout = style::clip(layout);
         self.frame(view, slot, frame, cx)
+    }
+
+    /// Draws an item of a stack. A label button that is a part of the stack wide is laid out there
+    /// as if its size was automatic, so it keeps its padding.
+    fn draw_in_stack(
+        &mut self,
+        view: &Arc<View>,
+        slot: Slot,
+        margin: Margin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Nest> {
+        let is_label_button = matches!(button_content(view), Some(ButtonContent::Label { .. }));
+        if !is_label_button || !matches!(slot.width, Extent::Part(_)) {
+            return self.draw_in_place(view, slot, margin, window, cx);
+        }
+        let place = if style::has_margin(margin) {
+            slot.within_wrapper()
+        } else {
+            slot
+        };
+        let mut inside = place.within_wrapper();
+        inside.width = Extent::Hug;
+        inside.height = Extent::Hug;
+        inside.shrink = Shrink::ToWords;
+        let button = self.draw(view, inside, window, cx)?;
+        let button = Nest::new(button).within(place.apply(filled_cell(place)));
+        Some(if style::has_margin(margin) {
+            with_margin(button.finish(), slot, margin, self.is_rtl())
+        } else {
+            button
+        })
     }
 
     /// Draws an item of a stack or a grid. One of automatic width can be wider than the room: it
