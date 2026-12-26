@@ -33,6 +33,10 @@ impl SceneView {
             !matches!(item.size.height, Dimension::Percent(_))
                 && self.state.is_visible(item.view.id)
         });
+        let has_only_parts = container
+            .items
+            .iter()
+            .all(|item| has_part(item.size) || !self.state.is_visible(item.view.id));
         let mut hugging = container.items.iter().filter(|item| {
             item.size.height == Dimension::Auto && self.state.is_visible(item.view.id)
         });
@@ -59,6 +63,9 @@ impl SceneView {
             let across = style::across(position.horizontal, is_rtl);
             let down = style::down(position.vertical);
             let mut slot = Slot::new(item.size, parent).in_corners_of(parent, across, down);
+            if has_only_parts && is_lesser_part(slot.width) && !inside.width.is_known() {
+                slot.width = Extent::Hug;
+            }
             if gives_height == Some(item.view.id) && slot.is_whole_width() {
                 slot.corners = parent.corners;
             }
@@ -163,10 +170,19 @@ impl SceneView {
                 .any(|index| matches!(linear.items[*index].size.height, Dimension::Percent(_)));
 
         let shares_width = shares_width(linear);
+        let has_only_parts = shown
+            .iter()
+            .all(|index| has_part(linear.items[*index].size));
         let mut items = Vec::new();
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
             let mut slot = Slot::new(size_in(linear, item), inside);
+            if is_vertical && is_lesser_part(slot.width) && !inside.width.is_known() {
+                if has_only_parts {
+                    slot.width = Extent::Hug;
+                }
+                slot.adds_no_width = !has_only_parts;
+            }
             slot.shrink = shrink(slot, &item.view, is_vertical);
             let part = match slot.width {
                 Extent::Part(part) => Some(part),
@@ -531,6 +547,16 @@ fn size_in(linear: &LinearLayout, item: &LinearItem) -> Size {
         size.width = Dimension::Percent(100.);
     }
     size
+}
+
+/// Whether an item of this size is as wide as a part of its parent. Where all items of a column
+/// or a stack of free width are, they are as wide as their content.
+fn has_part(size: Size) -> bool {
+    matches!(size.width, Dimension::Percent(_))
+}
+
+fn is_lesser_part(width: Extent) -> bool {
+    matches!(width, Extent::Part(part) if part < 1.)
 }
 
 /// Whether an item with this margin can lie over the one beside it.

@@ -12,7 +12,7 @@ use gpui::{
 pub(super) type Share = (AnyElement, Option<f32>);
 
 /// As wide as the items without a part need for theirs to be what the others leave, and no wider
-/// than its room. In Taffy a part of a width that is not known yet is nothing.
+/// than its room. Where every item is a part, it is as wide as their content.
 pub(super) struct ShareRow {
     layout: StyleRefinement,
     gap: Pixels,
@@ -27,13 +27,18 @@ impl ShareRow {
     fn width(&self, ids: &[LayoutId], window: &mut Window, cx: &mut App) -> Pixels {
         let gaps = self.gap * self.items.len().saturating_sub(1) as f32;
         let parts: f32 = self.items.iter().filter_map(|(_, part)| *part).sum();
+        let has_only_parts = self.items.iter().all(|(_, part)| part.is_some());
         let mut needed = gaps;
         for ((_, part), id) in self.items.iter().zip(ids) {
-            if part.is_none() {
+            if part.is_none() || has_only_parts {
                 needed += width_of(*id, window, cx);
             }
         }
-        needed / (1. - parts).max(LEAST_REST)
+        if has_only_parts {
+            needed
+        } else {
+            needed / (1. - parts).max(LEAST_REST)
+        }
     }
 }
 

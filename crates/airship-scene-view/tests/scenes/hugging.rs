@@ -193,3 +193,35 @@ fn a_grid_in_a_row_takes_the_room_that_the_others_leave(cx: &mut TestAppContext)
     let words = beside(hugging(label("Some words")));
     assert_eq!(red_box(cx, words), [0., 0., 396., 20.]);
 }
+
+/// The words are 84 wide, the longer ones 168.
+#[gpui::test]
+fn a_part_of_a_box_of_automatic_width_adds_nothing_to_that_width(cx: &mut TestAppContext) {
+    let words = |width: &str| sized(json!(width), json!("auto"), label("Some words"));
+    let part = |width: &str| red_words(json!(width), "Some words");
+    let long = || red_words(json!("50%"), "Some words Some word");
+    let mut width_in = |direction: &str, items: Vec<Value>| {
+        let inner = match direction {
+            "over" => stack(items),
+            direction => list(direction, items),
+        };
+        red_box(cx, list("vertical", vec![hugging(inner)]))[2].round()
+    };
+    let space = || points(90., 10., empty("#000000"));
+    assert_eq!(width_in("vertical", vec![part("50%"), space()]), 45.);
+    let shorter = vec![long(), words("auto")];
+    assert_eq!(width_in("vertical", shorter), 42.);
+
+    for direction in ["vertical", "over"] {
+        let alone = vec![part("50%")];
+        assert_eq!(width_in(direction, alone), 84., "{direction}");
+        let with_part = vec![long(), words("70%")];
+        assert_eq!(width_in(direction, with_part), 168., "{direction}");
+    }
+    let alone = vec![part("50%")];
+    assert_eq!(width_in("horizontal", alone), 42.);
+}
+
+fn red_words(width: Value, text: &str) -> Value {
+    sized(width, json!("auto"), red(label(text)))
+}

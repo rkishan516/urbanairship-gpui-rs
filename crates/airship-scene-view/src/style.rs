@@ -99,6 +99,8 @@ pub(crate) struct Slot {
     /// to rectangles only, so children have to round themselves.
     pub corners: CornerRadius,
     pub shrink: Shrink,
+    /// Whether a parent of free width is only as wide as its other views.
+    pub adds_no_width: bool,
     /// Where the view sits across the direction of its parent.
     pub align: Option<AlignSelf>,
     /// The plain colour that the view lies on, where that is known.
@@ -112,6 +114,7 @@ impl Slot {
         aspect_ratio: None,
         corners: SQUARE,
         shrink: Shrink::ToContent,
+        adds_no_width: false,
         align: None,
         behind: None,
     };
@@ -136,6 +139,7 @@ impl Slot {
         self.width = self.width.within_wrapper();
         self.height = self.height.within_wrapper();
         self.shrink = Shrink::ToContent;
+        self.adds_no_width = false;
         self.align = None;
         self
     }
@@ -193,6 +197,13 @@ impl Slot {
             Shrink::ToRoom => element.min_h_0().max_h_full(),
             Shrink::Never | Shrink::PastRoom => element.flex_none(),
         };
+        // A part of a width that is not known yet counts as the content where it is the width,
+        // and as nothing where it is the least one.
+        if let Extent::Part(part) = self.width
+            && self.adds_no_width
+        {
+            element = element.w_0().min_w(relative(part));
+        }
         element.style().align_self = self.align;
         match self.aspect_ratio {
             Some(ratio) if ratio > 0. => element.aspect_ratio(ratio),
