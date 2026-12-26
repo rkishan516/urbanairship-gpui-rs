@@ -74,6 +74,9 @@ impl TextElement {
         .collect();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = row_height(window);
+        let system = window.text_system();
+        let blank = system.advance(system.resolve_font(&run.font), font_size, ' ');
+        let blank = blank.map_or(px(0.), |it| it.width);
         let baseline = text_baseline(&run.font, font_size, line_height, window);
         let shape = TextShape {
             text: text.to_owned().into(),
@@ -82,6 +85,8 @@ impl TextElement {
             line_height,
             baseline,
             letter_spacing: input.letter_spacing,
+            blank,
+            is_rtl: input.bar.is_rtl,
         };
         let placeholder = text.is_empty().then(|| TextShape {
             text: input.placeholder.clone(),
@@ -94,6 +99,8 @@ impl TextElement {
             line_height,
             baseline,
             letter_spacing: input.letter_spacing,
+            blank,
+            is_rtl: input.bar.is_rtl,
         });
         (shape, placeholder)
     }
@@ -155,6 +162,7 @@ impl Element for TextElement {
         let (text, placeholder) = self.shapes(window, cx);
         let input = self.0.read(cx);
         let is_multi_line = input.buffer.is_multi_line();
+        let is_focused = input.focus.is_focused(window);
         let (look, frame) = (input.bar, input.frame);
         let lay_out = |width: Pixels| {
             let aligned = |shape: &TextShape| {
@@ -181,7 +189,7 @@ impl Element for TextElement {
         let layout = Rc::new(layout);
         let line_height = row_height(window);
         let (scroll, rows) = self.0.update(cx, |input, _| {
-            let caret = layout.position(input.buffer.cursor());
+            let caret = layout.position(input.caret());
             let reveal = input.reveal.take();
             if is_multi_line {
                 input.rows.measured(frame.size.height, range);
@@ -194,11 +202,12 @@ impl Element for TextElement {
                     input.rows.reveal(top, top + height);
                 }
             } else {
-                let mut x = input.scroll_x;
-                if reveal.is_some() {
+                let overflow = layout.size().width + CARET_WIDTH - view.size.width;
+                let start = if look.is_rtl { overflow } else { px(0.) };
+                let mut x = if is_focused { input.scroll_x } else { start };
+                if is_focused && reveal.is_some() {
                     x = x.min(caret.x).max(caret.x + CARET_WIDTH - view.size.width);
                 }
-                let overflow = layout.size().width + CARET_WIDTH - view.size.width;
                 input.scroll_x = x.min(overflow).max(px(0.));
             }
             input.layout = Some(layout.clone());
@@ -233,7 +242,7 @@ impl Element for TextElement {
         let focus = input.focus.clone();
         let focused = !input.disabled && focus.is_focused(window);
         let selection = input.buffer.selection();
-        let cursor = input.buffer.cursor();
+        let caret = input.caret();
         let colors = input.colors;
         let selected_text = input.selected_text;
         let blink_on = input.caret_visible && window.is_window_active();
@@ -281,7 +290,7 @@ impl Element for TextElement {
             }
             if focused && blink_on && selection.is_empty() {
                 let color = colors.caret.unwrap_or(window.text_style().color);
-                let mut at = origin + prepaint.layout.position(cursor);
+                let mut at = origin + prepaint.layout.position(caret);
                 at.x = at.x.min(bounds.right() - CARET_WIDTH).max(bounds.left());
                 window.paint_quad(fill(Bounds::new(at, size(CARET_WIDTH, line_height)), color));
             }
@@ -315,7 +324,7 @@ impl TextElement {
     }
 }
 
-/// Paints everywhere but in `areas`, which lie below each other.
+/// Paints everywhere but in `areas`, which stand in rows, each from left to right.
 fn paint_around(areas: &[Bounds<Pixels>], window: &mut Window, mut paint: impl FnMut(&mut Window)) {
     let all = window.content_mask().bounds;
     let mut paint_in = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
@@ -325,11 +334,16 @@ fn paint_around(areas: &[Bounds<Pixels>], window: &mut Window, mut paint: impl F
         }
     };
     let mut top = all.top();
-    for area in areas {
-        paint_in(all.left(), top, all.right(), area.top());
-        paint_in(all.left(), area.top(), area.left(), area.bottom());
-        paint_in(area.right(), area.top(), all.right(), area.bottom());
-        top = area.bottom();
+    for row in areas.chunk_by(|a, b| a.top() == b.top()) {
+        let (row_top, bottom) = (row[0].top(), row[0].bottom());
+        paint_in(all.left(), top, all.right(), row_top);
+        let mut left = all.left();
+        for area in row {
+            paint_in(left, row_top, area.left(), bottom);
+            left = area.right();
+        }
+        paint_in(left, row_top, all.right(), bottom);
+        top = bottom;
     }
     paint_in(all.left(), top, all.right(), all.bottom());
 }

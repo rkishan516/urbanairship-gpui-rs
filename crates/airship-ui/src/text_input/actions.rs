@@ -5,7 +5,10 @@ use gpui::{
 
 use super::{
     Edit, Reveal, TextInput, TextInputEvent,
-    layout::Leap::{self, Page, Paragraph, Row},
+    layout::{
+        Leap::{self, Page, Paragraph, Row},
+        Place,
+    },
     words,
 };
 use crate::keys;
@@ -28,6 +31,20 @@ enum Motion {
     RowEnd,
     Start,
     End,
+}
+
+impl Motion {
+    /// What a key for this motion does in a field whose text runs from right to left.
+    fn in_text_from_right_to_left(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+            Self::WordLeft if cfg!(windows) => Self::WordRight,
+            Self::WordLeft => Self::WordEnd,
+            Self::WordRight | Self::WordEnd => Self::WordLeft,
+            motion => motion,
+        }
+    }
 }
 
 /// Moves the cursor, or the end of the selection.
@@ -199,18 +216,33 @@ impl TextInput {
 
     fn move_cursor(&mut self, action: &Move, window: &mut Window, cx: &mut Context<Self>) {
         let selection = self.buffer.selection();
-        let is_vertical = matches!(action.motion, Motion::Up(_) | Motion::Down(_));
-        let is_page = matches!(action.motion, Motion::Up(Page) | Motion::Down(Page));
+        let motion = if self.bar.is_rtl {
+            action.motion.in_text_from_right_to_left()
+        } else {
+            action.motion
+        };
+        let is_vertical = matches!(motion, Motion::Up(_) | Motion::Down(_));
+        let is_page = matches!(motion, Motion::Up(Page) | Motion::Down(Page));
         let goal_x = is_vertical.then(|| self.goal_x());
-        let target = match action.motion {
-            Motion::Left if !action.select && !selection.is_empty() => selection.start,
-            Motion::Right if !action.select && !selection.is_empty() => selection.end,
+        let target = match motion {
+            Motion::Left | Motion::Right if !action.select && !selection.is_empty() => {
+                // The left or the right end of the letters, whatever the field's direction.
+                let layout = self.current_layout();
+                let is_rtl = layout.is_some_and(|it| it.runs_from_right_to_left(&selection));
+                let to_start = (action.motion == Motion::Left) != is_rtl;
+                let end = if to_start {
+                    selection.start
+                } else {
+                    selection.end
+                };
+                end.into()
+            }
             motion => self.target(motion),
         };
         if action.select {
-            self.buffer.select_to(target);
+            self.buffer.select_to(target.offset);
         } else {
-            self.buffer.move_to(target);
+            self.buffer.move_to(target.offset);
         }
         if is_page && self.buffer.selection() == selection {
             // The key scrolls the page around the field.
@@ -219,6 +251,7 @@ impl TextInput {
         }
         self.goal_x = goal_x;
         self.selection_changed(window, cx);
+        self.stay_on_row(target);
         if is_page {
             self.reveal = Some(Reveal::AtTop);
         }
@@ -228,7 +261,7 @@ impl TextInput {
         let mut range = self.buffer.selection();
         let mut edit = Edit::Whole;
         if range.is_empty() {
-            let target = self.target(*motion);
+            let target = self.target(*motion).offset;
             range = range.start.min(target)..range.end.max(target);
             edit = Edit::Deleting;
         }
@@ -237,37 +270,43 @@ impl TextInput {
 
     fn goal_x(&self) -> Pixels {
         self.goal_x.unwrap_or_else(|| {
-            self.current_layout().map_or(Pixels::ZERO, |layout| {
-                layout.position(self.buffer.cursor()).x
-            })
+            self.current_layout()
+                .map_or(Pixels::ZERO, |layout| layout.position(self.caret()).x)
         })
     }
 
-    fn target(&self, motion: Motion) -> usize {
+    fn target(&self, motion: Motion) -> Place {
         let buffer = &self.buffer;
-        let cursor = buffer.cursor();
-        let row = || {
-            self.current_layout()
-                .map_or_else(|| buffer.line_at(cursor), |layout| layout.row_at(cursor))
+        let caret = self.caret();
+        let cursor = caret.offset;
+        let row_ends = || {
+            self.current_layout().map_or_else(
+                || {
+                    let line = buffer.line_at(cursor);
+                    [line.start.into(), line.end.into()]
+                },
+                |layout| layout.row_ends(caret),
+            )
         };
         let vertical = |leap, down| {
-            self.current_layout().map_or(cursor, |layout| {
-                let from = (cursor, self.goal_x());
+            self.current_layout().map_or(caret, |layout| {
+                let from = (caret, self.goal_x());
                 layout.vertical(from, leap, down, self.frame.size.height)
             })
         };
-        match motion {
+        let offset = match motion {
+            Motion::Up(leap) => return vertical(leap, false),
+            Motion::Down(leap) => return vertical(leap, true),
+            Motion::RowStart => return row_ends()[0],
+            Motion::RowEnd => return row_ends()[1],
             Motion::Left => buffer.previous_grapheme(cursor),
             Motion::Right => buffer.next_grapheme(cursor),
             Motion::WordLeft => words::previous(buffer.text(), cursor),
             Motion::WordRight => words::next(buffer.text(), cursor),
             Motion::WordEnd => words::next_end(buffer.text(), cursor),
-            Motion::Up(leap) => vertical(leap, false),
-            Motion::Down(leap) => vertical(leap, true),
-            Motion::RowStart => row().start,
-            Motion::RowEnd => row().end,
             Motion::Start => 0,
             Motion::End => buffer.text().len(),
-        }
+        };
+        offset.into()
     }
 }

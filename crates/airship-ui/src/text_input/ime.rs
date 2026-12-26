@@ -104,15 +104,21 @@ impl EntityInputHandler for TextInput {
         let layout = self.current_layout()?;
         let range = self.buffer.range_from_utf16(&range);
         let origin = element_bounds.origin - self.scroll();
-        let start = layout.position(range.start);
-        let end = layout.position(range.end);
-        let width = if end.y == start.y {
-            end.x - start.x
+        let start = layout.position(range.start.into());
+        let end = layout.position(range.end.into());
+        let is_one_row = end.y == start.y;
+        let left = if is_one_row {
+            start.x.min(end.x)
+        } else {
+            start.x
+        };
+        let width = if is_one_row {
+            (end.x - start.x).abs()
         } else {
             px(0.)
         };
         Some(Bounds::new(
-            origin + point(start.x, start.y),
+            origin + point(left, start.y),
             size(width, window.line_height()),
         ))
     }
@@ -141,8 +147,8 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        let offset = self.current_layout()?.offset_at(to_text(position, self));
-        Some(offset_to_utf16(self.text(), offset))
+        let place = self.current_layout()?.place_at(to_text(position, self));
+        Some(offset_to_utf16(self.text(), place.offset))
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {

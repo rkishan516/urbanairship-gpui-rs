@@ -4,6 +4,7 @@
 
 mod actions;
 mod buffer;
+mod cells;
 mod element;
 mod ime;
 mod layout;
@@ -25,7 +26,7 @@ use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub(crate) use actions::{CONTEXT, bind_keys};
 use buffer::{Buffer, Edit};
 use element::{TextElement, to_text};
-use layout::TextLayout;
+use layout::{Place, TextLayout};
 
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -100,7 +101,7 @@ pub struct TextInput {
     text_bounds: Bounds<Pixels>,
     /// Inside the border.
     frame: Bounds<Pixels>,
-    /// How far the text of a single line is scrolled.
+    /// How far the text of a single line is scrolled. Without focus it shows its start.
     scroll_x: Pixels,
     /// Where the text of many lines is.
     rows: ScrollState,
@@ -108,6 +109,8 @@ pub struct TextInput {
     on_bar: Option<BarHandler>,
     /// Scrolls to the caret when the text is drawn next.
     reveal: Option<Reveal>,
+    /// The caret stands at the end of a row that wraps, not at the start of the next one.
+    at_row_end: bool,
     /// The column that moving up and down keeps to.
     goal_x: Option<Pixels>,
     selecting: Option<Selecting>,
@@ -153,6 +156,7 @@ impl TextInput {
             bar: FieldBar::default(),
             on_bar: None,
             reveal: None,
+            at_row_end: false,
             goal_x: None,
             selecting: None,
             caret_visible: true,
@@ -168,6 +172,7 @@ impl TextInput {
     /// Replaces the text and forgets the undo history. Emits no event.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.buffer.reset(text);
+        self.at_row_end = false;
         self.goal_x = None;
         self.reveal = Some(Reveal::Nearest);
         cx.notify();
@@ -261,7 +266,8 @@ impl TextInput {
         self.on_bar = Some(Rc::new(handler));
     }
 
-    /// Whether text runs from right to left, which puts the scroll bar on the left.
+    /// Whether text runs from right to left. That puts the scroll bar on the left, and the arrow
+    /// keys go the other way through the text.
     pub fn set_rtl(&mut self, is_rtl: bool, cx: &mut Context<Self>) {
         self.bar.is_rtl = is_rtl;
         cx.notify();
@@ -290,7 +296,6 @@ impl TextInput {
     }
 
     fn blurred(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.scroll_x = px(0.);
         if self.buffer.commit() {
             cx.emit(TextInputEvent::Changed);
         }
@@ -319,7 +324,20 @@ impl TextInput {
         cx.notify();
     }
 
+    fn caret(&self) -> Place {
+        Place {
+            offset: self.buffer.cursor(),
+            at_row_end: self.at_row_end,
+        }
+    }
+
+    /// Keeps the caret on the row of `place`, if that is where it went.
+    fn stay_on_row(&mut self, place: Place) {
+        self.at_row_end = place.at_row_end && place.offset == self.buffer.cursor();
+    }
+
     fn selection_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.at_row_end = false;
         self.reveal = Some(Reveal::Nearest);
         self.show_caret(self.focus.is_focused(window), cx);
         window.notify_text_selection_changed(&self.focus);
@@ -370,11 +388,14 @@ impl TextInput {
             .filter(|layout| layout.text.as_ref() == self.buffer.text())
     }
 
-    /// The offset in the text at a point of the window, as it was last drawn.
+    /// The place in the text at a point of the window, as it was last drawn.
     /// Another event of the same frame can have changed the text since.
-    fn offset_under(&self, position: Point<Pixels>) -> Option<usize> {
-        let drawn = self.layout.as_ref()?.offset_at(to_text(position, self));
-        Some(self.buffer.nearest(drawn))
+    fn place_under(&self, position: Point<Pixels>) -> Option<Place> {
+        let drawn = self.layout.as_ref()?.place_at(to_text(position, self));
+        if self.current_layout().is_some() {
+            return Some(drawn);
+        }
+        Some(self.buffer.nearest(drawn.offset).into())
     }
 
     fn unit_at(&self, offset: usize, by: Granularity) -> Range<usize> {
@@ -394,9 +415,10 @@ impl TextInput {
         if self.buffer.commit() {
             cx.emit(TextInputEvent::Changed);
         }
-        let Some(offset) = self.offset_under(event.position) else {
+        let Some(place) = self.place_under(event.position) else {
             return;
         };
+        let offset = place.offset;
         self.goal_x = None;
         let by = match event.click_count {
             0 | 1 => Granularity::Grapheme,
@@ -413,13 +435,19 @@ impl TextInput {
             }
         } else {
             let unit = self.unit_at(offset, by);
-            self.buffer.select(unit.start, unit.end);
+            let end = if by == Granularity::Word && cfg!(windows) {
+                self.buffer.blanks_after(&unit)
+            } else {
+                unit.end
+            };
+            self.buffer.select(unit.start, end);
             unit
         };
         self.selecting = Some(Selecting { by, from });
         window.focus(&self.focus, cx);
         window.request_virtual_keyboard();
         self.selection_changed(window, cx);
+        self.stay_on_row(place);
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
@@ -430,9 +458,10 @@ impl TextInput {
         let Some(selecting) = &self.selecting else {
             return;
         };
-        let Some(offset) = self.offset_under(event.position) else {
+        let Some(place) = self.place_under(event.position) else {
             return;
         };
+        let offset = place.offset;
         let unit = self.unit_at(offset, selecting.by);
         let from = selecting.from.clone();
         if unit.start < from.start {
@@ -441,6 +470,7 @@ impl TextInput {
             self.buffer.select(from.start, unit.end.max(from.end));
         }
         self.selection_changed(window, cx);
+        self.stay_on_row(place);
     }
 }
 
