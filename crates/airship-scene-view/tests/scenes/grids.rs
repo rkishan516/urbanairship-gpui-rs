@@ -605,3 +605,29 @@ fn a_grid_begins_where_the_text_does(cx: &mut TestAppContext) {
     ];
     compare(&mut scene, &places);
 }
+
+/// The Web SDK shows nothing of an item outside of its cell. The margins are in the cell.
+#[gpui::test]
+fn a_cell_cuts_off_what_is_drawn_around_its_item(cx: &mut TestAppContext) {
+    let shadow = json!({ "shadow": { "selectors": [{ "shadow": { "box_shadow": {
+        "color": hex("#0000FF"), "radius": 10, "blur_radius": 0, "offset_x": 0, "offset_y": 0,
+    } } }] } });
+    let item = |margin: i32| {
+        let view = merged(empty("#FF0000"), shadow.clone());
+        let place = json!({ "margin": { "top": margin, "bottom": margin } });
+        merged(sized(json!(40), json!(30), view), place)
+    };
+    let config = json!({ "columns": columns(1), "row_spacing": fixed(20.) });
+    let ends = json!({ "header": item(0), "footer": item(0) });
+    let view = merged(grid(config, vec![item(0), item(4)]), ends);
+    let mut scene = Scene::settled(cx, full(view));
+    let corner = scene.at("cards").origin;
+    let middle = scene.at("cards").size.width / 2.;
+    // From the top: 0 to 30, 50 to 80, 100 to 138 with margins of 4, and 158 to 188.
+    let shows = |down: f32| scene.shadows_at(corner + point(middle, px(down))) > 0;
+    let seen = [32., 48., 82., 98., 102., 136., 140., 156., 190.].map(shows);
+    assert_eq!(
+        seen,
+        [false, false, false, false, true, true, false, false, false]
+    );
+}

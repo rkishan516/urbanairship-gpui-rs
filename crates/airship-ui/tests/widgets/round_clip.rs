@@ -2,8 +2,8 @@
 
 use airship_ui::round_clip;
 use gpui::{
-    AnyElement, Background, Div, Pixels, Point, Quad, ScaledPixels, TestAppContext,
-    VisualTestContext, div, point, prelude::*, px, rgb,
+    AnyElement, Background, BoxShadow, Div, Pixels, Point, Quad, ScaledPixels, TestAppContext,
+    VisualTestContext, div, point, prelude::*, px, rgb, rgba,
 };
 
 use crate::stage;
@@ -145,4 +145,44 @@ fn a_box_in_a_box_is_cut_by_the_round_one_around_both(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(red_in_corners(cx, 8.), [true; 4]);
     assert_eq!(red_in_corners(cx, 2.), [false; 4]);
+}
+
+/// How many shadows and paths a faint box of 300 by 200 points paints.
+fn painted_for_shadow(cx: &mut TestAppContext, radius: f32, blur: f32) -> (usize, usize) {
+    let (_, cx) = stage(
+        cx,
+        move |_, _| (radius, blur),
+        |state, _, _| {
+            let (radius, blur) = *state;
+            let shadow = BoxShadow {
+                color: rgb(0x000000).into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(blur),
+                spread_radius: px(4.),
+                inset: false,
+            };
+            let leaf = div().w(px(300.)).h(px(200.)).bg(rgba(0xFF000080));
+            let leaf = leaf.rounded(px(10.)).rounded_tl(px(radius));
+            draw(round_clip(leaf.shadow(vec![shadow])).into_any_element())
+        },
+    );
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        let scene = window.rendered_scene();
+        (scene.shadows.len(), scene.paths.len())
+    })
+}
+
+/// Else a large round box takes longer to paint than all else in a window.
+#[gpui::test]
+fn a_shadow_costs_no_more_for_a_larger_radius(cx: &mut TestAppContext) {
+    let (shadows, paths) = painted_for_shadow(cx, 190., 20.);
+    assert_eq!(shadows, 0);
+    assert!((1..40).contains(&paths), "{paths} paths");
+}
+
+/// Strips as high as a pixel would leave stairs at the corners.
+#[gpui::test]
+fn a_hard_shadow_of_a_round_box_is_one_smooth_shape(cx: &mut TestAppContext) {
+    assert_eq!(painted_for_shadow(cx, 10., 0.), (0, 1));
 }

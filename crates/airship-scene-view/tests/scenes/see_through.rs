@@ -82,6 +82,51 @@ fn a_faint_border_of_a_label_button_lies_over_its_fill(cx: &mut TestAppContext) 
     }
 }
 
+/// The Web SDK paints it on two boxes, of which only the outer one lies below the border too.
+#[gpui::test]
+fn a_faint_fill_of_a_label_button_lies_there_twice_inside_of_its_border(cx: &mut TestAppContext) {
+    let clear = json!({ "default": { "type": "hex", "hex": "#FF0000", "alpha": 0.0 } });
+    let fill = json!({ "background_color": faint("#0000FF") });
+    for (border, line) in [
+        (faint("#FF0000"), 0xBF4080),
+        (clear, 0x8080FF),
+        (hex("#FF0000"), 0xFF0000),
+    ] {
+        for radius in [0, 10] {
+            let view = bordered(button("go", fill.clone()), border.clone(), radius);
+            let mut cx = cx.clone();
+            let mut scene = Scene::settled(&mut cx, layout(&over_each_other(vec![view])));
+            let corner = scene.at("panel").origin;
+            let mut color = |x: f32| scene.color_at(corner + point(px(x), px(30.)));
+            assert_eq!(color(4.), line, "{border} with a radius of {radius}");
+            assert_eq!(
+                color(12.),
+                0x4040FF,
+                "in {border} with a radius of {radius}"
+            );
+        }
+    }
+}
+
+/// The Web SDK shows these colours, to one step of 255. The fill of such a button is only inside of its border.
+#[gpui::test]
+fn a_faint_border_of_a_label_button_that_is_off_lies_on_white(cx: &mut TestAppContext) {
+    for (fill, inside) in [(hex("#524419"), 0xBDB8A8), (faint("#524419"), 0xDEDBD3)] {
+        let go = button("go", json!({ "background_color": fill }));
+        let go = off(bordered(go, faint("#C03050"), 0));
+        let scene = on_page(vec![empty("#FFFFFF"), go]);
+        let mut scene = Scene::settled(cx, layout(&scene));
+        let corner = scene.at("go").origin;
+        let mut color = |x: f32| scene.color_at(corner + point(px(x), px(30.)));
+        assert_eq!(format!("{:06X}", color(4.)), "F3D8DE", "the border");
+        assert_eq!(
+            format!("{:06X}", color(12.)),
+            format!("{inside:06X}"),
+            "the fill"
+        );
+    }
+}
+
 /// GPUI's own boxes cannot be so round.
 #[gpui::test]
 fn a_faint_border_of_a_very_round_box_lies_over_what_is_behind(cx: &mut TestAppContext) {
@@ -183,13 +228,18 @@ fn a_shadow_shows_only_around_its_box(cx: &mut TestAppContext) {
         let scene = on_page(vec![bare.clone(), view]);
         let mut scene = Scene::settled(&mut cx, layout(&scene));
         let corner = scene.at("panel").origin;
-        let mut shows = |x: f32, y: f32| scene.shadows_at(corner + point(px(x), px(y)));
+        // The shadow of a round box is a path.
+        let mut shows = |x: f32, y: f32| {
+            let at = corner + point(px(x), px(y));
+            let paths = scene.paths_at(at).into_iter();
+            scene.shadows_at(at) + paths.filter(|color| *color == 0x000000).count()
+        };
         assert_eq!(shows(102., 30.), 1, "beside {case}");
         assert_eq!(shows(50., 62.), 1, "below {case}");
         assert_eq!(shows(50., 30.), 0, "in the middle of {case}");
         assert_eq!(shows(0.5, 30.), 0, "at the edge of {case}");
         if case.contains("round") {
-            assert_eq!(shows(98.5, 58.5), 1, "in the corner of {case}");
+            assert_eq!(shows(95.5, 55.5), 1, "in the corner of {case}");
         }
     }
 }

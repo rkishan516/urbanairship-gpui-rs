@@ -330,7 +330,9 @@ impl SceneView {
         }
 
         let has_layers = linear.items.iter().any(|item| {
-            can_overlap(item.margin) || shows_buttons_in_full && is_label_button(&item.view)
+            can_overlap(item.margin)
+                || shows_buttons_in_full && is_label_button(&item.view)
+                || self.figure_of(&item.view).is_some()
         });
         let mut layers = Layers::default();
         let resets_cursor = !self.is_in_what_is_tapped();
