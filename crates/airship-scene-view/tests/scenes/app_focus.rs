@@ -464,6 +464,45 @@ fn a_scene_that_is_not_drawn_any_more_gives_the_focus_back(cx: &mut TestAppConte
     }
 }
 
+/// The user is in another app while this one takes the scene away.
+#[gpui::test]
+fn the_app_has_the_focus_when_its_window_is_active_again(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        for closes in [false, true] {
+            for moves_on in [false, true] {
+                let what = format!("{kind}, closes: {closes}, moves on: {moves_on}");
+                let mut cx = cx.clone();
+                let mut desk = Desk::new(&mut cx);
+                let ok = button("ok", json!({}));
+                let kept = desk.open(&present(tour(
+                    json!({}),
+                    vec![json!({ "identifier": "a1", "view": ok })],
+                    vec![],
+                )));
+                desk.tab_to("ok label");
+                desk.cx.deactivate_window();
+                desk.remove_all();
+                if closes {
+                    desk.dismiss(std::slice::from_ref(&kept));
+                    desk.wait();
+                }
+                if moves_on {
+                    desk.app.clone().update_in(desk.cx, |app, window, cx| {
+                        app.has_extra = true;
+                        window.focus(&app.extra, cx);
+                        cx.notify();
+                    });
+                    desk.wait();
+                }
+                desk.cx.update(|window, _| window.activate_window());
+                desk.wait();
+                let expected = if moves_on { "Extra" } else { "Field" };
+                assert_eq!(desk.stop(), expected, "{what}");
+            }
+        }
+    }
+}
+
 /// The app has tabs and keeps the scene in one of them. The user leaves that tab three times.
 #[gpui::test]
 fn a_scene_that_is_drawn_again_gives_the_focus_back_again(cx: &mut TestAppContext) {

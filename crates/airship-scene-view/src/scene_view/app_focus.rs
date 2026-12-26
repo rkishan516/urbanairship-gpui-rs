@@ -18,7 +18,8 @@ impl Global for Records {}
 #[derive(Default)]
 struct Record {
     scenes: Vec<Scene>,
-    /// The root of the scene that was the last one to take the focus.
+    /// The root of the scene that was the last one to take the focus, or to have it when the
+    /// window was left.
     last: Option<FocusHandle>,
 }
 
@@ -167,6 +168,13 @@ pub(super) fn take(root: &FocusHandle, window: &Window, cx: &mut App) {
     });
 }
 
+/// The user leaves the window, and the scene with this `root` may have the focus.
+pub(super) fn note(root: &FocusHandle, window: &Window, cx: &mut App) {
+    if root.contains_focused(window, cx) {
+        with_record(window, cx, |record, _| record.last = Some(root.clone()));
+    }
+}
+
 fn with_record(window: &Window, cx: &mut App, change: impl FnOnce(&mut Record, &mut App)) {
     let window_id = window.window_handle().window_id();
     let records = &mut cx.default_global::<Records>().0;
@@ -175,7 +183,7 @@ fn with_record(window: &Window, cx: &mut App, change: impl FnOnce(&mut Record, &
     cx.default_global::<Records>().0.insert(window_id, record);
 }
 
-/// Whether the scene with this `root` took the focus, and it went to nothing else before the last
+/// Whether the scene with this `root` had the focus, and it went to nothing else before the last
 /// frame came without it. While that frame still has the scene, a focus that is not drawn is on
 /// something new in the app.
 pub(super) fn has_lost(root: &FocusHandle, window: &Window, cx: &App) -> bool {

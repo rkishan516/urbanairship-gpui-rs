@@ -286,7 +286,7 @@ Gradients and images that let the page through are not named.
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |
-| Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. |
+| Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. If the scene goes while the window is inactive, the app has the focus when the window is active again. |
 | Limits | a font has at most 500 px, an icon a scale of at most 100, and a score at most 500 numbers. The Web SDK draws all numbers of a score. |
 | Views of an unknown type | The place stays empty, as on the web. `can_display` refuses a scene of nothing else, for which the web opens an empty dialog. |
 | Sizes in other units | `em`, `rem`, `vw`, `vh` and `calc()` count as `auto`. The web hands them on to CSS. A percentage below 0 is `auto` too, on the web only in a `linear_layout`, and 0 in a `container` and for the scene itself. |
