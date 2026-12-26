@@ -155,3 +155,29 @@ fn a_drag_past_the_words_of_a_row_takes_the_blanks_at_which_it_wraps() {
     }
     cx.quit();
 }
+
+/// A browser shows nothing for a carriage return that ends no line, and never wraps there.
+#[test]
+fn a_lone_carriage_return_takes_no_room() {
+    let mut cx = directwrite();
+    for (with, without, is_rtl) in [
+        ("ab\rcd", "abcd", false),
+        ("a\r\rb\nc\rd", "ab\ncd", false),
+        ("one two\rthree four", "one twothree four", false),
+        ("ab\rcd", "abcd", true),
+        ("שלום\rעולם", "שלוםעולם", false),
+        ("שלום\rעולם", "שלוםעולם", true),
+    ] {
+        for width in [300., 60.] {
+            let mut places = |text: &'static str| {
+                let drawn = draw(&mut cx, text, is_rtl, width);
+                let shown = |at: usize| text[..at].replace('\r', "").len();
+                let row = |row| over_row(row, |at| Some(shown(drawn.place_at(at)?.edge)));
+                [0, 1, 2].map(row)
+            };
+            let wanted = places(without);
+            assert_eq!(places(with), wanted, "{with:?} in {width}, {is_rtl}");
+        }
+    }
+    cx.quit();
+}

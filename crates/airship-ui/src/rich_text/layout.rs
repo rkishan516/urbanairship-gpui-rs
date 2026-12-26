@@ -623,7 +623,7 @@ impl Source {
         window: &Window,
     ) -> Vec<Segment> {
         let mut segments = Vec::new();
-        let mut has_tabs = false;
+        let mut has_gaps = false;
         let mut push = |text: &str, range, first: &Run, styles: &[TextRun], level, is_rtl| {
             let text = SharedString::from(text.to_owned());
             let mut segment = shape_segment(
@@ -655,8 +655,8 @@ impl Source {
                 let run = self.run_at(piece.range.start);
                 let (text, is_rtl) = match piece.kind {
                     PieceKind::Mark(mark) => (mark.to_string(), false),
-                    PieceKind::Tab => {
-                        has_tabs = true;
+                    PieceKind::Gap => {
+                        has_gaps = true;
                         (" ".to_owned(), false)
                     }
                     _ => (self.text[piece.range.clone()].to_owned(), true),
@@ -680,8 +680,8 @@ impl Source {
                 push(text, part, first, &styles, piece.level, false);
             }
         }
-        if has_tabs {
-            self.widen_tabs(offset, &mut segments, window);
+        if has_gaps {
+            self.set_gaps(offset, &mut segments, window);
         }
         let mut x = px(0.);
         for segment in &mut segments {
@@ -691,10 +691,10 @@ impl Source {
         segments
     }
 
-    /// Makes the tabs as wide as in a browser. There is a stop every eight spaces of the paragraph
-    /// with their letter spacing, counted from the start of the row. One closer than half a space
-    /// is left out.
-    fn widen_tabs(&self, offset: Pixels, segments: &mut [Segment], window: &Window) {
+    /// Makes each tab and each `\r` as wide as in a browser. A `\r` takes no room. For the tabs
+    /// there is a stop every eight spaces of the paragraph with their letter spacing, counted from
+    /// the start of the row. One closer than half a space is left out.
+    fn set_gaps(&self, offset: Pixels, segments: &mut [Segment], window: &Window) {
         let mut in_text: Vec<_> = segments.iter_mut().collect();
         in_text.sort_by_key(|it| it.range.as_ref().map(|range| range.start));
         let space = self.space_width(&self.block, window);
@@ -702,9 +702,9 @@ impl Source {
         let mut before = offset;
         for segment in in_text {
             let source = segment.range.clone().map(|it| &self.text[it]);
-            if source == Some("\t") {
+            if matches!(source, Some("\t" | "\r")) {
                 let mut width = px(0.);
-                if step > px(0.) {
+                if source == Some("\t") && step > px(0.) {
                     width = step - before % step;
                     if width < space / 2. {
                         width += step;

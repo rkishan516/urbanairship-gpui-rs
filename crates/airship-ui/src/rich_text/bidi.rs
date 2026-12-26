@@ -3,7 +3,7 @@ use std::ops::Range;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::line_break::{hangs, without_hanging_blanks};
+use super::line_break::{hangs, with_inner_returns, without_hanging_blanks};
 
 pub(super) const SOFT_HYPHEN: char = '\u{ad}';
 
@@ -32,8 +32,8 @@ pub(super) struct Character {
 pub(super) enum PieceKind {
     LeftToRight,
     RightToLeft,
-    /// Room up to the next stop.
-    Tab,
+    /// A tab, or a `\r` inside a line, which takes no room.
+    Gap,
     /// One character as it looks, such as a bracket between words from right to left or the hyphen
     /// at the end of a row.
     Mark(char),
@@ -44,7 +44,7 @@ impl Order {
     pub(super) fn of(text: &str, is_rtl: bool) -> Self {
         let is_simple = !is_rtl && text.chars().all(|it| !is_right_to_left(it));
         let levels = (!is_simple).then(|| {
-            let mut levels = BidiInfo::new(text, Some(base_of(is_rtl))).levels;
+            let mut levels = BidiInfo::new(&with_inner_returns(text), Some(base_of(is_rtl))).levels;
             // A tab and the blanks in front of it are in the direction of the paragraph.
             for (tab, _) in text.match_indices('\t') {
                 let is_blank = |it| bidi_class(it) == BidiClass::WS;
@@ -81,8 +81,8 @@ impl Order {
                 base
             };
             let end = at + character.len_utf8();
-            let is_beside_tab = character == '\t' || text[..at].ends_with('\t');
-            let is_cut = is_beside_tab || level.is_rtl() && styles.binary_search(&at).is_ok();
+            let is_beside_gap = is_gap(character) || text[..at].ends_with(is_gap);
+            let is_cut = is_beside_gap || level.is_rtl() && styles.binary_search(&at).is_ok();
             match runs.last_mut() {
                 Some((run, last)) if *last == level && !is_cut => run.end = end,
                 _ => runs.push((at..end, level)),
@@ -92,10 +92,10 @@ impl Order {
         let mut pieces = Vec::new();
         for ix in BidiInfo::reorder_visual(&levels) {
             let (run, level) = runs[ix].clone();
-            let is_tab = &text[run.clone()] == "\t";
-            if is_tab || level.is_ltr() {
-                let kind = if is_tab {
-                    PieceKind::Tab
+            let is_gap = text[run.clone()].starts_with(is_gap);
+            if is_gap || level.is_ltr() {
+                let kind = if is_gap {
+                    PieceKind::Gap
                 } else {
                     PieceKind::LeftToRight
                 };
@@ -257,6 +257,10 @@ fn right_to_left(text: &str, run: Range<usize>, level: Level, pieces: &mut Vec<P
         });
     }
     pieces.extend((0..words.start).rev().map(mark));
+}
+
+fn is_gap(character: char) -> bool {
+    matches!(character, '\t' | '\r')
 }
 
 fn is_right_to_left(character: char) -> bool {
