@@ -474,3 +474,61 @@ fn a_label_button_of_partial_width_keeps_its_padding_in_a_container(cx: &mut Tes
         );
     }
 }
+
+/// A label button in a column in a column that is too low has room for its padding only, but shows
+/// in full from there down. The next one lies over it and takes the press.
+#[gpui::test]
+fn label_buttons_in_a_nested_low_column_lie_over_each_other(cx: &mut TestAppContext) {
+    let items = ["up", "down"].map(|it| hugged(button(it, json!({}))));
+    let nested = hugged(list("vertical", items.to_vec()));
+    let column = sized(json!(200), json!(30), list("vertical", vec![nested]));
+    let mut scene = scene(cx, list("vertical", vec![column]));
+    let [up, down] = ["up", "down"].map(|it| scene.at(it));
+    let close = |it: gpui::Pixels, expected: f32| (f32::from(it) - expected).abs() <= 1.;
+    assert!(close(down.top() - up.top(), 24.), "{up:?} {down:?}");
+    for place in [up, down] {
+        assert!(close(place.size.height, 40.8), "{place:?}");
+    }
+    scene.click_at(point(up.center().x, up.top() + px(27.)));
+    let reports = scene.reports().into_iter();
+    let taps: Vec<_> = reports
+        .filter(|it| it[0] == "in_app_button_tap")
+        .map(|it| it[1]["button_identifier"].clone())
+        .collect();
+    assert_eq!(taps, ["down"]);
+}
+
+/// Where the width of that column comes from its items, its buttons give way.
+#[gpui::test]
+fn label_buttons_in_a_nested_low_column_of_automatic_width_shrink(cx: &mut TestAppContext) {
+    let items = ["up", "down"].map(|it| hugged(button(it, json!({}))));
+    let nested = json!({
+        "size": { "width": "auto", "height": "auto" },
+        "view": list("vertical", items.to_vec()),
+    });
+    let column = sized(json!(200), json!(30), list("vertical", vec![nested]));
+    let mut scene = scene(cx, list("vertical", vec![column]));
+    for it in ["up", "down"] {
+        let place = scene.at(it);
+        assert!(
+            (f32::from(place.size.height) - 24.).abs() <= 1.,
+            "{place:?}"
+        );
+    }
+}
+
+/// Without a spacing and with items of automatic size only, but as wide as its parent.
+#[gpui::test]
+fn label_buttons_of_automatic_width_in_a_nested_low_column_lie_over_each_other(
+    cx: &mut TestAppContext,
+) {
+    let items = ["up", "down"].map(|it| {
+        let size = json!({ "width": "auto", "height": "auto" });
+        json!({ "size": size, "view": button(it, json!({})) })
+    });
+    let nested = hugged(list("vertical", items.to_vec()));
+    let column = sized(json!(200), json!(30), list("vertical", vec![nested]));
+    let mut scene = scene(cx, list("vertical", vec![column]));
+    let [up, down] = ["up", "down"].map(|it| f32::from(scene.at(it).top()));
+    assert!((down - up - 24.).abs() <= 1., "{up} {down}");
+}

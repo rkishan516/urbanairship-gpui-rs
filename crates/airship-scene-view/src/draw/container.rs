@@ -184,6 +184,7 @@ impl SceneView {
         // Such a column is no flexbox on the web, so its items do not give way.
         let is_loose = is_vertical
             && !inside.height.is_known()
+            && !inside.width.is_known()
             && linear.spacing <= 0.
             && shown.iter().all(|index| {
                 let item = &linear.items[*index];
@@ -194,6 +195,9 @@ impl SceneView {
             let is_auto = item.size.width == Dimension::Auto;
             self.least_of_item(&item.view, item.size, item.margin, is_auto) != Least::Nothing
         });
+        // On the web the items of such a column get less room than they need, but they do not know.
+        let shows_buttons_in_full =
+            is_vertical && !inside.height.is_known() && inside.width.is_known();
         let is_full = is_vertical && self.is_full(linear, &shown, inside);
         let mut items = Vec::new();
         for (place, index) in shown.iter().enumerate() {
@@ -274,11 +278,14 @@ impl SceneView {
             }
             let keeps_words = !is_vertical && !shares_width && !slot.width.is_known();
             let drawn = if let Some(least) = boxed {
-                self.draw_boxed(&item.view, slot, item.margin, least, window, cx)
+                let cell = cell_in_column(&item.view, slot, shows_buttons_in_full);
+                let place = (slot, item.margin);
+                self.draw_boxed(&item.view, place, least, cell, window, cx)
             } else if keeps_words {
                 self.draw_down_to_words(&item.view, slot, item.margin, window, cx)
-            } else if matches!(slot.shrink, Shrink::DownTo(_)) && !style::has_margin(item.margin) {
-                self.draw_with_padding(&item.view, slot, window, cx)
+            } else if matches!(slot.shrink, Shrink::DownTo(_)) && has_padding(&item.view) {
+                let cell = cell_in_column(&item.view, slot, shows_buttons_in_full);
+                self.draw_with_padding(&item.view, slot, item.margin, cell, window, cx)
             } else {
                 self.draw_item(&item.view, slot, item.margin, window, cx)
             };
@@ -289,7 +296,9 @@ impl SceneView {
             items.reverse();
         }
 
-        let has_layers = linear.items.iter().any(|item| can_overlap(item.margin));
+        let has_layers = linear.items.iter().any(|item| {
+            can_overlap(item.margin) || shows_buttons_in_full && is_label_button(&item.view)
+        });
         let mut layers = Layers::default();
         let resets_cursor = !self.is_in_what_is_tapped();
         let items = items.into_iter().map(|(mut item, open_edges, cell, part)| {
@@ -391,26 +400,21 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Nest> {
-        let is_label_button = matches!(button_content(view), Some(ButtonContent::Label { .. }));
-        if !is_label_button || !matches!(slot.width, Extent::Part(_)) {
+        if !is_label_button(view) || !matches!(slot.width, Extent::Part(_)) {
             return self.draw_in_place(view, slot, margin, window, cx);
         }
-        let place = if style::has_margin(margin) {
-            slot.within_wrapper()
-        } else {
-            slot
-        };
-        let mut inside = place.within_wrapper();
+        let mut inside = slot.within_wrapper();
         inside.width = Extent::Hug;
         inside.height = Extent::Hug;
         inside.shrink = Shrink::ToWords;
         let button = self.draw(view, inside, window, cx)?;
-        let button = Nest::new(button).within(place.apply(filled_cell(place)));
-        Some(if style::has_margin(margin) {
-            with_margin(button.finish(), slot, margin, self.is_rtl())
-        } else {
-            button
-        })
+        Some(within_box(
+            button,
+            filled_cell(slot),
+            slot,
+            margin,
+            self.is_rtl(),
+        ))
     }
 
     /// Draws an item of a stack or a grid. One of automatic width can be wider than the room: it
@@ -468,14 +472,13 @@ impl SceneView {
     fn draw_boxed(
         &mut self,
         view: &Arc<View>,
-        slot: Slot,
-        margin: Margin,
+        (slot, margin): (Slot, Margin),
         least: f32,
+        cell: StyleRefinement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Nest> {
         let child = self.draw_item(view, slot.within_wrapper(), margin, window, cx)?;
-        let cell = filled_cell(slot);
         let margins = style::points(margin.top.max(0.) + margin.bottom.max(0.));
         let cell = cell.min_h_0().flex_grow(1.).flex_basis(px(least) + margins);
         let column = StyleRefinement::default().flex().flex_col().flex_wrap();
@@ -488,11 +491,13 @@ impl SceneView {
         &mut self,
         view: &Arc<View>,
         slot: Slot,
+        margin: Margin,
+        cell: StyleRefinement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Nest> {
         let child = self.draw(view, slot.within_wrapper(), window, cx)?;
-        Some(Nest::new(child).within(slot.apply(filled_cell(slot))))
+        Some(within_box(child, cell, slot, margin, self.is_rtl()))
     }
 
     pub(super) fn draw_scroll(
@@ -561,7 +566,6 @@ impl SceneView {
     }
 }
 
-/// Puts `margin` around a view that is drawn for the inside of `slot`.
 /// A box for one view, which is as wide and as high as the box.
 fn filled_cell(slot: Slot) -> StyleRefinement {
     if slot.fits_content() {
@@ -571,6 +575,33 @@ fn filled_cell(slot: Slot) -> StyleRefinement {
     cell.grid_cols(1).grid_rows(1).w_full()
 }
 
+/// Draws `child` in `cell`, a box as large as `slot`, with `margin` around it.
+fn within_box(
+    child: AnyElement,
+    cell: StyleRefinement,
+    slot: Slot,
+    margin: Margin,
+    is_rtl: bool,
+) -> Nest {
+    if !style::has_margin(margin) {
+        return Nest::new(child).within(slot.apply(cell));
+    }
+    let boxed = Nest::new(child).within(slot.within_wrapper().apply(cell));
+    with_margin(boxed.finish(), slot, margin, is_rtl)
+}
+
+/// The box for an item of a column that has to give way. A label button that `shows_in_full` starts
+/// at the top of its place and lies over what is below.
+fn cell_in_column(view: &View, slot: Slot, shows_in_full: bool) -> StyleRefinement {
+    let cell = filled_cell(slot);
+    if shows_in_full && is_label_button(view) {
+        cell.items_start()
+    } else {
+        cell
+    }
+}
+
+/// Puts `margin` around a view that is drawn for the inside of `slot`.
 fn with_margin(child: AnyElement, slot: Slot, margin: Margin, is_rtl: bool) -> Nest {
     let layout = if slot.fits_content() {
         style::one_cell()
@@ -730,9 +761,17 @@ fn size_in(linear: &LinearLayout, item: &LinearItem) -> Size {
     size
 }
 
+fn is_label_button(view: &View) -> bool {
+    matches!(button_content(view), Some(ButtonContent::Label { .. }))
+}
+
+/// Whether `view` has a padding of its own above and below its content.
+fn has_padding(view: &View) -> bool {
+    is_label_button(view) || matches!(view.kind, ViewKind::TextInput(_) | ViewKind::Dropdown(_))
+}
+
 fn is_text(view: &View) -> bool {
-    matches!(view.kind, ViewKind::Label(_))
-        || matches!(button_content(view), Some(ButtonContent::Label { .. }))
+    matches!(view.kind, ViewKind::Label(_)) || is_label_button(view)
 }
 
 /// Whether the content of `view` is as wide as it wants where the height is known.
