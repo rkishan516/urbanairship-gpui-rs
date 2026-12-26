@@ -670,6 +670,8 @@ layout. `auth` is `app`, `channel` or `contact`. Web waits 60 s, and tries again
 error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10 s, unless
 `retry` says otherwise. When the host cannot supply the credentials, answer
 `AsyncViewError::Client`, and also for an empty address, which stands for a `request` without a usable `url`.
+Here the content of a page is asked for when that page is shown. Web 2.25.2 asks for it at once, also on
+a page that nobody has reached yet.
 Content of an unknown type leaves the place empty. Content with a view that cannot be read takes the
 scene away when that view would show, as on web.
 
@@ -733,7 +735,8 @@ iOS has no default duration and a black modal. Media in a card reaches both side
     sends the same result twice.
   - The attribute of an answer that was taken back is not set.
   - A phone number is checked in an `immediate` form too, and a wrong one holds the form back. Web asks
-    for no check there and sends the number as typed. The checked number is the one that is reported.
+    for no check there and sends the number as typed, also one that is too short for its country. The
+    checked number is the one that is reported.
   - A check that failed is repeated: by itself in an `immediate` form, at the next press on the button
     in an `on_demand` form. On web such a form can no longer be sent.
   - An email address is reported without the blanks around it. Web takes one with blanks as valid and
@@ -742,6 +745,8 @@ iOS has no default duration and a black modal. Media in a card reaches both side
     around it has reached its page. Web counts only those directly on the pages of the outermost first
     pager, and leaves the others out of the result.
   - A submitted child form keeps its answers when the user goes back.
+  - A text that two pages share is in the result, whichever page the user hands the form in from. Web
+    leaves it out after the user filled in both and went back to the first.
 - Not supported: subscription list controllers, orientation lock, markdown links around email
   addresses without `mailto:`.
 
