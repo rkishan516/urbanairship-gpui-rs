@@ -5,13 +5,33 @@ use gpui::{TestAppContext, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
+#[cfg(windows)]
+use crate::selection::in_real_fonts;
 use crate::support::{Scene, layout};
 
 const RED: u32 = 0xFF0000;
 const BLUE: u32 = 0x0000FF;
 
+fn cell(width: Value, height: Value, view: Value) -> Value {
+    let size = json!({ "width": 300, "height": 120 });
+    modal(
+        json!({ "size": size }),
+        json!({}),
+        stack(vec![at_start(sized(width, height, view))]),
+    )
+}
+
+fn at_start(item: Value) -> Value {
+    let start = json!({ "horizontal": "start", "vertical": "top" });
+    merged(item, json!({ "position": start }))
+}
+
 fn stack(items: Vec<Value>) -> Value {
     json!({ "type": "container", "items": items })
+}
+
+fn red(width: Value, height: Value) -> Value {
+    sized(width, height, empty("#FF0000"))
 }
 
 fn blue(width: Value, height: Value) -> Value {
@@ -24,6 +44,12 @@ fn colored(view: Value, color: &str) -> Value {
 
 fn auto(view: Value) -> Value {
     sized(json!("auto"), json!("auto"), view)
+}
+
+/// What shows of the red and of the blue boxes.
+fn seen(cx: &mut TestAppContext, scene: Value) -> [Vec<[f32; 4]>; 2] {
+    let mut scene = Scene::settled(cx, layout(&scene));
+    [RED, BLUE].map(|color| scene.boxes("panel", color))
 }
 
 #[gpui::test]
@@ -51,5 +77,36 @@ fn a_message_of_automatic_width_does_not_count_the_words_of_a_part(cx: &mut Test
             assert_eq!([left, width], [14., 28.], "{kind}");
             assert_eq!(scene.boxes("panel", BLUE)[0][0], 0., "{kind}");
         }
+    }
+}
+
+/// The button is as wide as its words, though it is half of a container that is no wider.
+#[cfg(windows)]
+#[test]
+fn a_part_of_what_scrolls_sideways_keeps_its_words_in_one_row() {
+    let go = merged(button("go", json!({})), json!({ "label": label("Ok") }));
+    let half = sized(json!("50%"), json!("auto"), go.clone());
+    let across = |view: Value| {
+        let view = json!({ "type": "scroll_layout", "direction": "horizontal", "view": view });
+        layout(&cell(json!(90), json!(60), view))
+    };
+    let mut alone = Default::default();
+    in_real_fonts(across(stack(vec![centered(auto(go))])), |scene| {
+        alone = scene.at("go").size;
+    });
+    in_real_fonts(across(stack(vec![centered(half)])), |scene| {
+        assert_eq!(scene.at("go").size, alone);
+    });
+}
+
+#[gpui::test]
+fn a_pager_that_scrolls_sideways_is_as_wide_as_its_page(cx: &mut TestAppContext) {
+    let page = json!({ "identifier": "one", "view": stack(vec![centered(red(json!(130), json!(20)))]) });
+    let pager = json!({ "type": "pager", "items": [page] });
+    for pager in [pager.clone(), with_state(pager)] {
+        let across = json!({ "type": "scroll_layout", "direction": "horizontal", "view": pager });
+        let tour = json!({ "type": "pager_controller", "identifier": "tour", "view": across });
+        let [red, _] = seen(cx, cell(json!(150), json!("auto"), tour));
+        assert_eq!(red, [[0., 0., 130., 20.]]);
     }
 }

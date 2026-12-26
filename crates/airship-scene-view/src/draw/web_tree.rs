@@ -843,7 +843,10 @@ impl<'a> Builder<'a> {
                 self.strip(&scroll.view, it, told)
             }
             _ => {
+                // The box around it is as wide as its content.
                 let inside = Told {
+                    width: Dimension::Auto,
+                    stated_width: Dimension::Auto,
                     is_scroll_content: true,
                     is_linear_item: false,
                     ..told
