@@ -80,7 +80,7 @@ pub(super) struct Pager {
     pub pages: Vec<PagerItem>,
     /// The pages that the Web SDK has built and not taken away since.
     built: HashSet<usize>,
-    /// It was built when the triggers last looked at the state.
+    /// The triggers have met it. Only the first time that it is built are its pages late.
     is_known: bool,
     /// With the page that each is on.
     loading_media: HashSet<(usize, NodeId)>,
@@ -629,7 +629,10 @@ impl SceneState {
         let is_known: Vec<bool> = self
             .pagers
             .iter()
-            .map(|it| self.has_built(it.node, false) && self.new_pagers_around(it.node) == 0)
+            .map(|it| {
+                let is_met = self.has_built(it.node, false) && self.new_pagers_around(it.node) == 0;
+                it.is_known || is_met
+            })
             .collect();
         let mut has_met = false;
         for (pager, is_known) in self.pagers.iter_mut().zip(is_known) {

@@ -265,6 +265,8 @@ impl SceneState {
                 if is_first {
                     self.refresh_shown();
                     self.run_to_rest();
+                } else {
+                    self.forget_requests();
                 }
                 self.report(Report::Displayed, &Origin::default());
                 self.finish_opening();

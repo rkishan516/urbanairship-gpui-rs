@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -118,6 +119,15 @@ impl SceneState {
         }
     }
 
+    /// A scene that is displayed anew can be a copy, whose requests nobody answers.
+    pub(super) fn forget_requests(&mut self) {
+        for it in &mut self.async_views {
+            if it.phase == AsyncViewPhase::Loading && it.retry_at.is_none() {
+                it.phase = AsyncViewPhase::Idle;
+            }
+        }
+    }
+
     pub(super) fn retry_async_views(&mut self) {
         for index in 0..self.async_views.len() {
             if self.async_views[index]
@@ -149,7 +159,29 @@ impl SceneState {
         self.palette.0.extend(palette.0);
         if let Some(scope) = self.nodes.get(&controller).map(|it| it.scope) {
             self.add_view(&view, Some(controller), scope);
+            self.sort_triggers();
         }
+    }
+
+    /// Triggers in content that has loaded fire where the content is in the message.
+    fn sort_triggers(&mut self) {
+        let mut places = HashMap::new();
+        let root = self.layout.view.clone();
+        self.count_views(&root, &mut places);
+        self.triggers
+            .sort_by_key(|it| places.get(&it.node).copied());
+    }
+
+    /// Numbers the views, those inside another one first.
+    fn count_views(&self, view: &View, places: &mut HashMap<NodeId, usize>) {
+        for child in view.children() {
+            self.count_views(child, places);
+        }
+        let mut loaded = self.async_views.iter().filter(|it| it.node == view.id);
+        if let Some(content) = loaded.next().and_then(|it| it.content.as_ref()) {
+            self.count_views(content, places);
+        }
+        places.insert(view.id, places.len());
     }
 
     pub(super) fn async_view_failed(&mut self, controller: NodeId, error: AsyncViewError) {
