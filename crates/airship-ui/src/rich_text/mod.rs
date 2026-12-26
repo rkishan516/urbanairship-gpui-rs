@@ -89,6 +89,7 @@ pub struct RichText {
     cuts_ring: bool,
     on_link: Option<LinkHandler>,
     has_fixed_links: bool,
+    has_links_in_control: bool,
     alert: Option<SharedString>,
     drawn: DrawnText,
     selection: Option<TextSelection>,
@@ -110,6 +111,7 @@ impl RichText {
             cuts_ring: false,
             on_link: None,
             has_fixed_links: false,
+            has_links_in_control: false,
             alert: None,
             drawn: DrawnText::default(),
             selection: None,
@@ -189,6 +191,14 @@ impl RichText {
     /// that is dragged does not open.
     pub fn fixed_links(mut self) -> Self {
         self.has_fixed_links = true;
+        self
+    }
+
+    /// Leaves a click on a link to the control around the text. The handler of
+    /// [`on_link`](Self::on_link) only gets those of the keyboard then.
+    #[doc(hidden)]
+    pub fn links_in_control(mut self, is_in_control: bool) -> Self {
+        self.has_links_in_control = is_in_control;
         self
     }
 
@@ -358,6 +368,7 @@ impl RenderOnce for RichText {
                 let end = pressed.clone();
                 let under = drawn.clone();
                 let has_fixed_links = self.has_fixed_links;
+                let has_links_in_control = self.has_links_in_control;
                 base.on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     if is_covered(window) {
                         return;
@@ -387,7 +398,7 @@ impl RenderOnce for RichText {
                         && drawn.link_at(event.position) == Some(press.link)
                     {
                         press.follow(event.position);
-                        if press.is_dragged && !has_fixed_links {
+                        if has_links_in_control || press.is_dragged && !has_fixed_links {
                             return;
                         }
                         cx.stop_propagation();
