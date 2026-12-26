@@ -534,6 +534,9 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
 - Where several pagers of one identifier are completed and a turn comes to their last page or leaves
   it, the `page_history` of a page view names also the pages that were viewed in the same moment. In all
   other turns it names those before it, as on web.
+- Where a pager lies on a page of another one of its identifier, a turn that leaves that page takes the
+  inner one away, and only the outer one reports a view. Web 2.25.2 reports the next page of the inner
+  one too. It can also go on with the `automated_actions` of a pager whose page the user has left.
 - Inputs outside every form share nothing. On web a text input or a switch there fails when it is used.
 - Web 2.25.2 can stay `validating` for good when form controllers of one identifier have different
   `validation_mode`s. Here such a form gets its verdict.
