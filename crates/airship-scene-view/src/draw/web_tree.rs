@@ -536,9 +536,14 @@ fn within(view: &View) -> Option<&View> {
     }
 }
 
-/// Whether a view is a grid, or says nothing about the layout of one.
+/// Whether a view is a grid, or says nothing about the layout of one. A button has a width of its
+/// own, which its margins do not make smaller.
 fn holds_grid(view: &View) -> bool {
-    matches!(view.kind, ViewKind::Grid(_)) || within(view).is_some_and(holds_grid)
+    match view.kind {
+        ViewKind::Grid(_) => true,
+        ViewKind::Button(_) | ViewKind::ToggleLayout(_) => false,
+        _ => within(view).is_some_and(holds_grid),
+    }
 }
 
 /// An item of a container, a linear layout or a grid.

@@ -175,6 +175,27 @@ fn a_grid_behind_a_controller_takes_the_whole_width(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_grid_in_a_button_is_as_wide_as_the_column_whatever_the_margin(cx: &mut TestAppContext) {
+    let grid = json!({
+        "type": "grid_layout",
+        "identifier": "grid",
+        "config": { "columns": { "type": "fixed", "count": 2 } },
+        "items": [red(json!(20), json!(10))],
+        "background_color": hex("#0000FF"),
+    });
+    let button = json!({ "type": "button_layout", "identifier": "open", "view": grid });
+    let mut item = auto(button);
+    item["margin"] = json!({ "end": 4 });
+    let [red, blue] = seen(
+        cx,
+        cell(json!("100%"), json!("auto"), list("vertical", vec![item])),
+    );
+    // Two of the 300 points lie to the left of the window.
+    assert_eq!(blue, [[0., 0., 298., 10.]]);
+    assert_eq!(red, [[63., 0., 20., 10.]]);
+}
+
+#[gpui::test]
 fn a_pager_leaves_room_for_what_is_below_it(cx: &mut TestAppContext) {
     let page = json!({ "identifier": "one", "view": empty("#FF0000") });
     let pager = json!({ "type": "pager", "items": [page] });
