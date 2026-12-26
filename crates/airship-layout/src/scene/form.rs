@@ -741,7 +741,7 @@ impl SceneState {
         let is_named = |it: &usize| !self.forms[*it].identifier.is_empty();
         let first = || self.built_forms.first().copied();
         let index = form.filter(is_named).or_else(first).filter(is_named);
-        let Some((index, form)) = index.map(|it| (it, &self.forms[it])) else {
+        let Some(form) = index.map(|it| &self.forms[it]) else {
             return json!({
                 "data": { "children": {} },
                 "status": { "type": FormStatus::PendingValidation.as_str() },
@@ -759,13 +759,10 @@ impl SceneState {
             }
             field.enter(&mut children, payload);
         }
-        let mut data = json!({ "type": form.kind.as_str() });
-        data["children"] = children.into_iter().collect();
-        if let Some(score_id) = form.kind.score_id() {
-            data["score_id"] = score_id.into();
-        }
-        let mut payload = json!({ "status": { "type": self.forms[index].status.as_str() } });
-        payload["data"] = data;
-        payload
+        let children: Value = children.into_iter().collect();
+        json!({
+            "data": { "children": children },
+            "status": { "type": form.status.as_str() },
+        })
     }
 }

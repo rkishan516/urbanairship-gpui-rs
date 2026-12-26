@@ -283,8 +283,7 @@ Beside its own keys, a predicate sees:
 | Path | Holds |
 | --- | --- |
 | `$forms.current.status.type` | `valid`, `invalid`, `pending_validation`, `validating`, `error`, `submitted` |
-| `$forms.current.data.type` | `form` or `nps`, then with `score_id`, as on Android. Web has neither. |
-| `$forms.current.data.children.<id>` | `{type, value, status: {type}}`, without `value` while nothing is chosen. An untouched text is `""` (null on Android). A submitted child form is a `form` or `nps_form` with `{children}` as its value. |
+| `$forms.current.data.children.<id>` | `{type, value, status: {type}}`, without `value` while nothing is chosen. An untouched text is `""` (null on Android). A submitted child form is a `form` or `nps_form` with `{children}` as its value. Android also has `data.type` and `data.score_id`. Web has neither, and neither are they here. |
 | `$pagers.current.paused` | boolean, of the pager that was switched on first |
 | `$video.current` | `playing`, `muted`. Both true without a controller, and in one until something switches them, as on web. |
 | `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |

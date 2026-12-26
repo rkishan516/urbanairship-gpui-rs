@@ -1160,6 +1160,26 @@ fn a_child_form_shows_its_answers_to_its_parent_once_it_is_handed_in() {
     );
 }
 
+/// Android has both, the Web SDK neither.
+#[test]
+fn the_state_of_a_form_names_neither_its_type_nor_its_score() {
+    for more in [
+        json!({ "type": "form_controller" }),
+        json!({ "type": "nps_form_controller", "nps_identifier": "stars" }),
+    ] {
+        let stage = Stage::new(with(form("on_demand", vec![score("stars")]), more));
+        assert_eq!(
+            stage.state("stars")["$forms"]["current"],
+            json!({
+                "data": { "children": { "stars": {
+                    "type": "score", "status": { "type": "pending_validation" },
+                } } },
+                "status": { "type": "pending_validation" },
+            })
+        );
+    }
+}
+
 /// What the layout calls its answers decides, not the type of the view. An NPS
 /// form that names no score is handed in without a result.
 #[test]
