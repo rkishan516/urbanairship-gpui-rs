@@ -558,8 +558,12 @@ fn missing_in_items(view_type: &str, value: &Value) -> Option<&'static str> {
 /// the pictures of a scene.
 fn has_no_picture(view_type: &str, value: &Value) -> bool {
     match view_type {
-        "image_button" => true,
-        "media" => value["media_type"] == "image",
+        "image_button" => match value.get("image") {
+            Some(Value::Object(image)) => image.get("url").is_some_and(|url| !url.is_string()),
+            Some(Value::Array(_)) => false,
+            _ => true,
+        },
+        "media" => value["media_type"] == "image" && !value["url"].is_string(),
         _ => missing_in_items(view_type, value) == Some(NO_VIEW),
     }
 }

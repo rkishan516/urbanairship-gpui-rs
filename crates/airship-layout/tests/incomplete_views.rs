@@ -373,6 +373,36 @@ fn a_hidden_view_stops_the_scene_only_if_its_picture_is_missing() {
     assert!(!stops(hidden(media())));
 }
 
+/// Only the picture itself counts, and not what else is wrong with its view.
+#[test]
+fn a_hidden_button_stops_the_scene_only_without_an_image() {
+    let button =
+        |image: Value| json!({ "type": "image_button", "identifier": "it", "image": image });
+    let icon = |color: Value| json!({ "type": "icon", "icon": "close", "color": color });
+    let of = |url: Value| json!({ "type": "url", "url": url });
+    for harmless in [
+        icon(json!({ "default": { "hex": "odd" } })),
+        icon(json!({ "default": { "hex": "#FF0000", "alpha": "odd" } })),
+        icon(json!({})),
+        icon(json!(5)),
+        json!({}),
+        json!([]),
+        without(of(json!(null)), "url"),
+        of(json!("https://pictures.example/it.png")),
+    ] {
+        assert!(!stops(hidden(button(harmless.clone()))), "{harmless}");
+    }
+    let bad = [json!(null), json!(5), json!(true)];
+    let images = [json!("odd")].into_iter().chain(bad.clone());
+    for harmful in images
+        .chain(bad.map(of))
+        .chain([of(json!({})), of(json!([]))])
+    {
+        assert!(stops(hidden(button(harmful.clone()))), "{harmful}");
+    }
+    assert!(stops(hidden(without(button(json!(null)), "image"))));
+}
+
 /// The Web SDK builds the page that shows and the next one.
 #[test]
 fn a_view_on_a_later_page_does_not_stop_the_scene() {

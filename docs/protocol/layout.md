@@ -27,8 +27,9 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   item of a layout no `view`.
 - Such a view does no harm while it is hidden, or on a page behind the next one, because web builds only
   what is switched on and only the page that shows and the next. Three things stop the message all the
-  same, as web looks through the whole scene for pictures first: an image without `url`, an `image_button`
-  without a picture, an item without `view`. When the user gets to the view after all, web takes the whole
+  same, as web looks through the whole scene for pictures first: an image whose `url` is no text or missing,
+  an `image_button` without an `image` or with a `url` in it that is no text, an item without `view`. What
+  else is wrong with a hidden button, such as its colour, stops nothing. When the user gets to the view after all, web takes the whole
   message away at once and sends no `in_app_resolution`. Here the place of the view stays empty.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
