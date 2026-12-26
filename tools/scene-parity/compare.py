@@ -23,6 +23,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import outlines
 import shapes
 from shapes import apart
 from treediff import is_only_a_box
@@ -319,21 +320,25 @@ def compare_drawings(trees, drawings, reference, candidate, tolerance):
             continue
         if one.ink is None and other.ink is None:
             continue
-        found = {
-            **named,
-            "reference": one.ink and hexadecimal(one.colour),
-            "candidate": other.ink and hexadecimal(other.colour),
-            "same_shape": None, "offset": None, "missing": None, "distance": 255,
-        }
-        if one.ink and other.ink:
-            excess, offset, missing = shapes.compare_shape(one.ink, other.ink)
-            found.update(
-                same_shape=excess <= 1, offset=offset,
-                missing=[round(share, 3) for share in missing],
-                distance=shapes.colour_distance(one, other),
-            )
-        compared.append(found)
+        compared.append({**named, **drawing_apart(one, other)})
     return {"compared": compared, "on_picture": on_picture, "not_judged": not_judged}
+
+
+def drawing_apart(one, other):
+    """How far two drawings are apart. The shape is None when only one of them shows anything."""
+    found = {
+        "reference": one.ink and hexadecimal(one.colour),
+        "candidate": other.ink and hexadecimal(other.colour),
+        "same_shape": None, "offset": None, "missing": None, "distance": 255,
+    }
+    if one.ink and other.ink:
+        excess, offset, missing = shapes.compare_shape(one.ink, other.ink)
+        found.update(
+            same_shape=excess <= 1, offset=offset,
+            missing=[round(share, 3) for share in missing],
+            distance=shapes.colour_distance(one, other),
+        )
+    return found
 
 
 def placed(node):
@@ -351,13 +356,7 @@ def compare_dots(trees, reference, candidate):
             continue
         (colour, spans), (other_colour, other_spans) = (
             shapes.dot_of(picture, place) for picture in (reference, candidate))
-        ways = {}
-        for way, one, other in zip(("wide", "high"), spans, other_spans):
-            ways[way] = {
-                "reference": one and round(one[1] - one[0], 2),
-                "candidate": other and round(other[1] - other[0], 2),
-                "offset": one and other and round((sum(other) - sum(one)) / 2, 2),
-            }
+        ways = dict(zip(("wide", "high"), map(spans_of, spans, other_spans)))
         found.append({
             "kind": "dot", **dict(zip("xywh", place)), "reference": hexadecimal(colour),
             "candidate": hexadecimal(other_colour), "distance": apart(colour, other_colour), **ways,
@@ -370,20 +369,24 @@ def faults_of_dots(dots, max_ink_distance):
         if max_ink_distance is not None and dot["distance"] > min(LINE_COLOUR, max_ink_distance):
             yield (f'the colour of the {placed(dot)} is {dot["distance"]} off '
                    f'({dot["reference"]}, {dot["candidate"]})')
-        for way, more, less in (("wide", "to the right", "to the left"),
-                                ("high", "lower", "higher")):
-            span = dot[way]
-            if span["offset"] is None:
-                for side, other in (("reference", "candidate"), ("candidate", "reference")):
-                    if span[side] is not None:
-                        yield f'the {placed(dot)} has no ground on both sides in the {other}'
-                continue
-            if abs(span["reference"] - span["candidate"]) > DOT_PLAY:
-                yield (f'the {placed(dot)} is {span["reference"]:g} px {way} in the reference and '
-                       f'{span["candidate"]:g} px in the candidate')
-            if abs(span["offset"]) > DOT_PLAY:
-                yield (f'the {placed(dot)} lies {abs(span["offset"]):g} px '
-                       f'{more if span["offset"] > 0 else less}')
+        yield from faults_of_spans(placed(dot), dot, DOT_PLAY, DOT_PLAY)
+
+
+def faults_of_spans(name, found, size_play, offset_play):
+    for way, more, less in (("wide", "to the right", "to the left"),
+                            ("high", "lower", "higher")):
+        span = found[way]
+        if span["offset"] is None:
+            for side, other in (("reference", "candidate"), ("candidate", "reference")):
+                if span[side] is not None:
+                    yield f'the {name} has no ground on both sides in the {other}'
+            continue
+        if abs(span["reference"] - span["candidate"]) > size_play:
+            yield (f'the {name} is {span["reference"]:g} px {way} in the reference and '
+                   f'{span["candidate"]:g} px in the candidate')
+        if abs(span["offset"]) > offset_play:
+            yield (f'the {name} lies {abs(span["offset"]):g} px '
+                   f'{more if span["offset"] > 0 else less}')
 
 
 def name_of_drawing(node):
@@ -396,6 +399,100 @@ def name_of_drawing(node):
 def different_on_picture(node):
     return (f'looks different on its picture: {node["apart"]:.0%} of its contrast of '
             f'{node["contrast"]}')
+
+
+def has_focus_ring(trees, place):
+    """Whether a tree lists a focus ring around this place."""
+    for ring in (ring for tree in trees for ring in tree.get("rings") or []):
+        around = [ring.get(member) for member in ("x", "y", "w", "h")]
+        if None not in around and holds(around, place) and max(
+                around[2] - place[2], around[3] - place[3]) <= 2 * shapes.RING_REACH:
+            return True
+    return False
+
+
+def without_outlines(lines, outlined):
+    """The lines without those of the outlines that `compare_outlines` has measured. A line that
+    lies between the pixels has no pixel of its own colour that tells how thick it is, and the
+    outline in a focus ring has no ground beside it."""
+    within = [(node["x"] + 1, node["y"] + 1, node["w"] - 2, node["h"] - 2) for node in outlined
+              if node["line"]["reference"] or node["line"]["candidate"]]
+    return {listed: [
+        it for it in found
+        if not any(holds(place, [it["line"][side] for side in "xywh"]) for place in within)]
+        for listed, found in lines.items()}
+
+
+def compare_outlines(trees, reference, candidate, tolerance):
+    """What the small controls show whose outline is smaller than their rectangle. The other small
+    controls are judged by `compare_drawings` and `compare_pictures`."""
+    size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
+    found = []
+    for node, place, box in marks_of(trees, size):
+        drawn = outlines.outlines_of(
+            (reference, candidate), place, has_focus_ring(trees, place))
+        if drawn is None:
+            continue
+        inside_apart, whole_apart = drawn.apart_by()
+        colours, thick, is_sure = zip(*drawn.lines())
+        if not any(colours):
+            colours, thick = drawn.edges(), (None, None)
+        line = {"is_sure": all(is_sure), "distance": None if None in colours else apart(*colours)}
+        for side, colour, by in zip(("reference", "candidate"), colours, thick):
+            line[side] = colour and {
+                "colour": hexadecimal(colour), "thickness": by and round(by, 2)}
+        measured = {"kind": node["kind"], **dict(zip("xywh", place)), "box": list(box),
+                    "line": line, **dict(zip(("wide", "high"), map(spans_of, *drawn.spans()))),
+                    "inside_apart": round(inside_apart, 3),
+                    "whole_apart": round(whole_apart, 3), "fill": None, "mark": None}
+        marks = drawn.marks(tolerance)
+        if marks:
+            (one, other), is_whole = marks
+            measured["fill"] = {
+                "reference": hexadecimal(one.ground), "candidate": hexadecimal(other.ground),
+                "distance": apart(one.ground, other.ground)}
+            if (one.ink or other.ink) and (is_whole or not (one.ink and other.ink)):
+                measured["mark"] = drawing_apart(one, other)
+        found.append(measured)
+    return found
+
+
+def spans_of(one, other):
+    """How long the ink of a row is in both pictures, and how far apart its middles are."""
+    return {
+        "reference": one and round(one[1] - one[0], 2),
+        "candidate": other and round(other[1] - other[0], 2),
+        "offset": one and other and round((sum(other) - sum(one)) / 2, 2),
+    }
+
+
+def faults_of_outlines(found, max_ink_distance):
+    limit = LINE_COLOUR if max_ink_distance is None else min(LINE_COLOUR, max_ink_distance)
+    for node in found:
+        name, line, fill = placed(node), node["line"], node["fill"]
+        one, two = line["reference"], line["candidate"]
+        seen = [("fill", fill["distance"], fill["reference"], fill["candidate"])] if fill else []
+        if one and two:
+            seen.append(("edge", line["distance"], one["colour"], two["colour"]))
+        if line["is_sure"] and any(it and it["thickness"] for it in (one, two)):
+            thick = [it["thickness"] if it else 0 for it in (one, two)]
+            if abs(thick[0] - thick[1]) > outlines.LINE_PLAY:
+                yield (f"the line around the {name} is {thick[0]:g} px thick in the reference and "
+                       f"{thick[1]:g} px in the candidate")
+        for what, distance, one, two in seen:
+            if max_ink_distance is not None and distance > limit:
+                yield f"the colour of the {what} of the {name} is {distance} off ({one}, {two})"
+        yield from faults_of_spans(f"outline of the {name}", node,
+                                   outlines.SIZE_PLAY, outlines.OFFSET_PLAY)
+        faults = list(faults_of_drawings(
+            {"on_picture": [], "compared": [{**node, **node["mark"]}] if node["mark"] else []},
+            max_ink_distance))
+        yield from faults
+        inside, whole = outlines.shares_apart(node["wide"], node["high"])
+        if not faults and node["inside_apart"] > inside:
+            yield f'the {name} shows something else inside of its outline'
+        elif not faults and node["whole_apart"] > whole:
+            yield f'the {name} has another outline'
 
 
 def faults_of_drawings(drawings, max_ink_distance):
@@ -1364,20 +1461,28 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = drawings = dots = lines = small = rings = marks = None
+    text = drawings = outlined = dots = lines = small = rings = marks = None
     if trees:
         only_trees = [tree for _name, tree in trees]
         cut_texts(only_trees)
         places = drawings_of(only_trees, size)
+        outlined = compare_outlines(only_trees, reference, candidate, tolerance)
+        with_outline = [[node[side] for side in "xywh"] for node in outlined]
+        with_mark = [it for it in marks_of(only_trees, size)
+                     if not any(is_same_place(it[1], other) for other in with_outline)]
         drawings = compare_drawings(
-            only_trees, places + arrows_of(only_trees, size) + marks_of(only_trees, size),
+            only_trees, places + arrows_of(only_trees, size) + with_mark,
             reference, candidate, tolerance)
         dots = compare_dots(only_trees, reference, candidate)
         icons = icon_areas(drawings, reference, candidate, tolerance)
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
         lines = compare_lines(line_places(only_trees, places, both), reference, candidate)
-        small = compare_pictures(only_trees, text, reference, candidate)
+        lines = without_outlines(lines, outlined)
+        small = [
+            it for it in compare_pictures(only_trees, text, reference, candidate)
+            if not any(is_same_place([it[side] for side in "xywh"], other)
+                       for other in with_outline)]
         rings = compare_rings(only_trees, distance)
         marks = find_marks(only_trees, ImageChops.lighter(text, icons), reference, candidate)
 
@@ -1434,6 +1539,7 @@ def main(argv=None):
     )
     if is_judged and trees:
         above.extend(faults_of_drawings(drawings, options.max_ink_distance))
+        above.extend(faults_of_outlines(outlined, options.max_ink_distance))
         above.extend(faults_of_dots(dots, options.max_ink_distance))
         above.extend(faults_of_lines(lines, options.max_ink_distance))
         above.extend(faults_of_pictures(small))
@@ -1483,6 +1589,7 @@ def main(argv=None):
         "areas": areas,
         "ink": ink,
         "drawings": drawings,
+        "outlines": outlined,
         "dots": dots,
         "lines": lines,
         "pictures": small,

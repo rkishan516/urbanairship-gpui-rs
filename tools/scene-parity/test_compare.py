@@ -1026,6 +1026,20 @@ class Pictures(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(report["pictures"][0]["share"], 0, "a pixel of play")
 
+    def test_the_line_at_the_edge_of_a_control_is_not_taken_for_its_ground(self):
+        def box(ink, *blocks):
+            return picture((40, 30, 24, 24, ink), (43, 33, 18, 18, WHITE), *blocks)
+
+        shown = self.save("tree.json", tree(("checkbox", 40, 30, 24, 24, True)))
+        for name, other in (("recoloured", box((16, 16, 72))),
+                            ("cut", box((16, 16, 16), (40, 36, 3, 12, WHITE)))):
+            with self.subTest(name=name):
+                code, report, err = self.compare(
+                    box((16, 16, 16)), other, "--reference-tree", shown,
+                    "--max-ink-distance", "32")
+                self.assertEqual(code, 1, err)
+                self.assertEqual(report["outlines"], [])
+
     def test_a_missing_piece_of_a_large_control_is_judged_by_its_own_size(self):
         """A control made of a layout is a card, of which a badge is less than 2 percent."""
         def card(*blocks):
@@ -1067,6 +1081,119 @@ class Pictures(unittest.TestCase):
 
                     self.assertEqual(code, 1 if said else 0, err)
                     self.assertIn(said or "", err)
+
+    def small_control(self, kind, side, scale, snapped, mark=0.5, ink=None, ground=WHITE,
+                      line=(0, 80, 200), by=0.0, wider=0.0, chosen=True, ring=False, thick=2):
+        """A checkbox with a check or a radio with a dot whose outline is `scale` of its place at
+        20,20. One program draws it between the pixels and the other on whole ones."""
+        fine = 10
+        made = Image.new("RGB", (SIZE[0] * fine, SIZE[1] * fine), ground)
+        draw = ImageDraw.Draw(made)
+
+        def around(length):
+            start, end = 20 + (side - length) / 2 + by, 20 + (side + length) / 2 + by
+            if snapped:
+                start, end = round(start), round(end)
+            return [round(fine * start)] * 2 + [round(fine * end) - 1] * 2
+
+        if ring:
+            for reach, colour in ((2, WHITE), (1, (16, 16, 16))):
+                draw.rounded_rectangle(
+                    [fine * (20 - reach)] * 2 + [fine * (20 + side + reach) - 1] * 2,
+                    4 * fine, None, colour, 2 * fine)
+            draw.rounded_rectangle(
+                [fine * 21] * 2 + [fine * (19 + side) - 1] * 2, 3 * fine, ground)
+        outline, width = around(side * scale + wider), thick * fine
+        if kind == "radio":
+            draw.ellipse(outline, WHITE, line, width)
+            if chosen and mark:
+                draw.ellipse(around(side * scale * mark), ink or line)
+        else:
+            draw.rounded_rectangle(outline, 4 * fine, line if chosen else WHITE, line, width)
+            if chosen and mark:
+                reach = side * scale * mark / 2
+                draw.line([(fine * (20 + side / 2 + by + x * reach),
+                            fine * (20 + side / 2 + by + y * reach))
+                           for x, y in ((-1, 0), (-0.3, 0.7), (1, -0.7))],
+                          ink or WHITE, round(fine * side * scale / 10), "curve")
+        return made.resize(SIZE, Image.Resampling.BOX)
+
+    def compare_small(self, kind, side, one, other, ring=False):
+        shown = tree((kind, 20, 20, side, side, True))
+        shown["nodes"][0]["text"] = ""
+        shown["rings"] = [{"path": "0", "x": 20, "y": 20, "w": side, "h": side, "style": "auto",
+                           "width": 1, "offset": 0, "color": "#101010ff"}] if ring else []
+        code, _report, err = self.compare(
+            one, other, "--reference-tree", self.save("tree.json", shown),
+            "--max-ink-distance", "32")
+        return code, err
+
+    def test_the_outline_of_a_scaled_checkbox_is_no_part_of_its_mark(self):
+        self.check_scaled_outlines("checkbox")
+
+    def test_the_outline_of_a_scaled_radio_is_no_part_of_its_mark(self):
+        self.check_scaled_outlines("radio")
+
+    def check_scaled_outlines(self, kind):
+        """The Web SDK draws an outline of 9.6 pixels with soft edges and scene_shot one of 10."""
+        for side, scale, chosen, ground in itertools.product(
+                (16, 20, 24, 32, 40), (0.5, 0.6, 0.7, 0.75, 0.8, 0.9), (True, False),
+                (WHITE, STAGE)):
+            with self.subTest(kind=kind, side=side, scale=scale, chosen=chosen, ground=ground):
+                look = {"chosen": chosen, "ground": ground}
+                code, err = self.compare_small(
+                    kind, side, self.small_control(kind, side, scale, False, **look),
+                    self.small_control(kind, side, scale, True, **look))
+                self.assertEqual(code, 0, err)
+
+    def test_the_outline_of_a_scaled_control_is_measured_inside_its_focus_ring(self):
+        for kind, scale, ground in itertools.product(
+                ("checkbox", "radio"), (0.6, 0.8, 0.9), (WHITE, STAGE)):
+            with self.subTest(kind=kind, scale=scale, ground=ground):
+                look = {"ground": ground, "ring": True}
+                one = self.small_control(kind, 40, scale, False, **look)
+                code, err = self.compare_small(
+                    kind, 40, one, self.small_control(kind, 40, scale, True, **look), True)
+                self.assertEqual(code, 0, err)
+                code, err = self.compare_small(
+                    kind, 40, one, self.small_control(kind, 40, scale, True, mark=0, **look), True)
+                self.assertEqual(code, 1, err)
+
+    def test_another_mark_or_outline_of_a_scaled_control_is_above(self):
+        for kind, side, scale in itertools.product(
+                ("checkbox", "radio"), (16, 24, 40), (0.5, 0.7, 0.9)):
+            shape = side * scale
+            for name, look, least in (
+                ("no mark", {"mark": 0}, 11),
+                ("a mark of another colour", {"ink": (160, 192, 240)}, 14),
+                ("a smaller mark", {"mark": 0.25}, 14),
+                ("a line of another colour", {"line": (64, 144, 200)}, 8),
+                ("a thicker line", {"thick": 3, "chosen": False}, 8),
+                ("a larger outline", {"wider": 2.6}, 8),
+                ("an outline further right and down", {"by": 1.6}, 8),
+            ):
+                if shape < least or shape + look.get("wider", 0) > side:
+                    continue
+                with self.subTest(kind=kind, side=side, scale=scale, name=name):
+                    code, err = self.compare_small(
+                        kind, side, self.small_control(
+                            kind, side, scale, False, chosen=look.get("chosen", True)),
+                        self.small_control(kind, side, scale, True, **look))
+                    self.assertEqual(code, 1, err)
+        for side in (24, 40):
+            with self.subTest("a round outline", side=side):
+                code, err = self.compare_small(
+                    "checkbox", side, self.small_control("checkbox", side, 0.7, False, chosen=False),
+                    self.small_control("radio", side, 0.7, True, chosen=False))
+                self.assertEqual(code, 1, err)
+
+    def test_a_round_outline_of_the_same_size_is_another_one(self):
+        """Its line of two pixels hides the difference of the corners but for half a pixel."""
+        square, round_one = (
+            self.small_control(kind, 24, 20 / 24, True, chosen=False, line=(138, 146, 156))
+            for kind in ("checkbox", "radio"))
+        code, err = self.compare_small("checkbox", 24, square, round_one)
+        self.assertEqual(code, 1, err)
 
     def test_the_dot_of_a_pager_is_measured_in_the_pictures(self):
         """The Web SDK tool tells only the box around a dot that does not fill it. The Web SDK draws
