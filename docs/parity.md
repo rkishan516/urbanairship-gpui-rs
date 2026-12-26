@@ -14,10 +14,10 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 | Status | Rows |
 | --- | --- |
 | yes | 131 |
-| different | 48 |
+| different | 49 |
 | no | 1 |
 | no, browser only | 7 |
-| All | 187 |
+| All | 188 |
 <!-- /counts -->
 
 `python docs/parity_counts.py` counts the rows of this page and writes this table. With `--check` it changes nothing, and fails if the table is out of date. A row can stand for several names.
@@ -230,6 +230,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Focus rings and scroll bars from the CSS of the page | `Options::host_style`, `HostStyle` | different | A scene has the focus rings and scroll bars of a browser by default, also in text fields for many lines. `button_focus_ring`, `scrollbar_width`, and `scrollbar_colors` change them. No CSS is read |
 | Pages with `color-scheme: dark` | `HostStyle::scrollbar_colors` | different | Such a page also gives a scene dark inputs and another color for selected text. Here an app can change only the scroll bar |
 | Letter spacing, `kerning` | Drawn by the SDK | yes | |
+| Line breaking and soft hyphens | Drawn by the SDK | different | Rows break as in Edge 159, with these limits. Khmer, Lao and some Burmese texts break between other words, because the dictionary is another one. A soft hyphen at the end of a row is always drawn as "-", also in a font with a hyphen of its own. Arabic letters do not join where the style changes inside a word |
 | Transitions of banners and modals | Drawn by the SDK | different | They look and last as on the web. A time that a scene states is cut to three seconds |
 | The app beside a banner | Drawn by `AirshipLayer` | different | It takes clicks as usual. On the web, the element around a banner takes every click |
 | Pages of a scene that turn by a drag, a button or a clock | Drawn by the SDK | different | With the distances, the speed and the slide of the Web SDK, also for a pager on a page of another one. Keys and the wheel turn no page there either. If the user wants reduced motion the page changes at once here, on the web it still slides. A dropdown keeps a drag that starts on it. Letting go always ends a hold, also outside of the window. So does a window that is hidden, and a drag that moves the banner around the pages. That one reports no hold, and of its release only the going on of the story runs. On the web, a story that such a hold has paused can stand still for ever |
