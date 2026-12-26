@@ -14,10 +14,10 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 | Status | Rows |
 | --- | --- |
 | yes | 131 |
-| different | 51 |
+| different | 52 |
 | no | 1 |
 | no, browser only | 7 |
-| All | 190 |
+| All | 191 |
 <!-- /counts -->
 
 `python docs/parity_counts.py` counts the rows of this page and writes this table. With `--check` it changes nothing, and fails if the table is out of date. A row can stand for several names.
@@ -216,6 +216,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Web views in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Web` | different | On Windows the crate `airship-webview` shows them inside the scene, with the same limits as an HTML message. On other systems, without a web view from the app, a button opens the page in the browser |
 | Videos in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Video` | different | On Windows the crate `airship-webview` plays files, YouTube and Vimeo inside the scene, with the same limits as an HTML message. On other systems, without a player from the app, a button opens the video in the browser. After a video has ended the first press on play starts it again; in the Web SDK the second one does. A video in the background is left out everywhere. A video with controls keeps the mouse, so a drag on it turns no page |
 | Multi-select dropdowns | `dropdown_input` | yes | Neither SDK has several choices in a dropdown. A dropdown takes one choice, as on the web |
+| Dropdown options that change while the list is open | `Select::set_options` | different | The highlight, the keys and a click elsewhere do what they do in Edge: a highlight stays in its row, whatever option stands there then. If the chosen option goes, none is chosen here, where a browser takes the first |
 | AI inference | `SceneExtensions::text_model`, `infer_from_text` | yes | The Web SDK ignores such settings, and so does this SDK as long as the app gives it no model. With a model, the result is reported in the form that Android sends |
 | Region triggers | | no | They never fire. The web guide does not list them as triggers either |
 | URL triggers | `Airship::set_url` | different | An app has no page URL, so it has to report where the user is. It can do so at any time, and each call counts as one visit, also with the same URL. The Web SDK looks at the URL when the page loads |

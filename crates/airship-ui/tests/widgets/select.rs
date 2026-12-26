@@ -413,46 +413,113 @@ fn new_options_leave_the_highlight_in_its_row(cx: &mut TestAppContext) {
         let of = |row: &usize| SelectOption::new(row.to_string(), format!("Row {row}"));
         rows.iter().map(of).collect()
     };
-    // The list has rows 0 to 5 with row 1 chosen, and the keys have led to row 3 by then.
-    for (now, keys, chosen) in [
-        (&[0, 1, 2, 3, 4, 5][..], "escape", "3*"),
-        (&[0, 1, 2, 3, 4, 5, 7], "escape", "3*"),
-        (&[0, 1, 2, 4, 5], "escape", "4*"),
-        (&[0, 1, 2, 4, 5], "enter", "4*"),
-        (&[0, 1, 2, 4, 5], "down enter", "5*"),
-        (&[0, 1, 2, 4, 5], "up enter", "2*"),
-        (&[1, 2, 4, 5], "escape", "5*"),
-        (&[0, 2, 4, 5], "escape", "5*"),
-        (&[1, 2, 3, 4, 5], "escape", "4*"),
-        (&[9, 0, 1, 2, 3, 4, 5], "escape", "2*"),
-        (&[9, 0, 1, 2, 3, 4, 5], "down enter", "3*"),
-        (&[9, 0, 1, 2, 3, 4, 5], "up enter", "1"),
-        // No row is left there, so nothing is highlighted. On the web escape then leaves the
-        // control empty, here the choice stays.
-        (&[0, 1], "enter", "1"),
-        (&[0, 1], "escape", "1"),
-        (&[0, 1], "down enter", "0*"),
-        (&[], "escape", "none"),
+    // The list has rows 0 to 5 with row 2 chosen. A star is a change that the app hears of.
+    for (before, now, table) in [
+        (
+            "tab f4",
+            &[9, 0, 1, 2, 3, 4, 5][..],
+            &[
+                ("escape", "2"),
+                ("alt-up", "2"),
+                ("tab", "1*"),
+                ("shift-tab", "1*"),
+                ("enter", "1*"),
+                ("down enter", "2"),
+                ("down escape", "2"),
+                ("up escape", "0*"),
+                ("r escape", "2"),
+            ][..],
+        ),
+        (
+            "tab f4",
+            &[1, 2, 3, 4, 5],
+            &[("escape", "2"), ("enter", "3*"), ("down enter", "4*")],
+        ),
+        (
+            "tab f4",
+            &[0, 1, 3, 4, 5],
+            &[("escape", "none"), ("enter", "3*")],
+        ),
+        (
+            "tab f4",
+            &[1, 2],
+            &[("escape", "2"), ("enter", "2"), ("down enter", "1*")],
+        ),
+        (
+            "tab f4",
+            &[2, 3],
+            &[("up enter", "3*"), ("down escape", "2")],
+        ),
+        (
+            "tab f4 down",
+            &[0, 1, 2, 3, 4, 5],
+            &[("escape", "3*"), ("alt-down", "3*"), ("tab", "3*")],
+        ),
+        (
+            "tab f4 down",
+            &[9, 0, 1, 2, 3, 4, 5],
+            &[("escape", "2"), ("tab", "2"), ("down enter", "3*")],
+        ),
+        (
+            "tab f4 down up",
+            &[9, 0, 1, 2, 3, 4, 5],
+            &[("escape", "1*")],
+        ),
+        (
+            "tab f4 down",
+            &[0, 1, 2, 4, 5],
+            &[("escape", "4*"), ("enter", "4*")],
+        ),
+        (
+            "tab f4 down",
+            &[1, 2, 3, 4, 5],
+            &[("escape", "4*"), ("up enter", "3*")],
+        ),
+        // No row is left where the keys had led. Escape then leaves nothing chosen.
+        (
+            "tab f4 down",
+            &[1, 2],
+            &[
+                ("escape", "none*"),
+                ("enter", "2"),
+                ("tab", "2"),
+                ("down escape", "1*"),
+                ("up enter", "2"),
+            ],
+        ),
+        (
+            "tab f4 down",
+            &[0, 1, 2],
+            &[
+                ("down escape", "none*"),
+                ("up enter", "1*"),
+                ("home enter", "0*"),
+            ],
+        ),
+        ("tab f4 down", &[], &[("escape", "none"), ("enter", "none")]),
     ] {
-        let mut cx = cx.clone();
-        let (select, _, cx) = host(&mut cx);
-        select.update(cx, |select, cx| {
-            select.set_options(options(&[0, 1, 2, 3, 4, 5]), cx);
-            select.set_selected(Some("1"), cx);
-        });
-        press(cx, "tab f4 down down");
-        select.update(cx, |select, cx| select.set_options(options(now), cx));
-        cx.run_until_parked();
-        assert!(is_open(&select, cx), "{now:?}");
-        let seen = after_each(&select, keys, cx);
-        let last = seen.last().unwrap();
-        assert!(last.ends_with(&format!(": {chosen}")), "{now:?}: {seen:?}");
+        for (keys, chosen) in table {
+            let mut cx = cx.clone();
+            let (select, _, cx) = host(&mut cx);
+            select.update(cx, |select, cx| {
+                select.set_options(options(&[0, 1, 2, 3, 4, 5]), cx);
+                select.set_selected(Some("2"), cx);
+            });
+            press(cx, before);
+            select.update(cx, |select, cx| select.set_options(options(now), cx));
+            cx.run_until_parked();
+            assert!(is_open(&select, cx), "{now:?}");
+            let seen = after_each(&select, keys, cx);
+            let last = seen.last().unwrap();
+            let at = format!("{before}, {now:?}: {seen:?}");
+            assert!(last.ends_with(&format!(": {chosen}")), "{at}");
+        }
     }
 }
 
 #[gpui::test]
 fn new_options_leave_the_highlight_of_the_mouse_in_its_row(cx: &mut TestAppContext) {
-    for (key, chosen) in [("enter", "germany"), ("escape", "chad")] {
+    for (key, chosen) in [("enter", "germany"), ("tab", "germany"), ("escape", "chad")] {
         let mut cx = cx.clone();
         let (select, _, cx) = host(&mut cx);
         press(cx, "tab f4 down");

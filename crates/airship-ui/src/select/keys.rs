@@ -16,7 +16,8 @@
 //! | Shift or Control with a key that steps up or down | nothing | as without it |
 //! | Escape, Tab | as anywhere else | chooses and closes |
 //!
-//! Closed, each step is a choice of its own. Open, a step only highlights, and closing chooses.
+//! Closed, each step is a choice of its own. Open, a step only highlights, and closing chooses. The
+//! module `highlight` says which row.
 
 use std::time::{Duration, Instant};
 
