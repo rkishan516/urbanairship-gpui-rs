@@ -405,6 +405,32 @@ A scroll area can cut a text so that only the blank strip above or below its let
 - At the end of a `--mock` run the window closes. The SDK reports an open scene as dismissed by the user. It then has 10 seconds to send its queue, while an app that quits gives it 200 ms.
 - `--hide-urls` changes only `result.json`. The pictures and the trees still show an address that is a text of the scene.
 
+### The smallest differences that are told
+
+Measured with one scene of 480x640, `--max-other-share 0.01` and `--max-ink-distance 32`, by changing the picture of `scene_shot` step by step. Between the two numbers nothing was tried. What is not told here is told by neither `compare.py` nor `treediff.py`.
+
+| Difference | Told from | Not told |
+|---|---|---|
+| place of a text, a control or an arrow | 2 px | 1 px |
+| place of a button with only a border, or in a scroll area | 1 px | |
+| thickness of a border | half a pixel | 0.25 px |
+| colour of a border | 5 | 4 |
+| colour of a button | 2, when both trees have it | |
+| colour of the fill of a checkbox | 40 | 32 |
+| colour of words | 36 | 32 |
+| opacity of a button, a card or the whole window | 0.95 | 0.99 |
+| radius of a button when a tree does not have it | | 14 px instead of 6 px |
+| focus ring | 1 px | |
+| free mark | 5x5 px | 4x4 px |
+| free line of 1 px | 24 px long | 20 px long |
+| pale patch of 60x10 px on white | grey 215 | grey 225 |
+| patch on a photo of 380x150 px | 40x40 px | 30x30 px |
+| photo that is brighter | by 16 | by 8 |
+| photo that is moved | 2 px | 1 px |
+| thumb of a scroll area that is moved | 5 px | 2 px |
+
+A mark of 14x3 px within about 20 px of the arrow of a dropdown is not told.
+
 ## Run the tests
 
 ```sh
