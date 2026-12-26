@@ -128,9 +128,30 @@ pub struct CommonOverrides {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Visibility {
-    /// Flips `default` while it matches.
+    /// Flips `default` while it matches. Without one nothing does.
+    #[serde(default = "never", deserialize_with = "predicate_or_never")]
     pub invert_when_state_matches: Predicate,
+    #[serde(default, deserialize_with = "is_truthy")]
     pub default: bool,
+}
+
+fn never() -> Predicate {
+    Predicate::Or(Vec::new())
+}
+
+fn predicate_or_never<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Predicate, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_else(never))
+}
+
+/// Whether JavaScript takes the value as true, as the Web SDK does.
+fn is_truthy<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Null => false,
+        Value::Bool(it) => it,
+        Value::Number(it) => it.as_f64() != Some(0.0),
+        Value::String(it) => !it.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

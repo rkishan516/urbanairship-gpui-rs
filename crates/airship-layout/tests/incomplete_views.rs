@@ -5,10 +5,14 @@
 
 mod support;
 
+use std::sync::Arc;
+
+use airship_layout::environment::Environment;
 use airship_layout::model::{
     AirshipLayout, BackgroundFill, ButtonContent, ButtonImage, LayoutColor, MediaFit, Rgba,
     TextInputType, ToggleStyle, View, ViewKind,
 };
+use airship_layout::scene::SceneState;
 use serde_json::{Value, json};
 use support::form::checkbox;
 use support::stage::{black, button, column, label};
@@ -391,4 +395,61 @@ fn a_view_on_a_later_page_does_not_stop_the_scene() {
         [0, 1, 2, 3].map(|bad| stops(pages(bad))),
         [true, true, false, false]
     );
+}
+
+/// What the Web SDK shows of a view with each of these, measured in 2.25.2.
+#[test]
+fn a_visibility_that_lacks_something_hides_or_shows_its_view() {
+    let unset = json!({ "key": "never", "value": { "is_present": false } });
+    let set = json!({ "key": "never", "value": { "is_present": true } });
+    for (visibility, shows) in [
+        (json!({}), false),
+        (json!({ "default": false }), false),
+        (json!({ "default": true }), true),
+        (json!({ "invert_when_state_matches": set }), false),
+        (json!({ "invert_when_state_matches": unset }), true),
+        (
+            json!({ "default": null, "invert_when_state_matches": set }),
+            false,
+        ),
+        (
+            json!({ "default": null, "invert_when_state_matches": unset }),
+            true,
+        ),
+        (
+            json!({ "default": false, "invert_when_state_matches": null }),
+            false,
+        ),
+        (
+            json!({ "default": 0, "invert_when_state_matches": set }),
+            false,
+        ),
+        (
+            json!({ "default": 1, "invert_when_state_matches": set }),
+            true,
+        ),
+        (
+            json!({ "default": "yes", "invert_when_state_matches": set }),
+            true,
+        ),
+        (
+            json!({ "default": "yes", "invert_when_state_matches": unset }),
+            false,
+        ),
+        (
+            json!({ "default": "false", "invert_when_state_matches": set }),
+            true,
+        ),
+    ] {
+        let layout = read(column(vec![
+            words(),
+            with(words(), "visibility", visibility.clone()),
+        ]));
+        let ViewKind::LinearLayout(rows) = &layout.view.kind else {
+            panic!()
+        };
+        let view = rows.items[1].view.id;
+        let scene = SceneState::new(Arc::new(layout), Environment::default(), "");
+        assert_eq!(scene.is_visible(view), shows, "{visibility}");
+    }
 }

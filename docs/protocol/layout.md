@@ -228,6 +228,11 @@ A `state_controller` holds a JSON object. `visibility`, `view_overrides`, trigge
 { "invert_when_state_matches": { "key": "answer", "value": { "equals": "yes" } }, "default": false }
 ```
 
+Both members of `visibility` can be absent or null. Without `default` the view is hidden, and without
+`invert_when_state_matches` nothing flips it. Any other `default` counts as in JavaScript: `0` and `""` hide,
+and `1`, `"yes"` and even `"false"` show. A `visibility` whose predicate does not decode is dropped, and the
+view shows. Web shows nothing of such a scene.
+
 A predicate is `{"and": []}`, `{"or": []}`, `{"not": [one]}` or a matcher: `key`, `scope` (a path),
 `ignore_case`, `value`. A value matcher is one of `equals`, `at_least` with or without `at_most`,
 `is_present`, `version_matches` (alias `version`), `array_contains` with an optional `index`,
