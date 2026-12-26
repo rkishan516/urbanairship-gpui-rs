@@ -461,6 +461,11 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   `pending_validation`, and a button that was waiting does nothing more.
 - `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.
   A `toggle` runs none of them, a `basic_toggle_layout` only `on_edit`.
+- Once there is a verdict, each page turn, forward or back, runs `on_valid` or `on_error` again for the
+  inputs inside that pager, on every page up to the new one (with `branching` on the pages of the way
+  taken). A pager around the form does the same. Inputs beside the pager hear nothing, nor does anyone
+  after the submission or when a turn ends on the page where it began. Web 2.25.2 does this only for
+  the first pager of a form, here every pager does it.
 - `form_validation` turns a view off while an `on_demand` form is `validating` or `invalid`, and while
   an `immediate` form lacks an answer that it requires. After the submission it stays off. Where form
   controllers of one identifier differ in `validation_mode`, each view goes by that of the controller

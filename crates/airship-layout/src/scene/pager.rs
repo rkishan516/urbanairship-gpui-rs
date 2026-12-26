@@ -445,6 +445,17 @@ impl SceneState {
         }
     }
 
+    /// The pages of `pager` and of those around it.
+    pub(super) fn pages_around(&self, pager: Option<usize>) -> Vec<Option<usize>> {
+        std::iter::successors(pager, |it| self.pagers[*it].outer.pager)
+            .map(|it| self.state_of_pager(it).page())
+            .collect()
+    }
+
+    pub(super) fn is_turning(&self) -> bool {
+        self.pager_states.iter().any(|it| it.turn.is_some())
+    }
+
     /// How far the current page of a pager has run, from 0 to 1. Stays at 0 on
     /// a page that does not end by itself.
     pub(super) fn page_progress(&self, pager: usize) -> f64 {

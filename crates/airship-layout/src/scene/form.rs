@@ -66,11 +66,14 @@ pub(super) struct FormView {
     is_displayed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// An input that hears the verdict of its form, and hears it again when one of its `pages` changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Listener {
     field: usize,
     /// Position in `Field::views`.
     view: usize,
+    /// Where the pagers around it are, from the inside.
+    pages: Vec<Option<usize>>,
 }
 
 /// Who reads a form result.
@@ -385,22 +388,28 @@ impl SceneState {
     }
 
     /// Works out which fields count. One that joins a form after its
-    /// validation, or comes back to it, learns the verdict at once.
+    /// validation, or comes back to it, learns the verdict at once. So does one in a pager that was
+    /// turned.
     fn refresh_active(&mut self, form: usize) -> bool {
         let active: Vec<_> = (0..self.fields.len())
             .filter(|it| self.fields[*it].form == Some(form) && self.is_active(*it))
             .collect();
         let listening = self.listeners(&active);
+        let is_turning = self.is_turning();
         let it = &mut self.forms[form];
         let has_changed = it.active != active;
         it.active = active;
+        if is_turning {
+            // Only the page where the turn ends counts.
+            return has_changed;
+        }
         let before = std::mem::replace(&mut it.listening, listening.clone());
         if matches!(
             it.status,
             FormStatus::Valid | FormStatus::Invalid | FormStatus::Error
         ) {
             for listener in listening.into_iter().filter(|it| !before.contains(it)) {
-                self.run_verdict_signal(listener);
+                self.run_verdict_signal(&listener);
             }
         }
         has_changed
@@ -416,8 +425,11 @@ impl SceneState {
             }
             for (view, it) in self.fields[*field].views.iter().enumerate() {
                 if self.is_built(it.node) {
-                    let field = *field;
-                    listeners.push(Listener { field, view });
+                    listeners.push(Listener {
+                        field: *field,
+                        view,
+                        pages: self.pages_around(it.scope.pager),
+                    });
                 }
             }
         }
@@ -531,7 +543,7 @@ impl SceneState {
         };
         self.forms[form].status = status;
         for listener in self.forms[form].listening.clone() {
-            self.run_verdict_signal(listener);
+            self.run_verdict_signal(&listener);
         }
         let waiting = std::mem::take(&mut self.forms[form].waiting);
         if status == FormStatus::Valid && !waiting.is_empty() {
@@ -543,7 +555,7 @@ impl SceneState {
 
     /// Runs `on_valid` or `on_error` of an input whose form was validated. A
     /// toggle has neither on the web, nor has a text input without a name.
-    fn run_verdict_signal(&mut self, listener: Listener) {
+    fn run_verdict_signal(&mut self, listener: &Listener) {
         let field = &self.fields[listener.field];
         let view = &field.views[listener.view];
         let Some(form) = field.form else { return };

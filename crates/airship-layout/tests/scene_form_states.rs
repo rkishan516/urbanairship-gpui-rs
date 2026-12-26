@@ -1075,7 +1075,7 @@ fn an_input_that_comes_into_play_later_learns_the_verdict_then() {
     stage.wait(1.0);
     assert_eq!(ran(&mut stage), ["first valid"]);
     stage.tap("next");
-    assert_eq!(ran(&mut stage), ["second error"]);
+    assert_eq!(ran(&mut stage), ["first valid", "second error"]);
     assert_eq!(form_status(&stage, "second"), FormStatus::Valid);
 
     // The form was found right without the second page, so it goes out.
