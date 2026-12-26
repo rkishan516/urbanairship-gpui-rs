@@ -315,7 +315,9 @@ without a tap of their own. A button that is off, a dropdown, a pager and its do
 label or a stack leave it to what they are in, which runs after their own tap if they have one. Once the
 form is submitted, a checkbox, radio button, toggle, dropdown, text field and the numbers of a score still
 keep the click, and a toggle layout leaves it. A press with the left mouse button is no click if another
-mouse button goes up before it ends. A key and the action of a screen reader run only what has the focus.
+mouse button goes up before it ends. A key and the action of a screen reader run only what has the focus. The
+one exception is a button that is off: the keyboard reaches it, and enter and space there run what a click
+on it would.
 
 ## Pagers
 

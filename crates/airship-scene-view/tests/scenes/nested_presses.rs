@@ -395,6 +395,54 @@ fn a_key_is_for_the_one_that_has_the_focus(cx: &mut TestAppContext) {
     }
 }
 
+/// A button that is off can have the focus all the same, and leaves a key as it leaves a click.
+#[gpui::test]
+fn a_key_on_a_button_that_is_off_is_for_what_it_is_in(cx: &mut TestAppContext) {
+    let off = json!({ "enabled": ["form_validation"] });
+    let words = json!({ "view": label("Inner"), "content_description": "inner label" });
+    let words = merged(words, tapped("inner"));
+    let inners = [
+        inner_button(off.clone()),
+        view("button_layout", "inner", merged(words, off.clone())),
+    ];
+    for inner in inners {
+        for outer in OUTER {
+            for (key, with_ctrl) in [("enter", "ctrl-enter"), ("space", "ctrl-space")] {
+                let mut scene = Scene::settled(cx, full(nested(outer, inner.clone())));
+                has_focus(&mut scene, "inner label");
+                scene.press(with_ctrl);
+                assert_eq!(ran(&mut scene), (false, false), "{with_ctrl} in {outer}");
+                scene.press(key);
+                assert_eq!(
+                    ran(&mut scene),
+                    (true, false),
+                    "{key} on {inner} in {outer}"
+                );
+            }
+        }
+    }
+    let outer = view(
+        "button_layout",
+        "outer",
+        merged(
+            tapped("outer"),
+            merged(json!({ "view": inner_button(off.clone()) }), off),
+        ),
+    );
+    let mut scene = Scene::settled(cx, full(nested("linear_layout", outer)));
+    has_focus(&mut scene, "inner label");
+    scene.press("enter");
+    assert_eq!(ran(&mut scene), (true, false), "in one that is off too");
+
+    let words = json!({ "view": inner_button(json!({})), "content_description": "between" });
+    let words = merged(words, json!({ "enabled": ["form_validation"] }));
+    let between = view("button_layout", "between", words);
+    let mut scene = Scene::settled(cx, full(nested("linear_layout", between)));
+    has_focus(&mut scene, "inner label");
+    scene.press("enter");
+    assert_eq!(ran(&mut scene), (false, true), "on one that is in it");
+}
+
 /// A key on the outer one works after a click that the inner one has kept.
 #[gpui::test]
 fn a_kept_click_keeps_no_later_press(cx: &mut TestAppContext) {

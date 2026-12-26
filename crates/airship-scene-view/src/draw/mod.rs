@@ -423,7 +423,7 @@ impl SceneView {
     }
 
     /// A button that taps `view`. A press on it does not drag the banner behind it.
-    fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
+    fn tappable(&mut self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
         let is_control = is_control(view);
         let keeps = is_control || ends_clicks(view) || matches!(view.kind, ViewKind::Score(_));
@@ -435,10 +435,15 @@ impl SceneView {
                 role
             })
             .disabled(!self.state.is_enabled(node))
-            .when(
-                matches!(view.kind, ViewKind::Button(_)),
-                Button::stop_when_disabled,
-            )
+            .when(matches!(view.kind, ViewKind::Button(_)), |button| {
+                let focus = self.button_focus(node, cx);
+                let button = button.stop_when_disabled().focus_handle(&focus);
+                button.on_key_down(cx.listener(move |this, event, window, cx| {
+                    if focus.is_focused(window) {
+                        this.pass_key_on(node, event, window, cx);
+                    }
+                }))
+            })
             .focus_ring(self.ring_of(view))
             .on_press(cx.listener(if is_control {
                 Self::take_press

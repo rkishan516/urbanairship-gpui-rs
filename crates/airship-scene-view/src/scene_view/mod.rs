@@ -22,7 +22,8 @@ use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
 use gpui::{
     AnyElement, AnyWindowHandle, App, BackgroundExecutor, ClickEvent, Context, FocusHandle,
-    Focusable, IntoElement, MouseButton, MouseDownEvent, Render, Subscription, Task, Window, div,
+    Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, Task,
+    WeakFocusHandle, Window, div,
 };
 
 use clock::Clock;
@@ -35,7 +36,7 @@ pub(crate) use selection::{BEHIND, BEHIND_OPACITY, PressOn, Texts};
 use crate::check::can_display_in;
 use crate::draw::{
     Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage, ends_clicks,
-    ends_clicks_when_off,
+    ends_clicks_when_off, is_control,
 };
 use crate::event::SceneViewEvent;
 use crate::host_style::HostStyle;
@@ -111,6 +112,8 @@ pub struct SceneView {
     pressed: Option<(NodeId, Under)>,
     /// Whether a view has kept the click that the last release was from all that it is in.
     is_click_kept: bool,
+    /// The focus of each button, as long as the button is drawn.
+    button_focus: HashMap<NodeId, WeakFocusHandle>,
     /// The press that is under way, for each pager that it is on. The inner one
     /// comes first.
     pager_presses: Vec<PagerPress>,
@@ -191,6 +194,7 @@ impl SceneView {
             front: None,
             pressed: None,
             is_click_kept: false,
+            button_focus: HashMap::new(),
             pager_presses: Vec::new(),
             hold_due: None,
             scrolls: HashMap::new(),
@@ -375,6 +379,43 @@ impl SceneView {
             self.is_click_kept = keeps;
         }
         true
+    }
+
+    /// The caller has to keep it until the next frame.
+    pub(crate) fn button_focus(&mut self, node: NodeId, cx: &App) -> FocusHandle {
+        let known = self.button_focus.get(&node);
+        known.and_then(|it| it.upgrade()).unwrap_or_else(|| {
+            let focus = cx.focus_handle();
+            self.button_focus.insert(node, focus.downgrade());
+            focus
+        })
+    }
+
+    /// A button that is off leaves enter and space to what it is in, as it leaves a click.
+    pub(crate) fn pass_key_on(
+        &mut self,
+        button: NodeId,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = &event.keystroke;
+        let presses = matches!(key.key.as_str(), "enter" | "space") && !key.modifiers.modified();
+        if !presses || event.is_held || self.state.is_enabled(button) {
+            return;
+        }
+        let mut takers = Vec::new();
+        for view in self.state.with_parents(button) {
+            if self.state.is_tappable(view.id) {
+                takers.push(view.id);
+                if is_control(view) {
+                    break;
+                }
+            }
+        }
+        for node in takers {
+            self.apply(SceneEvent::Tapped(node), window, cx);
+        }
     }
 
     /// Whether the press and the release were both on the same view in `node` that keeps clicks
