@@ -23,7 +23,9 @@ use gpui::{
 use crate::focus_ring::{FocusRing, RingLayer, strips_around};
 use crate::layers::listen_beyond;
 use crate::painted::{Painting, Part, color_below};
-use crate::round_box::{fit_radii, on_pixels, paint_box, paint_shadows, rows, suits_quad};
+use crate::round_box::{
+    fit_radii, on_pixels, paint_box, paint_shadows, paint_shadows_around, rows, suits_quad,
+};
 
 thread_local! {
     /// The outlines around what is painted now, the outermost first.
@@ -766,17 +768,16 @@ impl<E: Element + Styled> RoundClip<E> {
             return paint_shadows(own.bounds, own.radii, &below, window);
         }
         let scale = window.scale_factor();
-        let (bounds, _) = on_pixels(own.bounds, Edges::default(), scale);
-        let shape = RoundedRect::new(bounds, own.radii);
-        let beside = strips_around(bounds, window.content_mask().bounds);
-        let parts = beside.into_iter().chain(shape.beside_corners(scale));
-        for part in parts.filter(|part| !part.is_empty()) {
-            // GPUI rounds the edges of a mask outwards, also the last digits of a whole pixel.
-            let bounds = part.inset(px(0.01));
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                paint_shadows(own.bounds, own.radii, &below, window);
-            });
-        }
+        let seen = window.content_mask().bounds;
+        let beside = || {
+            let (bounds, _) = on_pixels(own.bounds, Edges::default(), scale);
+            let corners = RoundedRect::new(bounds, own.radii).beside_corners(scale);
+            let parts = strips_around(bounds, seen).into_iter().chain(corners);
+            parts
+                .filter(|part| !part.intersect(&seen).is_empty())
+                .collect()
+        };
+        paint_shadows_around(own.bounds, own.radii, &below, beside, window);
     }
 }
 

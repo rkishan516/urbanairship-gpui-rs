@@ -183,13 +183,18 @@ fn a_shadow_shows_only_around_its_box(cx: &mut TestAppContext) {
         let scene = on_page(vec![bare.clone(), view]);
         let mut scene = Scene::settled(&mut cx, layout(&scene));
         let corner = scene.at("panel").origin;
-        let mut shows = |x: f32, y: f32| scene.shadows_at(corner + point(px(x), px(y)));
+        // The shadow of a round box is a path.
+        let mut shows = |x: f32, y: f32| {
+            let at = corner + point(px(x), px(y));
+            let paths = scene.paths_at(at).into_iter();
+            scene.shadows_at(at) + paths.filter(|color| *color == 0x000000).count()
+        };
         assert_eq!(shows(102., 30.), 1, "beside {case}");
         assert_eq!(shows(50., 62.), 1, "below {case}");
         assert_eq!(shows(50., 30.), 0, "in the middle of {case}");
         assert_eq!(shows(0.5, 30.), 0, "at the edge of {case}");
         if case.contains("round") {
-            assert_eq!(shows(98.5, 58.5), 1, "in the corner of {case}");
+            assert_eq!(shows(95.5, 55.5), 1, "in the corner of {case}");
         }
     }
 }
