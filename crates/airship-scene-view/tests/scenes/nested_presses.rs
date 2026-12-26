@@ -267,7 +267,7 @@ fn an_input_that_is_off_keeps_the_press_unless_it_is_a_toggle_layout(cx: &mut Te
 
 /// A video is no page of the web, and leaves the click to what it is in as well.
 #[gpui::test]
-fn a_page_of_the_web_keeps_the_press_on_what_stands_for_it(cx: &mut TestAppContext) {
+fn a_page_of_the_web_keeps_the_press(cx: &mut TestAppContext) {
     let url = "https://example.com/page";
     let media = |kind: &str| json!({ "type": "media", "media_type": kind, "media_fit": "center_inside", "url": url });
     let hosted = [
@@ -276,6 +276,12 @@ fn a_page_of_the_web_keeps_the_press_on_what_stands_for_it(cx: &mut TestAppConte
         (media("video"), false),
     ];
     for (view, keeps) in hosted {
+        for outer in OUTER {
+            let mut scene = Scene::settled(cx, full(nested(outer, view.clone())));
+            let beside = scene.at("way_out").origin - point(px(20.), px(0.));
+            scene.click_at(beside);
+            assert_eq!(ran(&mut scene), (!keeps, false), "{view} in {outer}");
+        }
         for outer in OUTER {
             let mut scene = Scene::settled(cx, full(nested(outer, view.clone())));
             scene.click("way_out");

@@ -578,7 +578,7 @@ pub(crate) fn is_control(view: &View) -> bool {
 
 /// Whether a click on the view is none on what it is in, also if nothing comes of it.
 pub(crate) fn ends_clicks(view: &View) -> bool {
-    matches!(view.kind, ViewKind::TextInput(_))
+    matches!(view.kind, ViewKind::TextInput(_)) || Under::of(view) == Under::Elsewhere
 }
 
 /// The same for a view that takes no input, where `under` is what the pointer is on. A button and
