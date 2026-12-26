@@ -182,6 +182,7 @@ impl SceneState {
         let root = scene.layout.view.clone();
         scene.add_view(&root, None, Scope::default());
         scene.run_to_rest();
+        scene.refresh_built_pages();
         scene
     }
 
@@ -214,6 +215,7 @@ impl SceneState {
         }
         if is_heard {
             self.run_to_rest();
+            self.refresh_built_pages();
             for (view, origin) in std::mem::take(&mut self.completing_views) {
                 self.report(Report::PageViewed(view), &origin);
             }

@@ -36,6 +36,8 @@ pub(super) struct Pager {
     /// most once. With branching, the part after `position` is a forecast.
     pub path: Vec<usize>,
     pub position: usize,
+    /// The pages that the Web SDK has built and not taken away since.
+    built: HashSet<usize>,
     /// The pages that the user came past, in order, up to the current one. A
     /// page that branches lead back to is in here again.
     visited: Vec<usize>,
@@ -100,6 +102,7 @@ impl Pager {
             pages: Vec::new(),
             path: Vec::new(),
             position: 0,
+            built: HashSet::new(),
             visited: Vec::new(),
             is_completed: false,
             is_paused: false,
@@ -127,6 +130,7 @@ impl Pager {
             (0..pages.len()).collect()
         };
         self.position = 0;
+        self.built.clear();
         self.visited = (0..pages.len().min(1)).collect();
         self.is_completed = false;
         self.loading_media.clear();
@@ -211,6 +215,15 @@ impl Pager {
                 });
         }
         way
+    }
+
+    /// Where a turn ends, the Web SDK builds the page, the one before it and the one after it. It
+    /// keeps them until they are off the path.
+    fn build_pages(&mut self) {
+        let Self { path, built, .. } = self;
+        built.retain(|page| path.contains(page));
+        let before = self.position.saturating_sub(1);
+        built.extend(path.iter().take(self.position + 2).skip(before));
     }
 
     fn page_count(&self) -> PageCount {
@@ -374,6 +387,23 @@ impl SceneState {
             }
         }
         has_changed
+    }
+
+    /// Keeps track of the pages that are built. A pager that is switched off has none.
+    pub(super) fn refresh_built_pages(&mut self) {
+        for index in 0..self.pagers.len() {
+            if self.is_built(self.pagers[index].node) {
+                self.pagers[index].build_pages();
+            } else {
+                self.pagers[index].built.clear();
+            }
+        }
+    }
+
+    /// Whether the Web SDK has built `page` of the pager `node`, counted into `Pager::items`.
+    pub(crate) fn has_built_page(&self, node: NodeId, page: usize) -> bool {
+        let pager = self.nodes.get(&node).and_then(|it| it.scope.pager);
+        pager.is_none_or(|it| self.pagers[it].built.contains(&page))
     }
 
     /// Ends the turn of a pager once its commands have run, and announces a page

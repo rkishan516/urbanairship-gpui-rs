@@ -51,17 +51,15 @@ impl SceneState {
     }
 }
 
-/// Whether the Web SDK builds the view at the moment: everything that is switched on, on the page
-/// that shows and the one after it.
+/// Whether the Web SDK has built the view: everything that is switched on, on the pages around the
+/// one that shows and on those it has built before.
 fn is_built(scene: &SceneState, view: &View) -> bool {
     let line: Vec<&Arc<View>> = scene.with_parents(view.id).collect();
     let is_near = |child: &View, parent: &View| match &parent.kind {
-        ViewKind::Pager(pager) => scene.pager(parent.id).is_none_or(|position| {
-            let ahead = position.path.iter().skip(position.index).take(2);
-            ahead
-                .filter_map(|page| pager.items.get(*page))
-                .any(|page| page.view.id == child.id)
-        }),
+        ViewKind::Pager(pager) => {
+            let page = pager.items.iter().position(|it| it.view.id == child.id);
+            page.is_some_and(|it| scene.has_built_page(parent.id, it))
+        }
         ViewKind::AsyncViewController(_) => scene
             .async_content(parent.id)
             .is_some_and(|content| content.id == child.id),
