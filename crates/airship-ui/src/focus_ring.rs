@@ -181,7 +181,7 @@ pub fn focus_ring_layer(
             }
             let area = bounds.dilate(ring.reach());
             paint_inside(&around, area, window, &mut |window| {
-                ring.paint_whole(bounds, radii, has_border, 1., window);
+                ring.paint_whole(bounds, own.radii, has_border, 1., window);
             });
         },
     )

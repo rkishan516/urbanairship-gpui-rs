@@ -185,6 +185,16 @@ fn the_ring_of_a_dialog_lies_over_its_round_border(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_ring_goes_around_the_corners_as_they_fit(cx: &mut TestAppContext) {
+    for (radius, ring) in [(20, 21.), (100, 101.), (300, 101.)] {
+        let mut scene = focused_dialog(cx, json!({ "radius": radius }));
+        let radii = scene.radii_around("panel");
+        assert!(!radii.is_empty());
+        assert!(radii.iter().all(|it| *it == ring), "{radius}: {radii:?}");
+    }
+}
+
+#[gpui::test]
 fn a_dialog_with_a_stop_has_no_ring(cx: &mut TestAppContext) {
     let link = label("[Help](https://example.com)");
     let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": label("Text") });

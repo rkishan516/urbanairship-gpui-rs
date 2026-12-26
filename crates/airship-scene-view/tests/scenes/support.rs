@@ -617,6 +617,27 @@ impl Scene<'_> {
         })
     }
 
+    /// How round the lines around the box are on their outside, the lowest line first.
+    pub fn radii_around(&mut self, selector: &'static str) -> Vec<f32> {
+        let bounds = self.at(selector);
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let bounds = bounds.scale(scale);
+            let quads = window.painted_quads().into_iter();
+            let lines = quads.filter(|quad| {
+                let reach = bounds.origin.x - quad.bounds.origin.x;
+                reach > gpui::ScaledPixels::from(0.)
+                    && quad.bounds == bounds.dilate(reach)
+                    && quad.background.is_transparent()
+            });
+            let mut radii: Vec<_> = lines
+                .map(|quad| quad.corner_radii.top_left.as_f32() / scale)
+                .collect();
+            radii.dedup();
+            radii
+        })
+    }
+
     /// Whether the line around some box shows at `position`.
     pub fn shows_line_at(&mut self, position: Point<Pixels>) -> bool {
         self.cx.update(|window, _| {
