@@ -48,10 +48,6 @@ pub(super) fn is_right_to_left(character: char) -> bool {
     matches!(bidi_class(character), AL | AN | R | RLE | RLI | RLO)
 }
 
-pub(super) fn is_left_to_right(character: char) -> bool {
-    bidi_class(character) == BidiClass::L
-}
-
 /// Characters that take no room, such as a mark of direction.
 fn is_invisible(character: &str) -> bool {
     let is_format = |it| {
