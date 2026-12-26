@@ -327,6 +327,7 @@ pub struct RoundClip<E> {
     reach: Reach,
     /// The corners of what the element holds, if its own do not cut that.
     uncut: Option<Corners<Pixels>>,
+    has_reach_of_shape: bool,
     veil: Option<Hsla>,
     changes_fill: bool,
 }
@@ -408,6 +409,7 @@ pub fn round_clip<E: Element + Styled>(element: E) -> RoundClip<E> {
         figure: None,
         reach: Reach::default(),
         uncut: None,
+        has_reach_of_shape: false,
         veil: None,
         changes_fill: false,
     }
@@ -440,6 +442,12 @@ impl<E: Element + Styled> RoundClip<E> {
     #[doc(hidden)]
     pub fn uncut_content(mut self, corners: Option<Corners<Pixels>>) -> Self {
         self.uncut = corners;
+        self
+    }
+
+    /// The element is pressed in its round shape only, also if its content covers the corners.
+    pub(crate) fn reach_of_shape(mut self, has_reach_of_shape: bool) -> Self {
+        self.has_reach_of_shape = has_reach_of_shape;
         self
     }
 
@@ -802,7 +810,8 @@ impl<E: Element + Styled> Element for RoundClip<E> {
         let style = self.element.style();
         let own = RoundedRect::new(bounds, radii_of(style, bounds.size, window));
         let content = self.content_over(own, window);
-        self.reach.note(own, content);
+        let pressed = content.filter(|_| !self.has_reach_of_shape);
+        self.reach.note(own, pressed);
         if self.figure.is_some() {
             listen_beyond(self.reach.clone(), window);
         }

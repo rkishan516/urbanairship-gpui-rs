@@ -37,6 +37,7 @@ pub struct Button {
     on_press: Option<PressHandler>,
     reach: Reach,
     uncut: Option<Corners<Pixels>>,
+    has_reach_of_shape: bool,
     veil: Option<Hsla>,
 }
 
@@ -58,6 +59,7 @@ impl Button {
             on_press: None,
             reach: Reach::default(),
             uncut: None,
+            has_reach_of_shape: false,
             veil: None,
         }
     }
@@ -148,6 +150,15 @@ impl Button {
         self
     }
 
+    /// Only a press in the round shape of the button counts, also where
+    /// [`uncut_content`](Self::uncut_content) covers its corners, as browsers do it for an
+    /// `<input>`.
+    #[doc(hidden)]
+    pub fn pressed_in_its_shape(mut self) -> Self {
+        self.has_reach_of_shape = true;
+        self
+    }
+
     /// Paints `color` over the button, but not over its focus ring.
     #[doc(hidden)]
     pub fn veil(mut self, color: Hsla) -> Self {
@@ -199,6 +210,7 @@ impl RenderOnce for Button {
                 .figure(self.figure)
                 .reach(reach.clone())
                 .uncut_content(self.uncut)
+                .reach_of_shape(self.has_reach_of_shape)
                 .veil(self.veil)
                 .changes_fill(changes)
         };

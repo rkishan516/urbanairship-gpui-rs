@@ -428,6 +428,11 @@ fn a_button_a_toggle_and_a_stack_leave_what_they_hold_square(cx: &mut TestAppCon
         very_round(),
     );
     let check = json!({ "type": "checkbox_controller", "identifier": "all", "view": check });
+    let radio = merged(
+        json!({ "type": "radio_input", "reporting_value": "a", "style": red_check() }),
+        very_round(),
+    );
+    let radio = json!({ "type": "radio_input_controller", "identifier": "one", "view": radio });
     for (name, view, is_square) in [
         ("a layout", merged(holding(empty(RED)), very_round()), true),
         (
@@ -436,7 +441,8 @@ fn a_button_a_toggle_and_a_stack_leave_what_they_hold_square(cx: &mut TestAppCon
             true,
         ),
         ("a toggle", merged(toggle, very_round()), true),
-        ("a check box", check, false),
+        ("a check box", check, true),
+        ("a radio button", radio, true),
         (
             "a container",
             merged(boxed(empty(RED)), very_round()),
@@ -490,6 +496,29 @@ fn a_press_counts_in_the_round_button_and_in_the_box_of_its_content(cx: &mut Tes
             taps(&mut scene) == 1
         });
         assert_eq!(taken, expected, "{name}");
+    }
+}
+
+/// Its square mark covers the round border all the same.
+#[gpui::test]
+fn a_press_on_a_check_box_or_radio_button_counts_in_its_round_shape(cx: &mut TestAppContext) {
+    for kind in ["checkbox", "radio_input"] {
+        let input = json!({
+            "type": kind, "reporting_value": "a", "content_description": "own",
+            "style": red_check(),
+        });
+        let view = merged(input, very_round());
+        let controller = json!({
+            "type": format!("{kind}_controller"), "identifier": "all", "view": view,
+        });
+        let mut scene = Scene::settled(cx, in_square(controller));
+        let corner = scene.at("panel").origin;
+        let is_on = [3., 8., 12., 24.].map(|inset| {
+            scene.click_at(corner + point(px(inset), px(inset)));
+            let toggled = scene.named("own")["toggled"].to_string();
+            toggled.to_lowercase().contains("true")
+        });
+        assert_eq!(is_on, [false, false, false, true], "{kind}");
     }
 }
 

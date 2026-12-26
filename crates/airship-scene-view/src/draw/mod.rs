@@ -475,7 +475,7 @@ impl SceneView {
             .focus_ring(self.ring_of(view))
             .when(
                 matches!(view.kind, ViewKind::Checkbox(_) | ViewKind::RadioInput(_)),
-                Button::ring_after_press,
+                |button| button.ring_after_press().pressed_in_its_shape(),
             )
             .when_some(self.figure_of(view), Button::figure)
             .on_press(cx.listener(if is_control {
@@ -540,7 +540,10 @@ fn empty(slot: Slot) -> AnyElement {
 fn cuts_content(view: &View) -> bool {
     match &view.kind {
         ViewKind::Button(it) => matches!(it.content, ButtonContent::Label { .. }),
-        ViewKind::Toggle(_) | ViewKind::StackImageView(_) => false,
+        ViewKind::Toggle(_)
+        | ViewKind::Checkbox(_)
+        | ViewKind::RadioInput(_)
+        | ViewKind::StackImageView(_) => false,
         _ => true,
     }
 }
