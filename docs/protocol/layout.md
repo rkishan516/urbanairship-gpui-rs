@@ -151,6 +151,8 @@ The Web SDK places an embedded scene by these rules, measured in 2.25.2:
   3, 4, 6, 7 or 8 digits. Four are red, green, blue and alpha, eight begin with alpha, and both make the
   `alpha` beside them count for nothing. The seventh digit is ignored.
 - Border: `radius` or `corner_radius: {top_left, ..}`, `stroke_width`, `stroke_color`.
+  The line of a shape, unlike that of a view, leaves an eighth of its width free around it, and the
+  radius of a shape is the one of the middle of its line.
 - Shadow: `selectors: [{"platform": "web", "shadow": {"box_shadow": {color, radius, blur_radius, offset_x, offset_y}}}]`.
   `radius` is the spread.
 - Text appearance: `color`, `font_size` (default 16, as on the web), `alignment` (without it the web centres a label of one row and starts the rows of a longer one at `start`, and centres all rows in a `button_layout`, but not in a `label_button`; Android and iOS centre labels too), `styles` (`bold`, `italic`,
