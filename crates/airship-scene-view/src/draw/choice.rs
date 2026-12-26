@@ -6,8 +6,8 @@ use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, Figure, FocusRing, text_baseline};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Canvas, Context, Corners, Edges, ElementId, Hsla, Pixels,
-    Point, Role, SharedString, TextAlign, Toggled, Window, canvas, div, fill, point, prelude::*,
-    px, quad, size, transparent_black,
+    Point, Role, SharedString, TextAlign, TextStyle, Toggled, Window, canvas, div, fill, point,
+    prelude::*, px, quad, size, transparent_black,
 };
 
 use super::squares::{Arrangement, Squares};
@@ -257,9 +257,8 @@ const SWITCH_SIDE: Pixels = px(32.);
 
 /// A number of a score where the Web SDK has it. Its baseline is half the height of an "x" and a
 /// twentieth of the square below the middle. The Web SDK ignores the `kerning` of the number.
-fn digits(number: f64) -> Canvas<()> {
-    let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
-        let style = window.text_style();
+fn digits(number: f64) -> Canvas<TextStyle> {
+    let paint = move |area: Bounds<Pixels>, style: TextStyle, window: &mut Window, cx: &mut App| {
         let size = style.font_size.to_pixels(window.rem_size());
         let text = SharedString::from(ScoreStyle::text_of(number));
         let runs = [style.to_run(text.len())];
@@ -276,7 +275,8 @@ fn digits(number: f64) -> Canvas<()> {
         // A number that cannot be painted is still there for assistive technology.
         let _ = line.paint(origin, height, TextAlign::Left, None, window, cx);
     };
-    canvas(|_, _, _| {}, paint)
+    // GPUI does not know the font of the app while it paints what is `deferred`, as a modal is.
+    canvas(|_, window, _| window.text_style(), paint)
 }
 
 /// The figure of the Web SDK, which is 32 units wide and high. It fills the thumb while it is on,

@@ -61,7 +61,7 @@ pub(crate) fn first_installed(
     system: System,
     installed: impl Fn(&str) -> bool,
 ) -> Option<NamedFont> {
-    let mut names = names(&families.join(","))?;
+    let mut names = names(families)?;
     names.push(Name {
         text: "serif".to_owned(),
         is_quoted: false,
@@ -86,9 +86,10 @@ struct Name {
 }
 
 impl Name {
-    /// A generic family in quotes is the name of a font.
+    /// A generic family in quotes is the name of a font, but for one that Edge knows in this
+    /// spelling only.
     fn stand_ins(&self, system: System) -> &'static [&'static str] {
-        if self.is_quoted && is_one_of(&self.text, GENERIC) {
+        if self.is_quoted && self.text != "system-ui" && is_one_of(&self.text, GENERIC) {
             &[]
         } else {
             stand_ins(&self.text, system)
@@ -113,6 +114,7 @@ const RESERVED: &[&str] = &[
     "unset",
     "revert",
     "revert-layer",
+    "revert-rule",
     "default",
 ];
 
@@ -120,11 +122,34 @@ fn is_one_of(word: &str, words: &[&str]) -> bool {
     words.iter().any(|it| it.eq_ignore_ascii_case(word))
 }
 
-/// The names in a list, or none if a browser drops the list. The Web SDK writes the entries into
-/// a style as they are, so one that is no CSS costs the whole list, and a semicolon ends it.
-fn names(list: &str) -> Option<Vec<Name>> {
+/// The names in a list, or none if a browser drops the list. The Web SDK writes each entry into a
+/// style twice, as it is and in double quotes. So an entry that is no CSS costs the whole list, and
+/// a semicolon ends it.
+fn names(families: &[String]) -> Option<Vec<Name>> {
     let mut names = Vec::new();
-    let mut rest = list;
+    for (index, entry) in families.iter().enumerate() {
+        let entry = match index {
+            0 => entry.trim_start_matches(is_script_blank),
+            _ => entry,
+        };
+        if read_entry(entry, &mut names)? == End::OfList {
+            return Some(names);
+        }
+        if !fits_in_double_quotes(&families[index]) {
+            return None;
+        }
+    }
+    (!names.is_empty()).then_some(names)
+}
+
+#[derive(PartialEq)]
+enum End {
+    OfEntry,
+    OfList,
+}
+
+fn read_entry(entry: &str, names: &mut Vec<Name>) -> Option<End> {
+    let mut rest = entry;
     loop {
         rest = rest.trim_start_matches(is_blank);
         let (name, after) = match rest.strip_prefix('\'') {
@@ -147,11 +172,20 @@ fn names(list: &str) -> Option<Vec<Name>> {
             }
         };
         names.push(name);
-        if after.is_empty() || after.starts_with(';') {
-            return Some(names);
+        if after.is_empty() {
+            return Some(End::OfEntry);
+        }
+        if after.starts_with(';') {
+            return Some(End::OfList);
         }
         rest = after.strip_prefix(',')?;
     }
+}
+
+/// Whether the text is one string of CSS between double quotes.
+fn fits_in_double_quotes(text: &str) -> bool {
+    let escapes = text.len() - text.trim_end_matches('\\').len();
+    !text.contains(['"', '\n', '\r', '\x0c']) && escapes.is_multiple_of(2)
 }
 
 /// A name without quotes, which is words with one blank between them.
@@ -168,6 +202,11 @@ fn unquoted(name: &str) -> Option<String> {
 /// The blanks of CSS. One that does not break is a letter there.
 fn is_blank(letter: char) -> bool {
     matches!(letter, ' ' | '\t' | '\n' | '\r' | '\x0c')
+}
+
+/// The blanks of JavaScript. The Web SDK loses them at the start of the list.
+fn is_script_blank(letter: char) -> bool {
+    letter == '\u{feff}' || (letter.is_whitespace() && letter != '\u{85}')
 }
 
 fn is_identifier(word: &str) -> bool {
@@ -394,6 +433,15 @@ mod tests {
             (&["'sans-serif'"], "Times New Roman"),
             (&["'serif'", "Georgia"], "Georgia"),
             (&["Segoe UI\u{a0}Black"], "Times New Roman"),
+            (&["'system-ui'", "Courier New"], ".SystemUIFont"),
+            (&["'SYSTEM-UI'", "Courier New"], "Courier New"),
+            (&["No Such, 'Georgia'"], "Georgia"),
+            (&["'Georgia' , serif"], "Georgia"),
+            (&["--Font", "Georgia"], "Georgia"),
+            (&["\u{a0}Georgia"], "Georgia"),
+            (&["\u{b}Georgia"], "Georgia"),
+            (&["\u{feff}Georgia"], "Georgia"),
+            (&["\u{a0}'Georgia'"], "Georgia"),
         ] {
             let chosen = chosen(families, System::Windows, WINDOWS);
             assert_eq!(chosen.as_deref(), Some(font), "{families:?}");
@@ -428,6 +476,13 @@ mod tests {
             &["inherit"],
             &["Georgia", "inherit"],
             &["initial", "Georgia"],
+            &["revert-rule"],
+            &["Georgia\n"],
+            &["\nGeorgia"],
+            &["Courier\nNew"],
+            &["'No \"Such\"'", "Georgia"],
+            &["Georgia\\"],
+            &["'Georgia", "Courier New'"],
         ] {
             let chosen = chosen(families, System::Windows, WINDOWS);
             assert_eq!(chosen, None, "{families:?}");

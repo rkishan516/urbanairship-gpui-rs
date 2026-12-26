@@ -241,7 +241,7 @@ fn a_drag_after_two_clicks_past_the_end_of_a_row_stays_in_the_row(cx: &mut TestA
 /// Checks a scene whose text is shaped with DirectWrite. The test font has no order of its own for
 /// words from right to left.
 #[cfg(windows)]
-fn in_real_fonts(layout: AirshipLayout, check: impl FnOnce(&mut Scene<'_>)) {
+pub fn in_real_fonts(layout: AirshipLayout, check: impl FnOnce(&mut Scene<'_>)) {
     let fonts = gpui_platform::current_platform(false).text_system();
     let dispatcher = gpui::TestDispatcher::new(0);
     let mut cx = TestAppContext::build_with_text_system(dispatcher, None, fonts);

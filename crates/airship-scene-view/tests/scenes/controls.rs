@@ -6,6 +6,8 @@ use gpui::{Hsla, Modifiers, MouseButton, Pixels, TestAppContext, point, px, rgb,
 use serde_json::{Value, json};
 
 use crate::sample::*;
+#[cfg(windows)]
+use crate::selection::in_real_fonts;
 use crate::support::{BROWSER_RING, Host, Scene, full};
 
 /// `view` in a form, above a button that hands the form in.
@@ -1117,6 +1119,40 @@ fn a_number_of_a_score_stands_where_a_browser_puts_it(cx: &mut TestAppContext) {
     let baseline = top + 0.618 * 0.275 * 20.;
     assert!((baseline - 31.56).abs() < 0.3, "{baseline}");
     assert!((left - 18.).abs() < 0.3, "{left}");
+}
+
+/// Measured with the Web SDK 2.25.2 in Edge 159, on a page in Verdana. Its "0" is 12.7 px wide, and
+/// that of Segoe UI 10.8 px.
+#[cfg(windows)]
+#[test]
+fn a_number_of_a_score_has_the_font_of_the_app_unless_the_scene_names_one() {
+    for (families, wanted) in [
+        (json!(null), 12.7),
+        (json!([]), 12.7),
+        (json!(["Source Sans 3", "Segoe UI"]), 12.7),
+        (json!(["Segoe UI"]), 10.8),
+    ] {
+        let look = json!({ "shapes": [], "text_appearance": {
+            "font_size": 20, "styles": ["underlined"], "font_families": families,
+        } });
+        let style = json!({ "end": 0, "bindings": { "selected": look, "unselected": look } });
+        let score = sized(json!(300), json!(100), rating(style));
+        in_real_fonts(full(list("vertical", vec![score])), |scene| {
+            scene.page.update(scene.cx, |page, cx| {
+                page.font = Some("Verdana");
+                cx.notify();
+            });
+            scene.cx.run_until_parked();
+            let (lines, scale) = scene
+                .cx
+                .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+            let [line] = &lines[..] else {
+                panic!("{} lines", lines.len());
+            };
+            let width = line.bounds.size.width.as_f32() / scale;
+            assert!((width - wanted).abs() < 0.6, "{families}: {width}");
+        });
+    }
 }
 
 #[gpui::test]

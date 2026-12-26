@@ -151,6 +151,8 @@ pub struct Page {
     pub has_second_stop: bool,
     /// The size that the app gives to its own text.
     pub text_size: Pixels,
+    /// The font that the app gives to its own text.
+    pub font: Option<&'static str>,
 }
 
 impl Render for Page {
@@ -158,6 +160,7 @@ impl Render for Page {
         div()
             .size_full()
             .text_size(self.text_size)
+            .when_some(self.font, |page, font| page.font_family(font))
             .focus_scope()
             .on_scroll(cx.listener(|this, _, _, _| this.wheels += 1))
             .children(self.has_host.then(|| {
@@ -231,6 +234,7 @@ impl<'a> Scene<'a> {
                 has_host: true,
                 has_second_stop: false,
                 text_size: px(16.),
+                font: None,
             }
         });
         // The user was busy with the app.
