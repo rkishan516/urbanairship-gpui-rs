@@ -59,6 +59,14 @@
     }
   ],
   "flows": {
+    "data-collection": [
+      {
+        "endpoint": "POST /audience-check",
+        "part": "request",
+        "kind": "order",
+        "reason": "The tag and the audience check go out at nearly the same moment. The Web SDK sends either one first, and its check does not wait for the answer to the tag."
+      }
+    ],
     "sign-out": [
       {
         "endpoint": "POST /api/contacts/{uuid}",
