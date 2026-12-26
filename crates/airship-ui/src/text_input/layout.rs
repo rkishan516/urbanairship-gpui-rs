@@ -7,7 +7,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::rich_text::{break_points, spaced};
+use crate::rich_text::{break_points, is_in, joined, spaced};
 
 /// How much of what a field shows a page key moves past.
 const PAGE: f32 = 0.875;
@@ -401,7 +401,9 @@ fn edges(line: &LineLayout) -> Vec<(usize, Pixels)> {
 
 /// Moves the letters of a line apart, and wraps it only then.
 fn space(line: &mut WrappedLine, spacing: Pixels, wrap_width: Option<Pixels>) {
-    let layout = spaced(&line.unwrapped_layout, &line.text, spacing);
+    let joined = joined(&line.text);
+    let is_joined = |at| is_in(&joined, at);
+    let layout = spaced(&line.unwrapped_layout, &line.text, spacing, is_joined);
     let starts = wrap_width.map(|width| {
         let x = |at| layout.x_for_index(at);
         row_starts(&line.text, x, width)

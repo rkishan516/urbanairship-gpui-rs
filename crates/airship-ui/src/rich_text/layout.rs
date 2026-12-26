@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     bidi::{Character, Order, PieceKind, SOFT_HYPHEN, caret, show_hyphen},
+    joined::is_in,
     line_break::break_points,
     placement,
 };
@@ -93,6 +94,8 @@ pub(super) struct Mark {
 pub(super) struct Source {
     pub(super) text: SharedString,
     pub(super) order: Order,
+    /// The parts without letter spacing.
+    pub(super) joined: Vec<Range<usize>>,
     pub(super) runs: Vec<Run>,
     pub(super) marks: Vec<(Range<usize>, Mark)>,
     /// How high a row without any style of its own is, and where its baseline is.
@@ -506,7 +509,8 @@ impl Source {
         let mut x = px(0.);
         let mut push = |text: &str, range, first: &Run, styles: &[TextRun], level, is_rtl| {
             let text = SharedString::from(text.to_owned());
-            let mut segment = shape_segment(text, Some(range), first, styles, x, window);
+            let mut segment =
+                shape_segment(text, Some(range), first, styles, x, &self.joined, window);
             segment.level = level;
             segment.is_rtl = is_rtl;
             x += segment.line.width();
@@ -568,7 +572,7 @@ impl Source {
                 len: ELLIPSIS.len(),
                 ..run.style.clone()
             };
-            let mut ellipsis = shape_segment(ELLIPSIS.into(), None, run, &[style], x, window);
+            let mut ellipsis = shape_segment(ELLIPSIS.into(), None, run, &[style], x, &[], window);
             let room = ellipsis.line.width();
             let fits = width.is_none_or(|width| x + room <= width + TOLERANCE);
             if fits || kept.is_empty() {
@@ -686,7 +690,7 @@ impl Source {
             len: 1,
             ..run.style.clone()
         };
-        let space = shape_segment(" ".into(), None, run, &[style], px(0.), window);
+        let space = shape_segment(" ".into(), None, run, &[style], px(0.), &[], window);
         space.line.width()
     }
 
@@ -818,13 +822,17 @@ fn shape_segment(
     run: &Run,
     styles: &[TextRun],
     x: Pixels,
+    joined: &[Range<usize>],
     window: &Window,
 ) -> Segment {
     let mut line = window
         .text_system()
         .shape_line(text, run.font_size, styles, None);
     if run.letter_spacing != px(0.) {
-        *line = Arc::new(spaced(&line, &line.text, run.letter_spacing));
+        let start = range.as_ref().map_or(0, |it| it.start);
+        let is_joined = |at| is_in(joined, start + at);
+        let spaced = spaced(&line, &line.text, run.letter_spacing, is_joined);
+        *line = Arc::new(spaced);
     }
     let letters = Letters::of(&run.style.font, run.font_size, window);
     Segment {
@@ -841,8 +849,14 @@ fn shape_segment(
 }
 
 /// GPUI has no letter spacing, so the glyphs are moved after they are shaped. Those
-/// of one character, such as a letter and its accent, stay together.
-pub(crate) fn spaced(line: &LineLayout, text: &str, spacing: Pixels) -> LineLayout {
+/// of one character, such as a letter and its accent, stay together. `is_joined` tells which bytes
+/// of the text get no room after them.
+pub(crate) fn spaced(
+    line: &LineLayout,
+    text: &str,
+    spacing: Pixels,
+    is_joined: impl Fn(usize) -> bool,
+) -> LineLayout {
     let starts: Vec<usize> = text.grapheme_indices(true).map(|it| it.0).collect();
     let character = |glyph: &ShapedGlyph| starts.partition_point(|it| *it <= glyph.index);
     let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
@@ -850,11 +864,14 @@ pub(crate) fn spaced(line: &LineLayout, text: &str, spacing: Pixels) -> LineLayo
     // From left to right, which is not the order of the text in every script.
     places.sort_by_key(|it| it.0);
     let mut moves = HashMap::new();
+    let mut count = 0;
     for (_, character) in places {
-        let before = moves.len();
-        moves
-            .entry(character)
-            .or_insert_with(|| spacing * before as f32);
+        moves.entry(character).or_insert_with(|| {
+            let moved = spacing * count as f32;
+            let start = character.checked_sub(1).map(|ix| starts[ix]);
+            count += usize::from(!start.is_some_and(&is_joined));
+            moved
+        });
     }
     let runs = line.runs.iter().map(|run| ShapedRun {
         font_id: run.font_id,
@@ -870,7 +887,7 @@ pub(crate) fn spaced(line: &LineLayout, text: &str, spacing: Pixels) -> LineLayo
     });
     LineLayout {
         font_size: line.font_size,
-        width: (line.width + spacing * moves.len() as f32).max(px(0.)),
+        width: (line.width + spacing * count as f32).max(px(0.)),
         ascent: line.ascent,
         descent: line.descent,
         runs: runs.collect(),

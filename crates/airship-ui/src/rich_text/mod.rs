@@ -1,5 +1,6 @@
 mod bidi;
 mod element;
+mod joined;
 mod layout;
 mod line_break;
 mod placement;
@@ -23,6 +24,7 @@ use crate::scroll_area::IDLE;
 pub(crate) use element::Anchor;
 pub use element::{DrawnText, TextSelection};
 use element::{LastLayout, RichTextElement};
+pub(crate) use joined::{is_in, joined};
 pub(crate) use layout::spaced;
 pub use layout::{TextPlace, text_baseline};
 pub(crate) use line_break::break_points;
