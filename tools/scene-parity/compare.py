@@ -57,6 +57,8 @@ WORD_ELSEWHERE = 0.17
 # the ink did not tell it.
 DIGIT_WIDER = 0.12
 DIGIT_NARROWER = 0.6
+# So far from the edge of a score the line of a round cell can reach, softness included.
+ROUND_LINE = 4
 # How far a text or an icon on a picture may be from that of the other picture, and how much of a
 # letter may have a colour that the other lacks. shapes.py says what was measured.
 TEXT_ON_PICTURE = 0.38
@@ -551,6 +553,13 @@ def compare_controls(trees, reference, candidate):
         if difference:
             found.append((
                 {"kind": node["kind"], "text": None, **dict(zip("xywh", place))}, difference))
+    for node, place in without_twins(it for tree in trees for it in shown(tree, ("radio",))):
+        difference = is_score(node) and controls.compare(
+            (reference, candidate), place, False, has_focus_ring(trees, place), is_score=True)
+        if difference:
+            found.append((
+                {"kind": node["kind"], "text": node["text"], **dict(zip("xywh", place))},
+                difference))
     return found
 
 
@@ -971,6 +980,20 @@ def inside(kind, place, picture):
     return box if box[0] < box[2] and box[1] < box[3] else None
 
 
+def without_round_line(area, box, place, ground):
+    """The cell of a score without the line of a round one, which its corners cut."""
+    x, y, w, h = place
+    inset = min(ROUND_LINE, w / 10, h / 10)
+    fine = 4
+    kept = Image.new("L", (area.width * fine, area.height * fine), 0)
+    ImageDraw.Draw(kept).ellipse(
+        [fine * (side - box[at % 2]) for at, side in enumerate(
+            (x + inset, y + inset, x + w - inset, y + h - inset))], 255)
+    kept = kept.resize(area.size, Image.Resampling.BOX).point(
+        [0 if value < 128 else 255 for value in range(256)])
+    return Image.composite(area, Image.new("RGB", area.size, ground), kept)
+
+
 def colours_in(area, holes=()):
     """How often each colour is in an area, without the pixels of the holes."""
     if not holes:
@@ -1382,6 +1405,10 @@ def compare_ink(trees, reference, candidate, tolerance):
             elif not holes or has_words_beside_its_parts(trees, named):
                 not_judged.append(measured)
             continue
+        if named["kind"] == "radio":
+            place = [named[side] for side in "xywh"]
+            areas = [without_round_line(area, box, place, ground)
+                     for area, ground in zip(areas, grounds)]
         one, other = (ink_of(area, ground, tolerance, drawn)
                       for area, ground in zip(areas, grounds))
         if holes and not one and not other:

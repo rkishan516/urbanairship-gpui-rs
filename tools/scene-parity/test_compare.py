@@ -1169,13 +1169,17 @@ class Pictures(unittest.TestCase):
                     self.assertEqual(code, expected, err)
 
     def score(self, size, digit="2", ink=(27, 36, 48), fill=(244, 246, 248), ground=WHITE,
-              in_thirds=False, by=0.0):
+              in_thirds=False, by=0.0, line=None, thick=0, round_one=True, beside=None, inset=0.0):
         """A round score of 36 pixels at 20,20. The Web SDK smooths its digits in grey and
         scene_shot in thirds of a pixel, so that they have edges of other colours."""
         fine = 12
         made = Image.new("RGB", (SIZE[0] * fine, SIZE[1] * fine), ground)
         draw = ImageDraw.Draw(made)
-        draw.ellipse([20 * fine] * 2 + [56 * fine - 1] * 2, fill)
+        for left, colour in ((20, fill), *(((-18, beside), (58, beside)) if beside else ())):
+            draw.rounded_rectangle(
+                (round((left + inset) * fine), round((20 + inset) * fine),
+                 round((left + 36 - inset) * fine) - 1, round((56 - inset) * fine) - 1),
+                (18 - inset if round_one else 4) * fine, colour, line, round(thick * fine))
         round_box = made.resize(SIZE, Image.Resampling.BOX)
         stroke, high = size * 0.13, size * 0.72
         strokes = {
@@ -1198,8 +1202,8 @@ class Pictures(unittest.TestCase):
             for colour, channel, share in zip(ink, round_box.split(), shares)]
         return Image.merge("RGB", channels)
 
-    def compare_scores(self, one, other, digit="2"):
-        shown = tree(("radio", 20, 20, 36, 36, True))
+    def compare_scores(self, one, other, digit="2", at=20):
+        shown = tree(("radio", at, at, 36, 36, True))
         shown["nodes"][0].update(text=digit, path="0", color=None)
         code, _report, err = self.compare(
             one, other, "--reference-tree", self.save("tree.json", shown),
@@ -1237,6 +1241,45 @@ class Pictures(unittest.TestCase):
                         self.score(size, digit, **look),
                         self.score(size + 1, digit, in_thirds=True, **look), digit)
                     self.assertEqual(code, 1, err)
+
+    def test_a_score_with_an_outline_equals_itself(self):
+        """The Web SDK draws the cell a quarter of a pixel smaller. The next cell is two pixels off,
+        so that the ground of the page shows only above and below."""
+        for thick, round_one, size, digit, beside in itertools.product(
+                (1, 2), (True, False), (12, 14, 16), "27", (None, (0, 80, 200))):
+            look = {"line": (138, 146, 156), "thick": thick, "round_one": round_one,
+                    "beside": beside, "fill": WHITE}
+            with self.subTest(thick=thick, round_one=round_one, size=size, digit=digit,
+                              beside=beside):
+                code, err = self.compare_scores(
+                    self.score(size, digit, inset=0.25, **look),
+                    self.score(size, digit, in_thirds=True, **look), digit)
+                self.assertEqual(code, 0, err)
+
+    def test_a_score_that_fills_the_picture_equals_itself(self):
+        """No ground shows beyond it on any side."""
+        for at in ((18, 18, 58, 58), (18, 18, 100, 58), (18, 18, 58, 100)):
+            with self.subTest(at=at):
+                code, err = self.compare_scores(*(
+                    self.score(14, in_thirds=it).crop(at) for it in (False, True)), at=2)
+                self.assertEqual(code, 0, err)
+
+    def test_another_outline_of_a_score_is_told(self):
+        for round_one, beside in itertools.product((True, False), (None, (0, 80, 200))):
+            look = {"line": (138, 146, 156), "thick": 2, "round_one": round_one,
+                    "beside": beside, "fill": WHITE}
+            for name, change, said in (
+                ("a thinner line", {"thick": 1}, "the line around .* px thick"),
+                ("a line of another colour", {"line": (90, 146, 200)}, "the colour of the edge"),
+                ("another fill", {"fill": (250, 236, 220)}, "the colour of the fill"),
+                ("other corners", {"round_one": not round_one}, "the corners of"),
+            ):
+                with self.subTest(name, round_one=round_one, beside=beside):
+                    code, err = self.compare_scores(
+                        self.score(14, inset=0.25, **look),
+                        self.score(14, in_thirds=True, **{**look, **change}))
+                    self.assertEqual(code, 1, err)
+                    self.assertRegex(err, said)
 
     def test_a_radio_that_fills_its_place_equals_itself(self):
         """The Web SDK draws its circle a quarter of a pixel further in than scene_shot. Beside a
