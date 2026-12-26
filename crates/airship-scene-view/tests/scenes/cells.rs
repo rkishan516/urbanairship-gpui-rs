@@ -589,6 +589,31 @@ fn a_border_takes_whole_pixels_of_the_screen(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_part_of_the_height_of_its_own_content_is_as_high_as_that(cx: &mut TestAppContext) {
+    let go = merged(
+        button("go", json!({})),
+        json!({ "label": label("Some words") }),
+    );
+    let mut high = |height: &str| {
+        let part = sized(json!("30%"), json!(height), go.clone());
+        let view = cell(json!(40), json!("auto"), stack(vec![centered(part)]));
+        let button = Scene::settled(cx, layout(&view)).at("go");
+        [button.top(), button.size.height]
+    };
+    assert_eq!(high("30%"), high("auto"));
+}
+
+#[gpui::test]
+fn words_with_a_part_of_the_height_do_not_make_a_container_higher(cx: &mut TestAppContext) {
+    let part = colored(label("Some words that need more than one line"), "#FF0000");
+    let part = centered(sized(json!("50%"), json!("50%"), part));
+    let other = at_start(sized(json!(100), json!(20), empty("#0000FF")));
+    let view = stack(vec![other, part]);
+    let [red, _] = seen(cx, cell(json!("auto"), json!("auto"), view));
+    assert_eq!([red[0][1], red[0][3]], [5., 10.]);
+}
+
+#[gpui::test]
 fn content_counts_in_whole_pixels_for_a_bar(cx: &mut TestAppContext) {
     for (high, content, has_bar) in [
         (40., 40.4, false),

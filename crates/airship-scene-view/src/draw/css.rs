@@ -108,6 +108,8 @@ pub struct Layout {
     pub is_in_line: bool,
     /// Whether what does not fit is cut, so that the box can be smaller than its content.
     pub is_cut: bool,
+    /// Whether the content does not say how high the box around becomes.
+    pub is_unheard: bool,
     /// How wide the content is for each pixel of its height, when that is known.
     pub width_of_height: Option<f32>,
     /// The room that a bar at the side takes when the content is too high.
@@ -139,6 +141,7 @@ impl Default for Layout {
             justify_self: Align::Stretch,
             is_in_line: false,
             is_cut: false,
+            is_unheard: false,
             width_of_height: None,
             bar_beside: 0.,
             bar_below: 0.,
@@ -695,9 +698,10 @@ impl<'a> Solver<'a> {
         };
         let mut flow = match layout.kind {
             Kind::Leaf => {
-                let height = inside
-                    .height
-                    .unwrap_or_else(|| self.measure.height(id, inside.width));
+                let height = inside.height.unwrap_or_else(|| match layout.is_unheard {
+                    true => 0.,
+                    false => self.measure.height(id, inside.width),
+                });
                 Flow {
                     height,
                     children: Vec::new(),

@@ -58,6 +58,8 @@ pub struct Told {
     pub is_in_block: bool,
     /// Whether it is a part of a row of automatic width that has items of other widths too.
     pub is_scripted_part: bool,
+    /// Whether it is an item of a container, however many buttons are between them.
+    pub is_container_item: bool,
 }
 
 impl Told {
@@ -76,6 +78,7 @@ impl Told {
             is_in_linear: false,
             is_in_block: false,
             is_scripted_part: false,
+            is_container_item: false,
         }
     }
 }
@@ -842,6 +845,9 @@ impl<'a> Builder<'a> {
             height: FULL,
             min_width: ZERO,
             padding: self.edges(view),
+            is_unheard: is_label
+                && told.is_container_item
+                && matches!(told.height, Dimension::Percent(part) if part != 100.),
             ..Layout::default()
         };
         if is_picture(view) && told.height == Dimension::Auto {
@@ -900,6 +906,7 @@ impl<'a> Builder<'a> {
                 is_scroll_content: true,
                 is_linear_item: false,
                 is_scripted_part: false,
+                is_container_item: false,
                 ..told
             };
             let id = self.view(&scroll.view, inside);
@@ -951,6 +958,7 @@ impl<'a> Builder<'a> {
                     is_scroll_content: true,
                     is_linear_item: false,
                     is_scripted_part: false,
+                    is_container_item: false,
                     ..told
                 };
                 self.view(&scroll.view, inside)
@@ -1024,6 +1032,7 @@ impl<'a> Builder<'a> {
                 is_in_linear: true,
                 is_in_block: false,
                 is_scripted_part: false,
+                is_container_item: false,
             };
             let content = self.view(&item.view, inside);
             boxes.push(self.add(layout, vec![content]));
@@ -1057,13 +1066,27 @@ impl<'a> Builder<'a> {
                 view: &item.view,
             })
             .collect();
-        // Nothing says how wide a container is whose items are all parts of it.
-        let has_width = items.iter().any(|item| match item.size.width {
-            Dimension::Percent(part) => part == 100.,
-            _ => !self.is_of_parts(&item.size, item.view, Direction::Horizontal),
-        });
+        // Nothing says how wide or high a container is whose items are all parts of it.
+        let is_long = |axis| {
+            items.iter().any(|item| match side(&item.size, axis) {
+                Dimension::Percent(part) => part == 100.,
+                _ => !self.is_of_parts(&item.size, item.view, axis),
+            })
+        };
+        let has_width = is_long(Direction::Horizontal);
+        let has_height = told.height != Dimension::Auto || is_long(Direction::Vertical);
         let first_grid = self.grids.len();
-        let cells = items.iter().map(|item| self.cell(*item, told, has_width));
+        let around = Told {
+            is_container_item: true,
+            ..told
+        };
+        let cells = items.iter().map(|item| {
+            let mut item = *item;
+            if is_part(item.size.height) && !has_height {
+                item.size.height = Dimension::Auto;
+            }
+            self.cell(item, around, has_width)
+        });
         let cells = cells.collect();
         let layout = Layout {
             padding: self.edges(view),
@@ -1151,6 +1174,7 @@ impl<'a> Builder<'a> {
             is_in_linear: around.is_in_linear,
             is_in_block: false,
             is_scripted_part: false,
+            is_container_item: around.is_container_item,
         };
         let content = self.view(item.view, told);
         self.add(layout, vec![content])
@@ -1465,6 +1489,7 @@ impl<'a> Builder<'a> {
             is_in_linear: true,
             is_in_block: around.is_block,
             is_scripted_part: around.is_scripted && is_part(width),
+            is_container_item: false,
         };
         let content = self.view(&item.view, told);
         self.add(layout, vec![content])
@@ -1492,6 +1517,7 @@ impl<'a> Builder<'a> {
             is_scroll_content: false,
             is_linear_item: false,
             is_scripted_part: false,
+            is_container_item: false,
             ..told
         };
         let grids = std::mem::take(&mut self.grids);
