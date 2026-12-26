@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{App, FocusHandle, Global, Window, WindowId};
+use gpui::{App, FocusHandle, Global, WeakFocusHandle, Window, WindowId};
 
 #[derive(Default)]
 struct Records(HashMap<WindowId, Record>);
@@ -24,6 +24,14 @@ struct Record {
     /// What had the focus in that scene when the window was left. A button that is not drawn any
     /// more would drop its handle, which looks as if the app had taken the focus away.
     held: Option<FocusHandle>,
+    stranded: Option<Stranded>,
+}
+
+/// The view that had the focus went out of a scene that still shows, and nothing has had the focus
+/// since.
+struct Stranded {
+    root: FocusHandle,
+    view: WeakFocusHandle,
 }
 
 struct Scene {
@@ -210,6 +218,38 @@ pub(super) fn has_lost(root: &FocusHandle, window: &Window, cx: &App) -> bool {
     !root.is_rendered(window)
         && record.is_some_and(|it| it.last.as_ref() == Some(root))
         && focus.is_some_and(|it| !it.is_rendered(window))
+}
+
+/// The focus has left the scene with this `root`, which had it on `view`. If that is not drawn any
+/// more and nothing else has the focus, it is still for the scene to give back.
+pub(super) fn strand(root: &FocusHandle, view: WeakFocusHandle, window: &Window, cx: &mut App) {
+    let is_drawn = (view.upgrade()).is_some_and(|it| it.is_rendered(window));
+    if !is_drawn && is_nowhere_since(&view, window, cx) {
+        let root = root.clone();
+        with_record(window, cx, |record, _| {
+            record.stranded = Some(Stranded { root, view });
+        });
+    }
+}
+
+/// The focus is lost once more, so it was somewhere since the scene with this `root` stranded.
+pub(super) fn forget_stranded(root: &FocusHandle, window: &Window, cx: &mut App) {
+    with_record(window, cx, |record, _| {
+        record.stranded.take_if(|it| it.root == *root);
+    });
+}
+
+/// Whether the focus of the scene with this `root` went with its view, and is nowhere since.
+pub(super) fn is_stranded(root: &FocusHandle, window: &Window, cx: &App) -> bool {
+    let window_id = window.window_handle().window_id();
+    let records = cx.try_global::<Records>();
+    let stranded = records.and_then(|it| it.0.get(&window_id)?.stranded.as_ref());
+    stranded.is_some_and(|it| it.root == *root && is_nowhere_since(&it.view, window, cx))
+}
+
+/// A focus that is not drawn and not on `view` is on something new in the app.
+fn is_nowhere_since(view: &WeakFocusHandle, window: &Window, cx: &App) -> bool {
+    (window.focused(cx)).is_none_or(|it| *view == it && !it.is_rendered(window))
 }
 
 /// The scene closes. Whoever had the focus before gets it from the next [`restore`].
