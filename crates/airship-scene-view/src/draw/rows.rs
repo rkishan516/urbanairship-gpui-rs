@@ -2,7 +2,7 @@
 
 use airship_layout::model::GridSpacing;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
     InspectorElementId, LayoutId, Pixels, Point, Style, Window, point, px, relative, size,
 };
 
@@ -186,9 +186,20 @@ fn together(rows: &[Measured]) -> f32 {
     rows.iter().map(|row| row.height).sum()
 }
 
+/// What shows of a cell at `bounds`: a shadow or a switch goes no further than its edge. Like a
+/// browser it cuts between two pixels.
+fn mask_of(bounds: Bounds<Pixels>, scale: f32) -> ContentMask<Pixels> {
+    let round = |at: Point<Pixels>| at.map(|it| px((f32::from(it) * scale).round() / scale));
+    let bounds = Bounds::from_corners(round(bounds.origin), round(bounds.bottom_right()));
+    // GPUI rounds a mask outwards, also the last digits of a whole pixel.
+    let bounds = bounds.inset(px(0.01));
+    ContentMask { bounds }
+}
+
 impl Element for Rows {
     type RequestLayoutState = Vec<Measured>;
-    type PrepaintState = ();
+    /// What shows of each cell, from the first one of the first row.
+    type PrepaintState = Vec<ContentMask<Pixels>>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -228,7 +239,9 @@ impl Element for Rows {
         measured: &mut Vec<Measured>,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Vec<ContentMask<Pixels>> {
+        let scale = window.scale_factor();
+        let mut masks = Vec::new();
         let left = (f32::from(bounds.size.width) - self.width) * self.position.x;
         let room = f32::from(bounds.size.height) - together(measured);
         let spaces = self.spaces(room);
@@ -237,11 +250,17 @@ impl Element for Rows {
             top += space;
             for (cell, height) in row.cells.iter_mut().zip(&measured.cells) {
                 let down = top + (measured.height - height) * cell.down;
-                let origin = bounds.origin + point(px(left + cell.left), px(down));
-                cell.content.prepaint_at(origin, window, cx);
+                let at = |down: f32| bounds.origin + point(px(left + cell.left), px(down));
+                let room = size(px(cell.width), px(measured.height));
+                let mask = mask_of(Bounds::new(at(top), room), scale);
+                window.with_content_mask(Some(mask), |window| {
+                    cell.content.prepaint_at(at(down), window, cx);
+                });
+                masks.push(mask);
             }
             top += measured.height;
         }
+        masks
     }
 
     fn paint(
@@ -250,14 +269,15 @@ impl Element for Rows {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut Vec<Measured>,
-        (): &mut (),
+        masks: &mut Vec<ContentMask<Pixels>>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        for row in &mut self.rows {
-            for cell in &mut row.cells {
+        let cells = self.rows.iter_mut().flat_map(|row| &mut row.cells);
+        for (cell, mask) in cells.zip(masks) {
+            window.with_content_mask(Some(*mask), |window| {
                 cell.content.paint(window, cx);
-            }
+            });
         }
     }
 }
