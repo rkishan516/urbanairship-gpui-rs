@@ -971,3 +971,26 @@ fn letters_have_a_largest_size(cx: &mut TestAppContext) {
     let height = scene.at("Hi").size.height;
     assert!(height > px(400.) && height < px(3000.), "{height:?}");
 }
+
+/// A button in a corner, with a label that shows only when a key is set that nothing sets.
+fn with_hidden_label(width: Value, height: Value) -> airship_layout::model::AirshipLayout {
+    let hidden = visible_when(label("Hidden"), "never", json!(true));
+    let it = json!({ "type": "label_button", "identifier": "it", "label": hidden });
+    full(with_state(list("vertical", vec![sized(width, height, it)])))
+}
+
+/// The room around the label stays in the Web SDK, where the button is a box of 24 by 24 points.
+#[gpui::test]
+fn a_button_keeps_the_room_around_a_label_that_is_hidden(cx: &mut TestAppContext) {
+    let auto = || json!("auto");
+    for (width, height, expected) in [
+        (auto(), auto(), (24., 24.)),
+        (json!(200), auto(), (200., 24.)),
+        (auto(), json!(60), (24., 60.)),
+        (json!(200), json!(60), (200., 60.)),
+    ] {
+        let mut scene = Scene::settled(cx, with_hidden_label(width, height));
+        let expected = size(px(expected.0), px(expected.1));
+        assert_eq!(scene.at("it").size, expected);
+    }
+}

@@ -126,6 +126,7 @@ impl SceneView {
             return;
         };
         if !self.state.is_visible(view.id) {
+            frame.layout = padded(frame.layout.clone());
             return;
         }
         let content = self.state.label(view.id, label);
