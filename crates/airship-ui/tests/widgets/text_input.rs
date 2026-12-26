@@ -1068,6 +1068,30 @@ fn a_frame_costs_the_same_with_all_of_a_long_text_selected(cx: &mut TestAppConte
     }
 }
 
+/// Each row used to look for its letters in all of the line.
+#[gpui::test]
+fn a_letter_typed_into_a_wrapped_line_costs_as_much_as_the_line_is_long(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, true);
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.h(px(60.)).text_center(), cx);
+    });
+    let mut letter = |len: usize| {
+        let words = "quiet boats and lanterns ";
+        input.update(cx, |input, cx| {
+            input.set_text(&words.repeat(len / words.len()), cx);
+        });
+        let typed = (0..8).map(|_| {
+            let start = Instant::now();
+            cx.simulate_input("x");
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            start.elapsed()
+        });
+        typed.min().expect("8 letters")
+    };
+    let (short, long) = (letter(5_000), letter(40_000));
+    assert!(long < short * 16, "{short:?}, then {long:?}");
+}
+
 #[gpui::test]
 fn the_line_under_a_text_stays_under_its_letters(cx: &mut TestAppContext) {
     let (_, input, cx) = form(cx, true);

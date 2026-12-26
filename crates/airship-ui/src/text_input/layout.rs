@@ -323,7 +323,8 @@ impl TextLayout {
                 // A tab and the blanks in front of it are in the direction of the paragraph.
                 info.reordered_levels(&info.paragraphs[0], 0..line.text.len())
             });
-            if wrap_width.is_some() || shape.letter_spacing != px(0.) || line.text.contains('\t') {
+            let is_too_wide = wrap_width.is_some_and(|it| line.unwrapped_layout.width > it);
+            if is_too_wide || shape.letter_spacing != px(0.) || line.text.contains('\t') {
                 let wrap_width = wrap_width.filter(|_| levels.is_none());
                 space(&mut line, shape, wrap_width);
             }
@@ -702,13 +703,18 @@ impl TextLayout {
 }
 
 fn glyphs_of<'a>(line: &'a Line, row: &'a Row) -> impl Iterator<Item = &'a ShapedGlyph> {
+    let (first, last) = (row.glyphs.start, row.glyphs.end);
     let runs = line.part.unwrapped_layout.runs.iter().enumerate();
-    let glyphs = runs.flat_map(|(ix, run)| {
-        let glyphs = run.glyphs.iter().enumerate();
-        glyphs.map(move |(at, glyph)| ((ix, at), glyph))
-    });
-    let is_in_row = |(at, _): &(_, _)| (row.glyphs.start..row.glyphs.end).contains(at);
-    glyphs.filter(is_in_row).map(|(_, glyph)| glyph)
+    let runs = runs.take(last.0 + 1).skip(first.0);
+    runs.flat_map(move |(ix, run)| {
+        let from = if ix == first.0 { first.1 } else { 0 };
+        let to = if ix == last.0 {
+            last.1
+        } else {
+            run.glyphs.len()
+        };
+        &run.glyphs[from..to]
+    })
 }
 
 /// The glyphs of a line in the order of the text, each with the width of the text up to its end.
@@ -752,11 +758,10 @@ fn space(line: &mut WrappedLine, shape: &TextShape, wrap_width: Option<Pixels>) 
         let widened = with_tabs(&layout, &line.text, &starts, shape.tab(), false);
         layout = Arc::new(widened);
     }
-    let boundaries = starts.iter().filter_map(|at| glyph_at(&layout, *at));
-    let boundaries = boundaries.collect();
+    let boundaries = first_glyphs(&layout, &starts);
     **line = Arc::new(WrappedLineLayout {
         unwrapped_layout: layout,
-        wrap_boundaries: boundaries,
+        wrap_boundaries: boundaries.into_iter().collect(),
         wrap_width,
     });
 }
@@ -837,13 +842,18 @@ fn with_tabs(
     }
 }
 
-/// The first glyph of the text from `at` on.
-fn glyph_at(layout: &LineLayout, at: usize) -> Option<WrapBoundary> {
-    let mut runs = layout.runs.iter().enumerate();
-    runs.find_map(|(run_ix, run)| {
-        let glyph_ix = run.glyphs.iter().position(|glyph| glyph.index >= at)?;
-        Some(WrapBoundary { run_ix, glyph_ix })
-    })
+/// The first glyph of each row of a line from left to right.
+fn first_glyphs(layout: &LineLayout, starts: &[usize]) -> Vec<WrapBoundary> {
+    let mut starts = starts.iter().peekable();
+    let mut boundaries = Vec::with_capacity(starts.len());
+    for (run_ix, run) in layout.runs.iter().enumerate() {
+        for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+            while starts.next_if(|at| **at <= glyph.index).is_some() {
+                boundaries.push(WrapBoundary { run_ix, glyph_ix });
+            }
+        }
+    }
+    boundaries
 }
 
 /// How far along a row the text up to an offset reaches.
