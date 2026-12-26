@@ -6,6 +6,9 @@ use super::field::Field;
 use super::{Life, SceneState};
 use crate::model::Presentation;
 
+/// What the Web SDK takes when the layout does not say.
+const DEFAULT_EXIT: Duration = Duration::from_millis(300);
+
 /// A delay that the server sent. One that is too long to count never ends.
 pub(super) fn seconds(value: f64) -> Duration {
     Duration::try_from_secs_f64(value.max(0.)).unwrap_or(Duration::MAX)
@@ -48,14 +51,14 @@ impl SceneState {
         Some(since.saturating_add(seconds(banner.duration_seconds?)))
     }
 
-    /// How long the scene takes to go off the screen, if its layout says so.
-    pub(super) fn stated_exit(&self) -> Option<Duration> {
+    /// How long the scene takes to go off the screen on the web.
+    pub(super) fn exit_duration(&self) -> Duration {
         let transition = match &self.layout.presentation {
             Presentation::Modal(it) => it.placements.resolve(&self.environment).transition,
             Presentation::Banner(it) => it.placements.resolve(&self.environment).transition,
-            Presentation::Embedded(_) => return None,
+            Presentation::Embedded(_) => return Duration::ZERO,
         };
-        let exit = transition?.exit?.duration_milliseconds?;
-        Some(Duration::from_millis(exit))
+        let stated = transition.and_then(|it| it.exit?.duration_milliseconds);
+        stated.map_or(DEFAULT_EXIT, Duration::from_millis)
     }
 }

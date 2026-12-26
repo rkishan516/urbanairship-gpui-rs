@@ -380,8 +380,9 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   a new page, an edit in another form, or a value of the state that changes or expires. What leads to
   nothing does not count, such as another press of the same button, and neither do Escape, a press
   outside and a view that only dismisses. So a button that closes the scene within the second holds
-  the answers back, unless the exit takes longer than the second. A verdict that would come just when
-  the exit ends (`transition.out.duration_milliseconds`) does not come.
+  the answers back, unless the exit takes longer than the second. A verdict that would come when
+  the exit ends or later does not come. The exit takes `transition.out.duration_milliseconds`, or 300 ms
+  if the layout does not say, and an `embedded` scene has none.
 - What the clock of a page does holds up an `on_demand` form, as on web: beside a story that turns more
   often than once a second it gets no verdict. It never holds up an `immediate` form, whose verdict
   comes within the usual second and changes with its answers. Web 2.25.2 calls an `immediate` form beside

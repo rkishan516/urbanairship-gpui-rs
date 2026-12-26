@@ -123,8 +123,8 @@ enum Life {
     Leaving {
         resolution: Resolution,
         cause: Cause,
-        /// The end of the exit, if the layout says how long that takes.
-        until: Option<Duration>,
+        /// The end of the exit on the web. The host can say so a little later.
+        until: Duration,
     },
     Over,
 }
@@ -486,9 +486,7 @@ impl SceneState {
             self.life = Life::Leaving {
                 resolution,
                 cause: self.cause,
-                until: self
-                    .stated_exit()
-                    .map(|exit| self.clock.saturating_add(exit)),
+                until: self.clock.saturating_add(self.exit_duration()),
             };
             self.effects.push(SceneEffect::Dismiss { cancel });
         }

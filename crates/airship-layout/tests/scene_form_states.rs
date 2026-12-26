@@ -9,6 +9,7 @@ use airship_layout::model::AttributeValue;
 use airship_layout::report::Resolution;
 use airship_layout::scene::{FieldStatus, FormStatus, InputVerdict, SceneEffect, SceneEvent};
 use serde_json::{Value, json};
+use std::time::Duration;
 use support::form::{
     MODES, answers, check, checkbox, form, form_result, form_status, radio, ran, save, score, sms,
     submit, text, toggle, tour, traced, with,
@@ -520,10 +521,12 @@ fn a_button_that_closes_the_scene_holds_the_answers_back() {
         ),
     ] {
         let bye = button("bye", json!({ "button_click": ["dismiss"] }));
-        let mut stage = Stage::new(form(
-            "on_demand",
-            vec![text("name", "text", false), save(), bye],
-        ));
+        let views = vec![text("name", "text", false), save(), bye];
+        let fade = json!({ "type": "fade", "duration_milliseconds": exit * 1000.0 });
+        let out = json!({ "out": fade });
+        let mut stage = Stage::with_transition(out, form("on_demand", views));
+        stage.send(SceneEvent::Displayed);
+        stage.take();
         stage.lingers = true;
         stage.tap("save");
         stage.wait(0.7);
@@ -565,6 +568,40 @@ fn answers_that_are_due_when_the_exit_is_over_stay_here() {
             .take_report_types()
             .contains(&"in_app_form_result".into());
         assert_eq!(has_told, is_told, "{exit} ms, {late} s late");
+    }
+}
+
+/// An exit without a stated duration takes 300 ms, as on Web SDK 2.25.2. An
+/// embedded scene has none.
+#[test]
+fn answers_stay_here_too_when_the_layout_does_not_say_how_long_the_exit_takes() {
+    let out = |exit: Value| json!({ "out": exit });
+    let fade = |duration: u32| json!({ "type": "fade", "duration_milliseconds": duration });
+    for (kind, transition, is_told) in [
+        ("modal", json!(null), false),
+        ("modal", out(json!({ "type": "fade" })), false),
+        ("modal", out(fade(1500)), true),
+        ("banner", json!(null), false),
+        ("banner", out(fade(1500)), true),
+        ("embedded", json!(null), false),
+        ("embedded", out(fade(1500)), false),
+    ] {
+        let bye = button("bye", json!({ "button_click": ["dismiss"] }));
+        let views = vec![text("name", "text", false), save(), bye];
+        let mut stage = Stage::presented(kind, transition.clone(), form("on_demand", views));
+        stage.send(SceneEvent::Displayed);
+        stage.lingers = true;
+        stage.tap("save");
+        stage.wait(0.4);
+        stage.tap("bye");
+        stage.take();
+        // The clock of a host that was held up comes only now.
+        stage.send(SceneEvent::Tick(Duration::from_millis(1200)));
+        stage.send(SceneEvent::Gone);
+        let has_told = stage
+            .take_report_types()
+            .contains(&"in_app_form_result".into());
+        assert_eq!(has_told, is_told, "{kind} {transition}");
     }
 }
 

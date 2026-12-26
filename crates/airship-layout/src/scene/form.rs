@@ -407,9 +407,7 @@ impl SceneState {
             }
         };
         let is_in_time = match self.life {
-            Life::Leaving {
-                until: Some(until), ..
-            } => at < until,
+            Life::Leaving { until, .. } => at < until,
             _ => true,
         };
         is_in_time.then_some(at)
