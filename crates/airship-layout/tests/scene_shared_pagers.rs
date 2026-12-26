@@ -465,6 +465,75 @@ fn a_pause_ends_when_one_of_them_comes_back() {
     }
 }
 
+fn commands(identifier: &str, letter: &str, count: usize, buttons: &[&[&str]]) -> Value {
+    let mut tour = tour(identifier, letter, pages(letter, count));
+    let button = |it: &&[&str]| button(&it.join("+"), json!({ "button_click": it }));
+    let buttons = buttons.iter().map(button);
+    tour["view"] = column([tour["view"].clone()].into_iter().chain(buttons).collect());
+    tour
+}
+
+#[test]
+fn a_pause_ends_with_a_turn_to_another_page() {
+    let buttons: [&[&str]; 6] = [
+        &["pager_pause"],
+        &["pager_next"],
+        &["pager_previous"],
+        &["pager_next", "pager_pause"],
+        &["pager_pause", "pager_next"],
+        &["pager_next", "pager_previous"],
+    ];
+    let start = [
+        (0, "pager_next", false),
+        (0, "pager_next+pager_pause", false),
+        (0, "pager_pause+pager_next", false),
+        (0, "pager_next+pager_previous", true),
+        (0, "pager_previous", true),
+        (1, "pager_previous", false),
+        (2, "pager_next", true),
+    ];
+    for (page, taps, is_paused) in start {
+        let mut stage = opened(commands("one", "A", 3, &buttons));
+        for _ in 0..page {
+            stage.tap("pager_next");
+        }
+        stage.tap("pager_pause");
+        stage.wait(4.0);
+        assert!(position(&stage, "A").is_paused);
+        stage.tap(taps);
+        let after = position(&stage, "A").is_paused;
+        assert_eq!(after, is_paused, "{taps} on page {page}");
+    }
+}
+
+#[test]
+fn a_pause_ends_when_the_page_around_the_pager_is_left() {
+    let inner = || commands("inner", "B", 2, &[&["pager_pause"], &["pager_next"]]);
+    let shown = |stage: &mut Stage| position(stage, "B").is_paused;
+    for page in 0..2 {
+        let mut outer = pages("A", 3);
+        outer[0]["view"] = inner();
+        let mut stage = opened(tour("outer", "A", outer));
+        for _ in 0..page {
+            stage.tap("pager_next");
+        }
+        stage.tap("pager_pause");
+        stage.wait(4.0);
+        assert!(shown(&mut stage));
+        stage.tap("next A");
+        stage.tap("back A");
+        assert!(!shown(&mut stage), "on page {page}");
+    }
+
+    // A pager beside it that turns does not matter.
+    let beside = tour("outer", "A", pages("A", 3));
+    let mut stage = opened(column(vec![beside, inner()]));
+    stage.tap("pager_pause");
+    stage.tap("next A");
+    stage.tap("back A");
+    assert!(shown(&mut stage));
+}
+
 #[test]
 fn pages_are_viewed_in_the_order_of_the_layout_whatever_their_pagers_share() {
     let parts = [("one", "A"), ("two", "B"), ("one", "C")];
@@ -477,8 +546,18 @@ fn pages_are_viewed_in_the_order_of_the_layout_whatever_their_pagers_share() {
 #[test]
 fn views_of_one_moment_name_each_other_when_the_turn_comes_to_the_end_or_leaves_it() {
     // Each step with the pages before a view, and how many of them came along with it.
-    let forth_and_back = [("next", 2, 0), ("next", 4, 1), ("back", 6, 1), ("back", 8, 0)];
-    let last_two = [("next", 2, 1), ("back", 4, 1), ("next", 6, 1), ("back", 8, 1)];
+    let forth_and_back = [
+        ("next", 2, 0),
+        ("next", 4, 1),
+        ("back", 6, 1),
+        ("back", 8, 0),
+    ];
+    let last_two = [
+        ("next", 2, 1),
+        ("back", 4, 1),
+        ("next", 6, 1),
+        ("back", 8, 1),
+    ];
     for (count, steps) in [(3, forth_and_back), (2, last_two)] {
         let mut stage = opened(two_tours(count, count));
         for round in 0..2 {
@@ -496,7 +575,10 @@ fn views_of_one_moment_name_each_other_when_the_turn_comes_to_the_end_or_leaves_
                 } else {
                     [before, before + 1]
                 };
-                assert_eq!(counts, expected, "{count} pages, round {round}, step {step}");
+                assert_eq!(
+                    counts, expected,
+                    "{count} pages, round {round}, step {step}"
+                );
             }
         }
     }

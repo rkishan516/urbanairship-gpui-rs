@@ -515,7 +515,10 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
   `automated_actions`, each time it is shown.
 - `$pagers.current.paused` tells of one pager to all views, also to those inside another one: the one
   that was switched on first, an outer one before one inside it. It stays the first when it is switched
-  off. A pause ends when the pager, or another one of its identifier, is switched on again.
+  off.
+- A pause ends when the pager, or another one of its identifier, is switched on again, when a turn comes
+  to another page, and when the page around the pager is left. One button that turns and pauses leaves no
+  pause, in either order, and a turn that leads back to the same page ends none.
 - Pagers of one identifier with `branching` walk one path here. Web 2.25.2 counts their pages on across
   both, and "previous" can then do nothing.
 - Pagers of one identifier can differ in length. If the longer one was at a page that the shorter one

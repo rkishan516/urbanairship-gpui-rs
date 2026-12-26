@@ -627,9 +627,13 @@ impl SceneState {
     fn end_turn(&mut self, index: usize) -> TurnEnd {
         let mut has_met_end = false;
         if self.pager_states[index].turn.is_some() {
-            // A change of the state can switch the pager off.
-            let is_change = |it: &Outcome| matches!(it, Outcome::StateAction { .. });
-            if self.has_ahead(index, |it| is_step(it) || is_change(it)) {
+            // A change of the state can switch the pager off, and a pause of the same moment ends
+            // with the turn.
+            let is_awaited = |it: &Outcome| {
+                let is_change = matches!(it, Outcome::StateAction { .. });
+                is_step(it) || is_change || matches!(it, Outcome::PagerPlayback { .. })
+            };
+            if self.has_ahead(index, is_awaited) {
                 return TurnEnd::Waits;
             }
             // Actions of one moment are all reported from the page that ran them.
@@ -647,9 +651,11 @@ impl SceneState {
                     let was_at_end = turn.position + 1 == state.path.len();
                     state.has_changed_end = was_at_end != state.is_at_end();
                     state.end_visit(self.clock);
+                    state.is_paused = false;
                     for pager in self.pagers.iter_mut().filter(|it| it.state == index) {
                         pager.is_page_announced = false;
                     }
+                    self.resume_inside(index);
                 } else if let Some(pager) = announced {
                     let pager = &self.pagers[*pager];
                     let completion = state.complete_at_end(pager, has_met_end);
@@ -662,6 +668,18 @@ impl SceneState {
             }
         }
         TurnEnd::Arrived { has_met_end }
+    }
+
+    /// Ends the pauses of the pagers on the pages of this one.
+    fn resume_inside(&mut self, outer: usize) {
+        for pager in &self.pagers {
+            let around = |it: &usize| self.pagers[*it].outer.pager;
+            if std::iter::successors(pager.outer.pager, around)
+                .any(|it| self.pagers[it].state == outer)
+            {
+                self.pager_states[pager.state].is_paused = false;
+            }
+        }
     }
 
     /// Announces the page of a pager if it is new on screen.
