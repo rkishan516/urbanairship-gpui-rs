@@ -365,7 +365,10 @@ impl Script {
                 );
             }
             Self::Least { column, items, gap } => {
-                let room = places[*column].height - tree.layout(*column).padding.down();
+                // The Web SDK asks for the height in whole pixels, and lets what is not stated go
+                // one over it.
+                let edges = tree.layout(*column).padding.down();
+                let room = places[*column].height.round() - edges;
                 let mut kept = gap * items.len().saturating_sub(1) as f32;
                 let mut has_auto = false;
                 let mut leasts = Vec::new();
@@ -375,7 +378,11 @@ impl Script {
                     has_auto |= item.is_auto && least.is_some();
                     leasts.push(least);
                 }
-                let is_full = kept > room + 0.01 || ((kept - room).abs() <= 0.01 && !has_auto);
+                let is_full = if has_auto {
+                    kept > room + 1.01
+                } else {
+                    kept > room - 0.01
+                };
                 for (item, least) in items.iter().zip(leasts).filter(|(it, _)| it.is_auto) {
                     let least = match least {
                         Some(least) => Length::Points(least),

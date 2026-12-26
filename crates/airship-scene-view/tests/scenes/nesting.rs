@@ -78,7 +78,10 @@ fn a_row_of_automatic_width_ends_after_its_words(cx: &mut TestAppContext) {
 /// The browser takes the room for a scroll bar only from what is as wide as the scroll area.
 #[gpui::test]
 fn a_scroll_area_of_automatic_size_is_as_wide_as_its_words(cx: &mut TestAppContext) {
-    let words = filled("#0000FF", label("Some words"));
+    let words = button(
+        "words",
+        json!({ "label": label("Ok"), "background_color": hex("#0000FF") }),
+    );
     let column = list(
         "vertical",
         vec![block(json!("100%"), json!(20), "#FF0000"), auto(words)],
@@ -86,8 +89,8 @@ fn a_scroll_area_of_automatic_size_is_as_wide_as_its_words(cx: &mut TestAppConte
     let row = list("horizontal", vec![auto(column)]);
     let area = json!({ "type": "scroll_layout", "direction": "vertical", "view": row });
     let [red, blue] = seen(cx, auto(area));
-    assert_near(&red, &[[0., 0., 84., 20.]]);
-    assert_near(&blue, &[[0., 20., 84., 17.]]);
+    assert_near(&red, &[[0., 0., 41., 20.]]);
+    assert_near(&blue, &[[0., 20., 41., 41.]]);
 }
 
 /// 45, 45 and 79 share the 79 that the margins leave of 90, each by its own size.
@@ -122,23 +125,31 @@ fn parts_of_a_row_in_a_row_give_way_by_their_sizes(cx: &mut TestAppContext) {
     assert_eq!(columns(&blue), [[223., 21.]]);
 }
 
-/// Two boxes of 33.3 fill a column of 66.6, whatever their sum is in binary.
+/// Two boxes of 33.3 do not fill a column of 66.6, which counts as 67, and two of 11.1 do fill one
+/// of 22.2, which counts as 22. Only a full column shows its text. With a button in the sum it is
+/// full from more than one pixel over, so 57.3 fill 56.4, and 60.9 do not fill 60.
 #[gpui::test]
-fn a_full_column_has_no_room_for_a_text(cx: &mut TestAppContext) {
-    let column = list(
-        "vertical",
-        vec![
-            block(json!("100%"), json!(33.3), "#FF0000"),
-            block(json!("100%"), json!(33.3), "#FF0000"),
-            sized(
-                json!("100%"),
-                json!("auto"),
-                filled("#0000FF", label("Some words")),
-            ),
-        ],
-    );
-    let [_, blue] = seen(cx, sized(json!("100%"), json!(66.6), column));
-    assert_eq!(blue, [[0.; 4]; 0]);
+fn a_column_is_full_by_its_height_in_whole_pixels(cx: &mut TestAppContext) {
+    let button = auto(button("words", json!({ "label": label("Ok") })));
+    let mut start_of_boxes = |first: Option<&Value>, height: f64, room: f64| {
+        let block = block(json!("100%"), json!(height), "#FF0000");
+        let words = sized(json!("100%"), json!("auto"), label("Some words"));
+        let items = vec![words, first.unwrap_or(&block).clone(), block];
+        let [red, _] = seen(
+            cx,
+            sized(json!("100%"), json!(room), list("vertical", items)),
+        );
+        red[0][1]
+    };
+    assert_eq!(start_of_boxes(None, 33.3, 66.6), 0.);
+    assert_eq!(start_of_boxes(None, 33.4, 66.6), 0.);
+    assert_eq!(start_of_boxes(None, 33.5, 66.6), 17.);
+    assert_eq!(start_of_boxes(None, 11.1, 22.2), 17.);
+    assert_eq!(start_of_boxes(Some(&button), 33.9, 57.4), 24.);
+    assert_eq!(start_of_boxes(Some(&button), 33., 56.4), 24.);
+    assert_eq!(start_of_boxes(Some(&button), 33.3, 56.4), 41.);
+    assert_eq!(start_of_boxes(Some(&button), 34.4, 57.4), 41.);
+    assert_eq!(start_of_boxes(Some(&button), 36.9, 60.), 24.);
 }
 
 /// The Web SDK keeps words in one row where the height in points has no room for two, here of

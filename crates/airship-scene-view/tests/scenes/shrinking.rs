@@ -463,7 +463,8 @@ fn a_text_gives_way_to_a_button_that_just_fits(cx: &mut TestAppContext) {
     for (what, items, expected) in [
         ("fixed heights", vec![fixed(24), fixed(36)], 16.8),
         ("a button", vec![go(), fixed(36)], 0.),
-        ("a button that does not fit", vec![go(), fixed(37)], 16.8),
+        ("a button one pixel over", vec![go(), fixed(37)], 0.),
+        ("a button that does not fit", vec![go(), fixed(38)], 16.8),
         ("a column", vec![around(), fixed(36)], 0.),
     ] {
         let text = sized(json!("100%"), json!("auto"), label("One"));
