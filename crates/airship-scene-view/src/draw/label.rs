@@ -218,18 +218,24 @@ impl SceneView {
         if content.appearance.line_height_multiplier.is_some() && raised > 0. {
             words = words.raised(style::points(raised));
         }
-        // Rows lower than their letters cut them, at the box of the rows together.
-        let cuts = raised < 0.;
+        let is_alone = content.icon_start.is_none() && content.icon_end.is_none();
+        // The box of the rows together cuts letters that are wider or higher than it.
+        let is_low = raised < 0.;
         let clipped = |area: Div| {
             let mut area = area.min_w_0();
             area.style()
                 .refine(&style::clip(StyleRefinement::default()));
             area
         };
-        let words = match (hugs(slot.height), cuts) {
-            (true, false) => words.into_any_element(),
-            (true, true) => clipped(div()).child(words).into_any_element(),
+        let words = match (hugs(slot.height), is_low) {
+            (true, _) => clipped(div()).child(words).into_any_element(),
             (false, false) => clipped(div().h_full())
+                // An ellipsis can stand beside a line that is not the last one, up to the end of
+                // the room.
+                .when(
+                    text.contains('\n') && is_alone && !hugs(slot.width),
+                    |area| area.w_full(),
+                )
                 .child(words.fill_height())
                 .into_any_element(),
             (false, true) => {
