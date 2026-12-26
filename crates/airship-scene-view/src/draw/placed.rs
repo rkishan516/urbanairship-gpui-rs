@@ -21,6 +21,7 @@ use gpui::{
     Point, Position, Size, Style, WeakEntity, Window, point, px, relative, size,
 };
 
+use super::choice::line_of_page;
 use super::css::{Measure, Place, Sides, Wish};
 use super::rows::mask_of;
 use super::web_tree::{Leaf, Told, Ways, WebTree};
@@ -158,6 +159,16 @@ fn request_measured(content: LayoutId, window: &mut Window, cx: &mut App) -> Mea
     Measured { id, size: known }
 }
 
+/// The first row of the words in a view.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FirstRow {
+    /// How high the rows are together, which are in the middle of the view. Absent is as high as
+    /// the view wants to be.
+    pub height: Option<f32>,
+    /// How far below the top of the row its letters stand.
+    pub base: f32,
+}
+
 /// Where the views of one layout go.
 struct Plan {
     web: RefCell<WebTree>,
@@ -175,6 +186,11 @@ struct Plan {
     wishes: RefCell<HashMap<usize, Wish>>,
     heights: RefCell<HashMap<(usize, u32), f32>>,
     in_one_row: RefCell<HashSet<NodeId>>,
+    has_lines: bool,
+    /// Where the letters of the leaves stand, if that counts.
+    rows: RefCell<HashMap<NodeId, FirstRow>>,
+    /// The room above and below what the letters of the page stand on.
+    line: Cell<(f32, f32)>,
     places: RefCell<Vec<Place>>,
     /// Where the boxes are in the window.
     origins: RefCell<HashMap<usize, Point<Pixels>>>,
@@ -195,11 +211,14 @@ impl Plan {
             leaves: std::mem::take(&mut web.leaves),
             outers: std::mem::take(&mut web.outers),
             outer_heights: RefCell::default(),
-            web: RefCell::new(web),
             measured: RefCell::default(),
             wishes: RefCell::default(),
             heights: RefCell::default(),
             in_one_row: RefCell::default(),
+            has_lines: web.has_lines,
+            web: RefCell::new(web),
+            rows: RefCell::default(),
+            line: Cell::default(),
             places: RefCell::default(),
             origins: RefCell::default(),
             room: Cell::default(),
@@ -261,20 +280,25 @@ struct Gauge<'a> {
 
 impl Gauge<'_> {
     fn measure(&mut self, leaf: usize, width: AvailableSpace) -> Size<f32> {
-        let Some(Leaf { node, told, .. }) = self.plan.leaves.get(&leaf) else {
-            return Size::default();
-        };
-        let Some(measured) = self.plan.measured.borrow().get(node).cloned() else {
-            return Size::default();
-        };
+        let told = self.plan.leaves.get(&leaf).map(|it| it.told);
         // What draws itself can be wider the higher it is, as the dots of a pager.
-        let height = match told.height {
-            Dimension::Points(height) if !told.is_in_block => {
-                AvailableSpace::Definite(px(height as f32))
-            }
+        let height = match told {
+            Some(Told {
+                height: Dimension::Points(height),
+                is_in_block: false,
+                ..
+            }) => AvailableSpace::Definite(px(height as f32)),
             _ => AvailableSpace::MaxContent,
         };
-        let room = size(width, height);
+        self.measure_in(leaf, size(width, height))
+    }
+
+    fn measure_in(&mut self, leaf: usize, room: Size<AvailableSpace>) -> Size<f32> {
+        let node = self.plan.leaves.get(&leaf).map(|it| it.node);
+        let measured = node.and_then(|it| self.plan.measured.borrow().get(&it).cloned());
+        let Some(measured) = measured else {
+            return Size::default();
+        };
         self.window.compute_layout(measured.id, room, self.cx);
         measured.size.get()
     }
@@ -327,6 +351,22 @@ impl Measure for Gauge<'_> {
         self.plan.heights.borrow_mut().insert(key, height);
         height
     }
+
+    fn baseline(&mut self, leaf: usize, width: f32, height: f32) -> Option<f32> {
+        let node = self.plan.leaves.get(&leaf)?.node;
+        let row = *self.plan.rows.borrow().get(&node)?;
+        let rows = row.height.unwrap_or_else(|| {
+            let padding = self.plan.paddings[&leaf];
+            let width = AvailableSpace::Definite(px(width + padding.across()));
+            let room = size(width, AvailableSpace::MaxContent);
+            self.measure_in(leaf, room).height - padding.down()
+        });
+        Some((height - rows) / 2. + row.base)
+    }
+
+    fn line(&mut self) -> (f32, f32) {
+        self.plan.line.get()
+    }
 }
 
 type DrawView = fn(
@@ -357,6 +397,12 @@ impl SceneView {
         if told.is_some_and(|leaf| self.has_one_row(view, slot, leaf.told)) {
             plan.in_one_row.borrow_mut().insert(view.id);
         }
+        if plan.has_lines
+            && told.is_some()
+            && let Some(row) = self.first_row(view, window, cx)
+        {
+            plan.rows.borrow_mut().insert(view.id, row);
+        }
         self.lie_in(id);
         let content = self.draw_kind(view, slot, window, cx);
         self.lie_in(around);
@@ -384,6 +430,21 @@ impl SceneView {
             }
             .into_any_element(),
         )
+    }
+
+    fn first_row(&self, view: &View, window: &Window, cx: &mut Context<Self>) -> Option<FirstRow> {
+        match &view.kind {
+            ViewKind::Label(label) => Some(self.row_of_label(view.id, label, window, cx)),
+            ViewKind::Button(it) => match &it.content {
+                ButtonContent::Label { label } => match &label.kind {
+                    ViewKind::Label(words) => Some(self.row_of_label(label.id, words, window, cx)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            ViewKind::TextInput(input) => self.row_of_field(input, window),
+            _ => None,
+        }
     }
 
     /// How wide the image of `view` is for each pixel of its height, once it is there.
@@ -514,6 +575,9 @@ impl SceneView {
     ) -> Option<AnyElement> {
         let around = web.root;
         let plan = Rc::new(Plan::new(web));
+        if plan.has_lines {
+            plan.line.set(line_of_page(window));
+        }
         let current = Current {
             plan: plan.clone(),
             around,

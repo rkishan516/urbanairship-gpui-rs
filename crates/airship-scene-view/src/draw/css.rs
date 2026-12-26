@@ -102,6 +102,8 @@ pub struct Layout {
     pub align_self: Option<Align>,
     /// Across, in a stack.
     pub justify_self: Align,
+    /// Whether a block has the box in a line of its own, as a browser does with a button.
+    pub is_in_line: bool,
     /// Whether what does not fit is cut, so that the box can be smaller than its content.
     pub is_cut: bool,
     /// How wide the content is for each pixel of its height, when that is known.
@@ -133,6 +135,7 @@ impl Default for Layout {
             justify: Align::Start,
             align_self: None,
             justify_self: Align::Stretch,
+            is_in_line: false,
             is_cut: false,
             width_of_height: None,
             bar_beside: 0.,
@@ -167,6 +170,15 @@ impl Wish {
 pub trait Measure {
     fn wish(&mut self, leaf: usize) -> Wish;
     fn height(&mut self, leaf: usize, width: f32) -> f32;
+    /// How far below its top a leaf of this size has the first line that its letters stand on.
+    fn baseline(&mut self, _leaf: usize, _width: f32, _height: f32) -> Option<f32> {
+        None
+    }
+    /// The room that a line of a block keeps above and below what its letters stand on, even
+    /// without a letter.
+    fn line(&mut self) -> (f32, f32) {
+        (0., 0.)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -666,13 +678,42 @@ impl<'a> Solver<'a> {
             let inside = self.room_in(child, width, room.height.filter(|_| room.is_sure));
             let height = self.flow(child, inside).height;
             flow.height += met(below, margin.top);
+            let (above, line) = match self.layout(child).is_in_line {
+                true => {
+                    let base = self.baseline(child, inside).unwrap_or(height);
+                    let (above, below) = self.measure.line();
+                    let above = above.max(base);
+                    (above - base, above + below.max(height - base))
+                }
+                false => (0., height),
+            };
             flow.children
-                .push((child, margin.left, flow.height, height, inside));
-            flow.height += height;
+                .push((child, margin.left, flow.height + above, height, inside));
+            flow.height += line;
             below = margin.bottom;
         }
         flow.height += below;
         flow
+    }
+
+    /// How far below the top of a box its first letters stand. A box without any has none.
+    fn baseline(&mut self, id: usize, room: Room) -> Option<f32> {
+        let layout = *self.layout(id);
+        let flow = self.flow(id, room);
+        if layout.kind == Kind::Leaf {
+            let width = room.width - layout.padding.across();
+            let height = flow.height - layout.padding.down();
+            let base = self.measure.baseline(id, width, height)?;
+            return Some(layout.padding.top + base);
+        }
+        flow.children
+            .iter()
+            .find_map(|&(child, _, y, height, room)| {
+                let base = self.baseline(child, room);
+                // In a block only letters count, and a button. Else it is the first item, whatever it is.
+                let is_line = layout.kind != Kind::Block || self.layout(child).is_in_line;
+                Some(y + base.or_else(|| is_line.then_some(height))?)
+            })
     }
 
     fn stack(&mut self, id: usize, room: Room) -> Flow {

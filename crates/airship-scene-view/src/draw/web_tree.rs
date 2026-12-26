@@ -208,6 +208,8 @@ pub struct WebTree {
     pub leaves: HashMap<usize, Leaf>,
     /// The box around each button with words.
     pub outers: HashMap<usize, usize>,
+    /// Whether a view is in a line, so that it counts where the letters in it stand.
+    pub has_lines: bool,
     scripts: Vec<Script>,
 }
 
@@ -720,6 +722,9 @@ impl<'a> Builder<'a> {
                         ..told
                     };
                     let inside = self.view(content, inside);
+                    if !matches!(view.kind, ViewKind::StateController(_)) {
+                        self.put_in_line(content, inside);
+                    }
                     let layout = Layout {
                         width: FULL,
                         height: FULL,
@@ -732,6 +737,20 @@ impl<'a> Builder<'a> {
                 }
                 _ => self.leaf(view, told),
             },
+        }
+    }
+
+    /// Puts a button around a layout in a line of the block that it is alone in. The web makes no
+    /// box of a controller of states.
+    fn put_in_line(&mut self, view: &View, id: usize) {
+        let Some(content) = within(view) else { return };
+        if matches!(view.kind, ViewKind::StateController(_)) {
+            if let Some(&inside) = self.web.tree.children(id).first() {
+                self.put_in_line(content, inside);
+            }
+        } else if is_button(view) {
+            self.web.tree.layout_mut(id).is_in_line = true;
+            self.web.has_lines = true;
         }
     }
 
@@ -820,7 +839,9 @@ impl<'a> Builder<'a> {
                 is_linear_item: false,
                 ..told
             };
-            self.view(&scroll.view, inside)
+            let id = self.view(&scroll.view, inside);
+            self.put_in_line(&scroll.view, id);
+            id
         });
         self.columns = outer;
         let content = self.add(Layout::default(), content.into_iter().collect());

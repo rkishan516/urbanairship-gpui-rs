@@ -340,10 +340,16 @@ fn switch(
 /// The room below the baseline in a row of the page. The figure of a toggle stands on the
 /// baseline of such a row.
 fn below_baseline(window: &Window) -> Pixels {
+    px(line_of_page(window).1)
+}
+
+/// How much of a row of the page is above and below the baseline.
+pub(super) fn line_of_page(window: &Window) -> (f32, f32) {
     let text = window.text_style();
     let size = text.font_size.to_pixels(window.rem_size());
     let row = size * 1.15;
-    row - text_baseline(&text.font(), size, row, window)
+    let above = text_baseline(&text.font(), size, row, window);
+    (above.into(), (row - above).into())
 }
 
 /// The slot of a picture that is as high as wide unless the layout says both.

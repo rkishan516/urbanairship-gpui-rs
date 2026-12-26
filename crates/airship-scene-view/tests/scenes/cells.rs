@@ -385,3 +385,106 @@ fn words_have_room_in_the_first_frame_after_the_window_changes(cx: &mut TestAppC
         }
     }
 }
+
+/// A browser puts a button that is alone in a block in a line of text, with room for letters of
+/// the page above and below it. Each has the height of the block, and top and height of what is in the button.
+/// Measured with Edge, in Times New Roman.
+#[cfg(windows)]
+#[test]
+fn a_button_alone_in_a_block_stands_in_a_line_of_text() {
+    let words = |size: i32| {
+        let look = json!({ "font_size": size, "color": hex("#000000") });
+        colored(
+            merged(label("Two"), json!({ "text_appearance": look })),
+            "#0000FF",
+        )
+    };
+    let kind = |kind: &str, view: Value| {
+        json!({
+            "type": kind, "identifier": kind, "reporting_value": "one",
+            "on_toggle_on": {}, "on_toggle_off": {}, "view": view,
+        })
+    };
+    let around = |kind: &str, view: Value| {
+        let around = json!({ "type": kind, "identifier": "around", "submit": "submit_event" });
+        colored(merged(around, json!({ "view": view })), "#FF0000")
+    };
+    let toggle = |view| kind("checkbox_toggle_layout", view);
+    let checkbox = |view| around("checkbox_controller", view);
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical" });
+    let scroll = |view| colored(merged(scroll.clone(), json!({ "view": view })), "#FF0000");
+    let filled = |height: i32| {
+        let item = sized(json!(50), json!(height), empty("#00FF00"));
+        colored(stack(vec![centered(item)]), "#0000FF")
+    };
+    let first = sized(json!(30), json!(30), empty("#00FF00"));
+    let row = list("horizontal", vec![first, auto(words(10))]);
+    let row = colored(row, "#0000FF");
+    let button = |view| kind("button_layout", view);
+    let auto = json!("auto");
+    for (what, height, view, expected) in [
+        ("words", &auto, checkbox(toggle(words(10))), [18.4, 5., 12.]),
+        (
+            "large words",
+            &auto,
+            checkbox(toggle(words(24))),
+            [28.8, 0., 28.8],
+        ),
+        (
+            "a box",
+            &auto,
+            checkbox(toggle(filled(20))),
+            [24.4, 0., 20.],
+        ),
+        ("a row", &auto, checkbox(toggle(row)), [34.4, 0., 30.]),
+        (
+            "a state",
+            &auto,
+            checkbox(with_state(toggle(words(10)))),
+            [18.4, 5., 12.],
+        ),
+        (
+            "a form",
+            &auto,
+            around("form_controller", button(words(10))),
+            [18.4, 5., 12.],
+        ),
+        (
+            "a scroll layout",
+            &auto,
+            scroll(button(words(10))),
+            [18.4, 5., 12.],
+        ),
+        (
+            "a height",
+            &json!(15),
+            checkbox(toggle(words(10))),
+            [15., 3.5, 15.],
+        ),
+        (
+            "a state alone",
+            &auto,
+            around("state_controller", button(words(10))),
+            [12., 0., 12.],
+        ),
+    ] {
+        in_real_fonts(layout(&cell(json!(140), height.clone(), view)), |scene| {
+            scene.page.update(scene.cx, |page, cx| {
+                page.font = Some("Times New Roman");
+                cx.notify();
+            });
+            scene.cx.run_until_parked();
+            let [red, blue] = [RED, BLUE].map(|color| scene.boxes("panel", color));
+            assert!(
+                !red.is_empty() && !blue.is_empty(),
+                "{what}: {red:?} {blue:?}"
+            );
+            let found = [red[0][3], blue[0][1] - red[0][1], blue[0][3]];
+            let is_near = found
+                .iter()
+                .zip(expected)
+                .all(|(it, other)| (it - other).abs() < 0.51);
+            assert!(is_near, "{what}: {found:?}, not {expected:?}");
+        });
+    }
+}
