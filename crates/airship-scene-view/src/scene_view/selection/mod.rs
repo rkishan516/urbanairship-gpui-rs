@@ -124,6 +124,7 @@ impl Texts {
                         offset: place.edge,
                     },
                     under: place.under,
+                    ends_row: place.ends_row,
                 })
             }
             _ if self.shown[part].part.kind == PartKind::Blank => Some(start_of(part)),
@@ -454,8 +455,8 @@ impl SceneView {
         cx.notify();
     }
 
-    /// Copies what is selected, wherever the focus is: a banner does not take it. A key that
-    /// something else used, such as a text field, is not for the scene.
+    /// Copies what is selected, wherever the focus is: a banner does not take it when it opens. A
+    /// key that something else used, such as a text field, is not for the scene.
     pub(super) fn copy_on_key(
         &mut self,
         event: &KeystrokeEvent,

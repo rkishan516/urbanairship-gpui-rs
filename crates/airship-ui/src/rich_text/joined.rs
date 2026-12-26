@@ -11,26 +11,50 @@ pub(crate) fn joined(text: &str) -> Vec<Range<usize>> {
     if text.is_ascii() || !text.chars().any(has_joined) {
         return Vec::new();
     }
-    let mut scripts = text.char_indices();
-    let mut is_joined = scripts
-        .find_map(|(at, it)| script_at(text, at, it))
-        .unwrap_or(false);
+    let mut script = Script::Start;
     let mut brackets = Vec::new();
     let mut found: Vec<Range<usize>> = Vec::new();
+    // The number of parts and the end of the last one before the characters without a script.
+    let mut before = (0, 0);
     for (at, character) in text.char_indices() {
         if matches!(character, ' ' | '\u{a0}') {
             continue;
         }
-        if let Some(script) = script_at(text, at, character) {
-            is_joined = script;
+        let mut next = script;
+        if character == NARROW_BLANK {
+            if matches!(script, Script::Joined | Script::Other) {
+                before = (found.len(), found.last().map_or(0, |it| it.end));
+            }
+            if !matches!(script, Script::Latin | Script::Mongolian) {
+                next = Script::Blank;
+            }
+        } else if let Some(own) = script_of(character) {
+            next = own;
         } else if let Some(closing) = closing_bracket(character) {
-            brackets.push((closing, is_joined));
+            brackets.push((closing, script));
         } else if let Some(ix) = brackets.iter().rposition(|it| it.0 == character) {
             // Both brackets of a pair are in the same script.
-            is_joined = brackets[ix].1;
+            next = brackets[ix].1;
             brackets.truncate(ix);
         }
-        if !is_joined {
+        if next != script && matches!(script, Script::Start | Script::Blank) {
+            let own = match (script, next) {
+                (_, Script::Blank) | (Script::Start, _) | (_, Script::Latin) => next,
+                _ => Script::Mongolian,
+            };
+            let undecided = brackets.iter_mut().rev();
+            for bracket in undecided.take_while(|it| it.1 == script) {
+                bracket.1 = own;
+            }
+            if matches!(own, Script::Latin | Script::Other) {
+                found.truncate(before.0);
+                if let Some(last) = found.last_mut() {
+                    last.end = before.1;
+                }
+            }
+        }
+        script = next;
+        if matches!(script, Script::Latin | Script::Other) {
             continue;
         }
         let end = at + character.len_utf8();
@@ -48,23 +72,30 @@ pub(crate) fn is_in(parts: &[Range<usize>], at: usize) -> bool {
     parts.get(next).is_some_and(|it| it.start <= at)
 }
 
-/// The same as [`script_of`], but U+202F is in the scripts of the Latin and the Mongolian letters.
-/// It is Latin if the nearest letter before or after it is, and else Mongolian.
-fn script_at(text: &str, at: usize, it: char) -> Option<bool> {
-    if it != NARROW_BLANK {
-        return script_of(it);
-    }
-    let has_script = |it: &char| script_of(*it).is_some();
-    let before = text[..at].chars().rfind(has_script);
-    let after = text[at..].chars().find(has_script);
-    Some(!before.into_iter().chain(after).any(is_latin))
+/// What matters here of the script of a letter.
+#[derive(Clone, Copy, PartialEq)]
+enum Script {
+    /// Before the first letter, which decides.
+    Start,
+    /// From a U+202F to the next letter or bracket. It is in the scripts of the Latin and the
+    /// Mongolian letters, and counts to the second unless a Latin one follows.
+    Blank,
+    Latin,
+    Mongolian,
+    /// Another one whose letters are joined.
+    Joined,
+    Other,
 }
 
-/// Whether the letters of the script of a character are joined, or none for a mark or a digit that
-/// many scripts share.
-fn script_of(it: char) -> Option<bool> {
-    let is_joined = joins_letters(it);
-    (is_joined || it.is_alphabetic()).then_some(is_joined)
+/// None for a mark or a digit that many scripts share.
+fn script_of(it: char) -> Option<Script> {
+    match it {
+        '\u{1800}'..='\u{18af}' => Some(Script::Mongolian),
+        _ if joins_letters(it) => Some(Script::Joined),
+        _ if !it.is_alphabetic() => None,
+        _ if is_latin(it) => Some(Script::Latin),
+        _ => Some(Script::Other),
+    }
 }
 
 /// The characters of Arabic, Syriac, Mandaic, N'Ko, Mongolian, Phags-pa and Hanifi Rohingya.
@@ -79,13 +110,12 @@ fn joins_letters(it: char) -> bool {
 }
 
 fn is_latin(it: char) -> bool {
-    it.is_alphabetic()
-        && matches!(
-            it,
-            '\0'..='\u{2af}' | '\u{1e00}'..='\u{1eff}' | '\u{2c60}'..='\u{2c7f}'
-                | '\u{a720}'..='\u{a7ff}' | '\u{ab30}'..='\u{ab6f}' | '\u{fb00}'..='\u{fb06}'
-                | '\u{ff21}'..='\u{ff5a}'
-        )
+    matches!(
+        it,
+        '\0'..='\u{2af}' | '\u{1e00}'..='\u{1eff}' | '\u{2c60}'..='\u{2c7f}'
+            | '\u{a720}'..='\u{a7ff}' | '\u{ab30}'..='\u{ab6f}' | '\u{fb00}'..='\u{fb06}'
+            | '\u{ff21}'..='\u{ff5a}'
+    )
 }
 
 fn closing_bracket(opening: char) -> Option<char> {
@@ -150,6 +180,10 @@ mod tests {
             ("漢\u{202f}1\u{202f}2 ab", "漢\u{202f}1\u{202f}2 ab"),
             ("שלום\u{202f}12", "שלום___"),
             ("سلام\u{202f}12 ab", "____\u{202f}12 ab"),
+            ("سلام\u{202f}(سلام)\u{202f}ab", "____________ab"),
+            ("ab (سلام)\u{202f}سلام", "ab (____)\u{202f}____"),
+            ("سلام (12\u{202f}3) ab", "____ ______ ab"),
+            ("ab (سلام\u{202f}) سلام", "ab (____\u{202f}) ____"),
         ] {
             let parts = joined(text);
             let shown = text.char_indices().map(|(at, it)| match is_in(&parts, at) {

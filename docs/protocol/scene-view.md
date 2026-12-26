@@ -187,7 +187,7 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 - A drag in one row that ends beside a word of the other direction selects that word if it went over it, as in Edge.
   A click with Shift selects up to the place that was clicked.
 - A drag selects nothing if it starts on a button or a link. Off the pages of a pager, a link
-  that is dragged 3 px does not open.
+  that is dragged 4 px to a side, up or down does not open, and if it is in a button nothing is tapped.
 - A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still
   select there.
 - A drag that is held near an edge of the scroll area that it began in scrolls it, sideways too. The belt is 20 px
@@ -237,6 +237,8 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 - The ring of a link lies 1 px further out, around the letters. Rows of a link that are close to each
   other have one line around all of them. The box around the rows of the text cuts it, so in a text of
   one row only its sides toward other words show.
+- The blank at which a row wraps belongs to the link: its ring, its line and the area for a click go on
+  over it. The line leaves out a tab there.
 - The figure of a toggle in the style of a checkbox is as high as the toggle is wide, and the ring goes
   around both. A checkbox and a radio button keep the ring around their own box.
 - A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes. A

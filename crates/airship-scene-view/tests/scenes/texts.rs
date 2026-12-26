@@ -39,7 +39,8 @@ fn line(scene: &mut Scene<'_>) -> (f32, f32, f32) {
     (left, right, width)
 }
 
-/// The lines under the rows of a text, from its first row.
+/// The lines under the rows of a text, from its first row. The blank at which a row wraps has a
+/// line of its own, which is left out.
 fn rows(scene: &mut Scene<'_>) -> Vec<(f32, f32)> {
     let (lines, scale) = scene
         .cx
@@ -47,7 +48,8 @@ fn rows(scene: &mut Scene<'_>) -> Vec<(f32, f32)> {
     let ends = |it: gpui::Bounds<gpui::ScaledPixels>| {
         (it.left().as_f32() / scale, it.right().as_f32() / scale)
     };
-    lines.iter().map(|line| ends(line.bounds)).collect()
+    let lines = lines.iter().map(|line| ends(line.bounds));
+    lines.filter(|(left, right)| right - left > 10.).collect()
 }
 
 /// A label that takes more than one row.

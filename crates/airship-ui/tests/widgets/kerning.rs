@@ -210,6 +210,7 @@ fn letters_before_ellipsis(
         |_, _| (text, spacing, width, shown),
         |(text, spacing, width, shown), _, _| {
             let text = RichText::new("text", [TextSpan::new(*text, SpanStyle::default())])
+                .right_to_left(text.starts_with('\u{628}'))
                 .letter_spacing(px(*spacing))
                 .max_lines(1)
                 .track_text(shown);
@@ -221,6 +222,27 @@ fn letters_before_ellipsis(
     let mut letters: Vec<_> = (0..100).filter_map(under).collect();
     letters.dedup();
     letters.len()
+}
+
+#[test]
+fn an_ellipsis_leaves_what_a_browser_leaves() {
+    let mut cx = directwrite();
+    for (text, width, wanted) in [
+        ("tea pot tea pot", 38., 3),
+        ("tea pot tea pot", 40., 4),
+        ("ab  cd   ef  gh  ij", 37., 3),
+        ("ab  cd   ef  gh  ij", 42., 4),
+        ("ab\tcd\tef\tgh", 50., 3),
+        // The first letter stays also where the ellipsis has no room behind it.
+        ("mimimimimimi", 20., 1),
+        // Letters in front of the ellipsis keep the form that joins them to the next.
+        ("\u{628}".repeat(20).leak(), 30., 3),
+        ("\u{628}".repeat(20).leak(), 37., 5),
+    ] {
+        let letters = letters_before_ellipsis(&mut cx, text, 0., width);
+        assert_eq!(letters, wanted, "{text:?} in {width}");
+    }
+    cx.quit();
 }
 
 #[test]
@@ -257,6 +279,50 @@ fn a_tab_ends_at_the_stops_of_a_browser() {
             let is_near = left.is_some_and(|it| (it - wanted).abs() < 0.3);
             assert!(is_near, "{name}: {at} at {left:?} for {wanted}");
         }
+    }
+    cx.quit();
+}
+
+#[test]
+fn the_stops_of_a_tab_are_those_of_its_block() {
+    let mut cx = directwrite();
+    let of_size = |size: f32| SpanStyle {
+        size: Some(px(size)),
+        ..Default::default()
+    };
+    let other_font = SpanStyle {
+        font_family: Some("Arial".into()),
+        bold: true,
+        ..Default::default()
+    };
+    for (block, style, wanted) in [
+        (16., of_size(12.), 32.),
+        (16., of_size(32.), 32.),
+        (16., other_font, 32.),
+        (32., of_size(16.), 64.),
+    ] {
+        let drawn = DrawnText::default();
+        let shown = drawn.clone();
+        let name = format!("{block} {style:?}");
+        crate::stage(
+            &mut cx,
+            |_, _| (style, px(block), shown),
+            |(style, block, shown), _, _| {
+                let plain = SpanStyle::default();
+                let spans = [("a", &plain), ("\t", &*style), ("b", &plain)];
+                let spans = spans.map(|(text, style)| TextSpan::new(text, style.clone()));
+                let area = div().font_family("Times New Roman").text_size(*block);
+                let text = RichText::new("text", spans).track_text(shown);
+                area.child(text).into_any_element()
+            },
+        );
+        let is_behind = |x: &i32| {
+            let place = drawn.place_at(point(px(*x as f32 / 8.), px(5.)));
+            place.and_then(|it| it.under) == Some(2)
+        };
+        let left = (0..1200).find(is_behind).map(|x| x as f32 / 8.);
+        let is_near = left.is_some_and(|it| (it - wanted).abs() < 0.3);
+        assert!(is_near, "{name}: {left:?} for {wanted}");
     }
     cx.quit();
 }

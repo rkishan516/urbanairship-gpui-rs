@@ -161,11 +161,9 @@ impl RichTextElement {
                 run(&base, &span.style, spacing, start..end, *link, window)
             })
             .collect();
-        let plain = run(&base, &SpanStyle::default(), spacing, 0..0, None, window);
-        let line_height = plain.line_height;
-        let baseline = plain.baseline(window);
+        let block = run(&base, &SpanStyle::default(), spacing, 0..0, None, window);
         if runs.is_empty() {
-            runs.push(plain);
+            runs.push(block.clone());
         }
         Source {
             text: self.text.clone(),
@@ -176,9 +174,8 @@ impl RichTextElement {
                 joined(&self.text)
             },
             runs,
+            block,
             marks: self.marks(base.background_color),
-            line_height,
-            baseline,
             longest_word: OnceCell::new(),
         }
     }
@@ -674,8 +671,8 @@ impl Element for RichTextElement {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut Requested,
+        bounds: Bounds<Pixels>,
+        requested: &mut Requested,
         links: &mut Vec<Hitbox>,
         window: &mut Window,
         cx: &mut App,
@@ -719,8 +716,9 @@ impl Element for RichTextElement {
             let areas = areas.map(|(_, area)| at_whole_pixels(area + origin).dilate(gap));
             let areas: Vec<_> = areas.collect();
             // GPUI makes a mask larger instead, and the ring shows behind the last letter.
+            let width = requested.words.exact(bounds.size.width, window);
             let rows = self.cuts_ring.then(|| ContentMask {
-                bounds: at_whole_pixels(flow.rows_box() + origin),
+                bounds: at_whole_pixels(flow.rows_box(width) + origin),
             });
             window.with_content_mask(rows, |window| ring.paint_around(&areas, window));
         }
@@ -979,7 +977,7 @@ mod tests {
             cuts_ring: false,
             last_layout: LastLayout::default(),
         };
-        // A character is 12 px wide, so the row breaks before "one".
+        // A character is 12 px wide, so the row breaks before "one". The blank there is in the link.
         let text = div().w(px(200.)).text_size(px(20.)).line_height(px(20.));
         let (_, cx) = cx.add_window_view(|_, _| Empty);
         cx.draw(point(px(5.), px(7.)), size(px(500.), px(500.)), |_, _| {
@@ -992,7 +990,7 @@ mod tests {
             ))
         };
         assert_eq!(drawn.link_bounds(0), area(53., 7., 48., 20.));
-        assert_eq!(drawn.link_bounds(1), area(5., 7., 192., 40.));
+        assert_eq!(drawn.link_bounds(1), area(5., 7., 204., 40.));
         assert_eq!(drawn.link_bounds(2), None);
     }
 }

@@ -184,8 +184,10 @@ fn two_clicks_select_a_word_and_three_a_line(cx: &mut TestAppContext) {
     assert_eq!(click(FIRST, 8, 2), "words ");
     assert_eq!(click(FIRST, 13, 2), "here");
     assert_eq!(click(FIRST, 5, 2), " ");
-    assert_eq!(click(FIRST, 40, 2), "");
-    assert_eq!(click("go", 1, 2), "");
+    // Beside a text it is what comes after the nearest place, so the end of the line.
+    assert_eq!(click(FIRST, 40, 2), "\n");
+    // Clicks on a button leave the selection.
+    assert_eq!(click("go", 1, 2), "\n");
     assert_eq!(click(FIRST, 8, 3), "First words here\n");
     assert_eq!(click(LAST, 2, 3), "One line\n");
 }
@@ -208,6 +210,32 @@ fn a_drag_after_two_clicks_goes_by_words_and_after_three_by_lines(cx: &mut TestA
     assert_eq!(drag((FIRST, 13), (FIRST, 2), 2), "First words here");
     let lines = "First words here\nAlpha beta\n";
     assert_eq!(drag((FIRST, 7), (SECOND, 2), 3), lines);
+}
+
+#[gpui::test]
+fn a_drag_after_two_clicks_past_the_end_of_a_row_stays_in_the_row(cx: &mut TestAppContext) {
+    const WRAPPED: &str = "big red apple pie one";
+    let wrapped = sized(json!(155), json!("auto"), label(WRAPPED));
+    let wrapped = json!({
+        "type": "linear_layout", "direction": "vertical", "items": [wrapped],
+    });
+    let mut scene = Scene::settled(cx, full(wrapped));
+    let corner = scene.at(WRAPPED).origin;
+    let mut drag = |from: (f32, f32), to: (f32, f32)| {
+        let place = |(column, row)| corner + point(px(LETTER * column + 1.), px(16.8 * row + 8.));
+        scene.click_times(place(from), 1, Modifiers::none());
+        scene.press_down(place(from), 2, Modifiers::none());
+        scene
+            .cx
+            .simulate_mouse_move(place(to), gpui::MouseButton::Left, Modifiers::none());
+        scene.release(place(to));
+        scene.copied()
+    };
+    assert_eq!(drag((5., 0.), (25., 0.)), "red apple pie ");
+    assert_eq!(drag((5., 0.), (0., 1.)), "red apple pie one");
+    assert_eq!(drag((1., 1.), (25., 0.)), " one");
+    // Two clicks there take the word that is next in the text.
+    assert_eq!(drag((25., 0.), (25., 0.)), "one");
 }
 
 /// Checks a scene whose text is shaped with DirectWrite. The test font has no order of its own for

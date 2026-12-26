@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use icu_segmenter::{
     LineSegmenter, LineSegmenterBorrowed,
@@ -25,9 +25,19 @@ pub(super) fn hangs(it: char) -> bool {
     matches!(it, ' ' | '\t' | '\u{3000}' | '\r' | '\u{c}')
 }
 
+/// `text` for the Unicode rules, which end a line at each `\r`. A browser does so only at `\n`.
+fn with_inner_returns(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        text.replace('\r', "\u{1}").into()
+    } else {
+        text.into()
+    }
+}
+
 /// The offsets inside `line` where a new row may start in Chromium. That has rules of its own
 /// between two ASCII characters and beside blanks, and a newer version of the Unicode rules.
 pub(crate) fn break_points(line: &str) -> Vec<usize> {
+    let line = &*with_inner_returns(line);
     if line.is_ascii() {
         let bytes = line.as_bytes();
         let is_break = |at: &usize| {

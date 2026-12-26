@@ -32,8 +32,8 @@ pub(super) struct Character {
 pub(super) enum PieceKind {
     LeftToRight,
     RightToLeft,
-    /// Room up to the next stop.
-    Tab,
+    /// A tab, or a `\r` inside a line, which takes no room.
+    Gap,
     /// One character as it looks, such as a bracket between words from right to left or the hyphen
     /// at the end of a row.
     Mark(char),
@@ -45,6 +45,16 @@ impl Order {
         let is_simple = !is_rtl && text.chars().all(|it| !is_right_to_left(it));
         let levels = (!is_simple).then(|| {
             let mut levels = BidiInfo::new(text, Some(base_of(is_rtl))).levels;
+            // It ends a paragraph, but a browser draws words of one level around it as one run.
+            let mut next = 0;
+            for (at, _) in text.match_indices('\r').filter(|it| it.0 > 0) {
+                if at >= next {
+                    next = text.len() - text[at..].trim_start_matches('\r').len();
+                }
+                if levels.get(next) == Some(&levels[at - 1]) {
+                    levels[at] = levels[at - 1];
+                }
+            }
             // A tab and the blanks in front of it are in the direction of the paragraph.
             for (tab, _) in text.match_indices('\t') {
                 let is_blank = |it| bidi_class(it) == BidiClass::WS;
@@ -81,8 +91,8 @@ impl Order {
                 base
             };
             let end = at + character.len_utf8();
-            let is_beside_tab = character == '\t' || text[..at].ends_with('\t');
-            let is_cut = is_beside_tab || level.is_rtl() && styles.binary_search(&at).is_ok();
+            let is_beside_gap = is_gap(character) || text[..at].ends_with(is_gap);
+            let is_cut = is_beside_gap || level.is_rtl() && styles.binary_search(&at).is_ok();
             match runs.last_mut() {
                 Some((run, last)) if *last == level && !is_cut => run.end = end,
                 _ => runs.push((at..end, level)),
@@ -92,10 +102,10 @@ impl Order {
         let mut pieces = Vec::new();
         for ix in BidiInfo::reorder_visual(&levels) {
             let (run, level) = runs[ix].clone();
-            let is_tab = &text[run.clone()] == "\t";
-            if is_tab || level.is_ltr() {
-                let kind = if is_tab {
-                    PieceKind::Tab
+            let is_gap = text[run.clone()].starts_with(is_gap);
+            if is_gap || level.is_ltr() {
+                let kind = if is_gap {
+                    PieceKind::Gap
                 } else {
                     PieceKind::LeftToRight
                 };
@@ -257,6 +267,10 @@ fn right_to_left(text: &str, run: Range<usize>, level: Level, pieces: &mut Vec<P
         });
     }
     pieces.extend((0..words.start).rev().map(mark));
+}
+
+fn is_gap(character: char) -> bool {
+    matches!(character, '\t' | '\r')
 }
 
 fn is_right_to_left(character: char) -> bool {
@@ -452,6 +466,22 @@ mod tests {
     fn blanks_at_the_end_of_a_row_are_at_the_end_of_its_paragraph() {
         assert_eq!(shown("one two  ", true), " / /one two");
         assert_eq!(shown("שלום  ", false), "שלום/  ");
+    }
+
+    /// The words on both sides are paragraphs of their own, but without a blank or a mark between
+    /// them they are one run.
+    #[test]
+    fn words_around_a_carriage_return_stand_where_edge_shows_them() {
+        for (text, left_to_right, right_to_left) in [
+            ("ab\rcd", "ab/\r/cd", "ab/\r/cd"),
+            ("ab\r cd", "ab/\r/ cd", "cd/ /\r/ab"),
+            ("ab \r cd", "ab /\r/ cd", "cd/ /\r/ /ab"),
+            ("ab\r, cd", "ab/\r/, cd", "cd/ /,/\r/ab"),
+            ("a\rשלום\rb", "a/\r/שלום/\r/b", "b/\r/שלום/\r/a"),
+        ] {
+            assert_eq!(shown(text, false), left_to_right, "{text:?}");
+            assert_eq!(shown(text, true), right_to_left, "{text:?}");
+        }
     }
 
     /// The first row of a text that goes on after the blank, with that blank left out.
