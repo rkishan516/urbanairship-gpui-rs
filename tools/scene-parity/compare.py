@@ -89,6 +89,9 @@ PICTURE_DISTANCE = 32
 # detailed picture smaller mix its pixels in different ways.
 PICTURE_MEAN = 1
 PICTURE_SHARE = 0.02
+# A colour in this share of the pixels of a toggle is the flat one of its ground, track or thumb. The
+# other picture has it too when a colour within LINE_COLOUR of it takes this smaller share there.
+TRACK_SHARE, TRACK_SHARE_OF_OTHER = 0.05, 0.02
 # A round corner of a large image is too little of it to show in the whole. So the triangles in each
 # corner with sides of so many pixels are judged on their own, by the same distance.
 CORNERS = ("top left", "top right", "bottom right", "bottom left")
@@ -882,6 +885,36 @@ def corners_apart(beyond, box, without_text):
     return found
 
 
+def flat_colours_apart(one, other):
+    """The flat colours of two pictures of a toggle, each beside the nearest one of the other
+    picture, where these are not the same."""
+    counted = [it.getcolors(it.width * it.height) for it in (one, other)]
+    flat, known = ([[colour for count, colour in it if count > share * one.width * one.height]
+                    for it in counted] for share in (TRACK_SHARE, TRACK_SHARE_OF_OTHER))
+    pairs = [(it, min(known[1], key=lambda at: apart(at, it))) for it in flat[0] if known[1]]
+    pairs += [(min(known[0], key=lambda at: apart(at, it)), it) for it in flat[1] if known[0]]
+    return [pair for pair in dict.fromkeys(pairs) if apart(*pair) > LINE_COLOUR]
+
+
+def compare_toggles(trees, reference, candidate):
+    """The flat colours of each toggle that are not the same in both pictures."""
+    size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
+    found = []
+    for node, (x, y, w, h) in without_twins(
+            it for tree in trees for it in shown(tree, ("toggle",))):
+        box = (max(round(x), 0), max(round(y), 0),
+               min(round(x + w), size[0]), min(round(y + h), size[1]))
+        if box[0] < box[2] and box[1] < box[3]:
+            found.append({
+                "kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h,
+                "colours": [
+                    {"reference": hexadecimal(one), "candidate": hexadecimal(two),
+                     "distance": apart(one, two)}
+                    for one, two in flat_colours_apart(reference.crop(box), candidate.crop(box))],
+            })
+    return found
+
+
 def compare_pictures(trees, text, reference, candidate):
     """How much of each picture and each small control is something else, and which corners of an
     image are. The words over it do not count."""
@@ -909,6 +942,13 @@ def compare_pictures(trees, text, reference, candidate):
                 if node["kind"] == "image" else [],
             })
     return found
+
+
+def faults_of_toggles(toggles):
+    for node in toggles:
+        for it in node["colours"]:
+            yield (f'a colour of {name_of(node)} is {it["distance"]} off '
+                   f'({it["reference"]}, {it["candidate"]})')
 
 
 def faults_of_pictures(pictures):
@@ -1679,7 +1719,7 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = drawings = outlined = small_controls = dots = lines = small = rings = marks = None
+    text = drawings = outlined = small_controls = dots = lines = small = toggles = rings = marks = None
     if trees:
         only_trees = [tree for _name, tree in trees]
         cut_texts(only_trees)
@@ -1702,6 +1742,7 @@ def main(argv=None):
             it for it in compare_pictures(only_trees, text, reference, candidate)
             if not any(is_same_place([it[side] for side in "xywh"], other)
                        for other in with_outline)]
+        toggles = compare_toggles(only_trees, reference, candidate)
         rings = compare_rings(only_trees, distances(*around, size))
         marks = find_marks(only_trees, ImageChops.lighter(text, icons), reference, candidate)
 
@@ -1768,6 +1809,8 @@ def main(argv=None):
             {way: without_known_looks(found, small_controls) for way, found in lines.items()},
             options.max_ink_distance))
         above.extend(faults_of_pictures(without_known_looks(small, small_controls)))
+        if options.max_ink_distance is not None:
+            above.extend(faults_of_toggles(toggles))
         above.extend(faults_of_rings(rings))
         above.extend(faults_of_marks(marks, options.max_ink_distance))
         above.extend(faults_of_letters(ink))
@@ -1819,6 +1862,7 @@ def main(argv=None):
         "dots": dots,
         "lines": lines,
         "pictures": small,
+        "toggles": toggles,
         "rings": rings,
         "marks": marks,
         "clusters": listed,

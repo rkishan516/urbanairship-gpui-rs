@@ -1026,6 +1026,27 @@ class Pictures(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(report["pictures"][0]["share"], 0, "a pixel of play")
 
+    def test_a_small_change_of_the_track_of_a_toggle_is_told(self):
+        def toggle(track, thumb=WHITE):
+            made = picture((0, 0, *SIZE, (238, 242, 248)))
+            draw = ImageDraw.Draw(made)
+            draw.rounded_rectangle((44, 37, 69, 46), 5, track)
+            draw.ellipse((42, 34, 57, 49), thumb)
+            return made
+
+        shown = self.save("tree.json", tree(("toggle", 35, 28, 50, 28, True)))
+        for name, other, expected in (
+                ("the same", toggle((176, 184, 192)), 0), ("2 off", toggle((178, 186, 194)), 0),
+                ("12 off", toggle((188, 196, 204)), 1), ("24 off", toggle((152, 160, 168)), 1),
+                ("another thumb", toggle((176, 184, 192), (243, 243, 243)), 1)):
+            with self.subTest(name=name):
+                code, _report, err = self.compare(
+                    toggle((176, 184, 192)), other, "--reference-tree", shown,
+                    "--max-ink-distance", "32")
+                self.assertEqual(code, expected, err)
+                if expected:
+                    self.assertRegex(err, "a colour of toggle .* is [0-9]+ off")
+
     def test_the_line_at_the_edge_of_a_control_is_not_taken_for_its_ground(self):
         def box(ink, *blocks):
             return picture((40, 30, 24, 24, ink), (43, 33, 18, 18, WHITE), *blocks)
