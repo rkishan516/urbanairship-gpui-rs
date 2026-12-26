@@ -6,8 +6,8 @@ use airship_layout::model::{
 };
 use airship_ui::{FocusRing, Layers, ScrollArea, ScrollState};
 use gpui::{
-    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, prelude::*, px, relative,
-    rgb,
+    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, div, prelude::*, px,
+    relative, rgb,
 };
 
 use super::backdrop::{self, Travel, Way};
@@ -93,7 +93,11 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut frame = Frame::column(children);
-        frame.layout = style::clip(StyleRefinement::default().grid().grid_cols(1).grid_rows(1));
+        frame.layout = style::clip(if slot.width.is_known() {
+            StyleRefinement::default().grid().grid_cols(1).grid_rows(1)
+        } else {
+            style::one_cell()
+        });
         self.frame(view, slot, frame, cx)
     }
 
@@ -116,9 +120,7 @@ impl SceneView {
             inside.shrink = slot.shrink;
         }
         let child = self.draw(view, inside, window, cx)?;
-        let is_field = matches!(view.kind, ViewKind::TextInput(_) | ViewKind::Dropdown(_));
-        let shrinks = is_field && !slot.width.is_known();
-        Some(with_margin(child, slot, margin, shrinks, self.is_rtl()))
+        Some(with_margin(child, slot, margin, self.is_rtl()))
     }
 
     /// Whether the border of `view` alone is larger than its place.
@@ -221,7 +223,7 @@ impl SceneView {
     ) -> AnyElement {
         let is_vertical = linear.direction == Direction::Vertical;
         let is_rtl = self.is_rtl();
-        let layout = style::clip(StyleRefinement::default().items_center());
+        let layout = StyleRefinement::default().items_center();
         let spacing = style::points(linear.spacing.max(0.));
         let layout = if is_vertical {
             layout.flex().flex_col().gap_y(spacing)
@@ -241,9 +243,18 @@ impl SceneView {
         };
         let inside = self.inside(view, slot);
         let mut children = self.draw_backdrops(view.id, &linear.backgrounds, inside, cx);
-        children.extend(items);
+        let is_flex_row = !is_vertical && !shares_width(linear);
+        let layout = if is_flex_row && slot.fits_content() {
+            let mut row = div().min_w_0().min_h_0().children(items);
+            row.style().refine(&layout);
+            children.push(row.into_any_element());
+            style::one_cell()
+        } else {
+            children.extend(items);
+            layout
+        };
         let mut frame = Frame::column(children);
-        frame.layout = layout;
+        frame.layout = style::clip(layout);
         self.frame(view, slot, frame, cx)
     }
 
@@ -258,7 +269,7 @@ impl SceneView {
     ) -> Option<Nest> {
         let mut inside = slot;
         inside.height = slot.height.within_wrapper();
-        inside.shrink = Shrink::ToContent;
+        inside.shrink = Shrink::ToWords;
         inside.align = None;
         let child = self.draw_item(&item.view, inside, item.margin, window, cx)?;
         let mut words = StyleRefinement::default().flex();
@@ -286,7 +297,7 @@ impl SceneView {
         let state = state.or_insert_with(|| ScrollState::new(cx)).clone();
         let inside = self.inside(view, slot);
         let mut content = self.inside(view, slot);
-        content.shrink = Shrink::Never;
+        content.shrink = Shrink::PastRoom;
         if is_vertical {
             content.height = Extent::Hug;
         } else {
@@ -340,17 +351,19 @@ impl SceneView {
 }
 
 /// Puts `margin` around a view that is drawn for the inside of `slot`.
-fn with_margin(child: AnyElement, slot: Slot, margin: Margin, shrinks: bool, is_rtl: bool) -> Nest {
-    let mut wrapper = slot.around(margin).apply(StyleRefinement::default().flex());
+fn with_margin(child: AnyElement, slot: Slot, margin: Margin, is_rtl: bool) -> Nest {
+    let layout = if slot.fits_content() {
+        style::one_cell()
+    } else {
+        StyleRefinement::default().flex()
+    };
+    let mut wrapper = slot.around(margin).apply(layout);
     // A view that its border makes larger than its place goes past it on both sides.
     if matches!(slot.width, Extent::Points(_)) {
         wrapper = wrapper.justify_center();
     }
     if matches!(slot.height, Extent::Points(_)) {
         wrapper = wrapper.items_center();
-    }
-    if shrinks {
-        wrapper = wrapper.max_w_full();
     }
     let wrapper = style::pull(wrapper, slot, margin, is_rtl);
     Nest::new(child).within(style::pad(wrapper, margin, is_rtl))

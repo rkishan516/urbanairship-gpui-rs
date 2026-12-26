@@ -130,9 +130,9 @@ impl SceneView {
         }
         let content = self.state.label(view.id, label);
         let text = self.words(&content.refs, content.text);
-        let mut layout = self.words_layout(content.appearance, cx);
+        let mut layout = self.words_layout(content.appearance, slot, cx);
         if content.appearance.alignment.is_none() {
-            layout = layout.justify_center().text_center();
+            layout = layout.text_center();
         }
         frame.layout = padded(layout);
         frame.name = Name::Else(self.plain(view.id, &content, &text));

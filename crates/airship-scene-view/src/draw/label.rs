@@ -86,7 +86,7 @@ impl SceneView {
         };
         let children = self.draw_words(view.id, &content, &text, slot, words, cx);
         let mut frame = Frame::column(children);
-        frame.layout = self.words_layout(&appearance, cx);
+        frame.layout = self.words_layout(&appearance, slot, cx);
         if appearance.alignment.is_none() && self.state.is_in_button(view.id) {
             frame.layout = frame.layout.text_center();
         }
@@ -107,15 +107,28 @@ impl SceneView {
         self.frame(view, slot, frame, cx)
     }
 
-    /// The style of a row with words and icons in it. When the layout states no
-    /// alignment, words that leave room beside them are in the middle, and the
-    /// rows of a text that fills the width are at the start.
+    /// The style of the frame of a label or button in `slot`. In one of free width the words are
+    /// in a row in it, else it is that row.
     pub(super) fn words_layout(
         &self,
         appearance: &TextAppearance,
+        slot: Slot,
         cx: &mut Context<Self>,
     ) -> StyleRefinement {
-        let layout = self.text_style(appearance, cx).flex().items_center();
+        let mut layout = self.text_style(appearance, cx);
+        layout.refine(&if slot.fits_content() {
+            style::one_cell()
+        } else {
+            self.words_row(appearance)
+        });
+        layout
+    }
+
+    /// The style of a row with words and icons in it. When the layout states no
+    /// alignment, words that leave room beside them are in the middle, and the
+    /// rows of a text that fills the width are at the start.
+    fn words_row(&self, appearance: &TextAppearance) -> StyleRefinement {
+        let layout = StyleRefinement::default().flex().items_center();
         let layout = match appearance.alignment {
             Some(TextAlignment::Center) | None => layout.justify_center(),
             // GPUI's start is the left side also in a reversed row.
@@ -203,6 +216,11 @@ impl SceneView {
         let start = icon("icon_start", content.icon_start, true);
         let end = icon("icon_end", content.icon_end, false);
         let words = start.into_iter().chain([words]).chain(end);
+        if slot.fits_content() {
+            let mut row = div().min_w_0().children(words);
+            row.style().refine(&self.words_row(content.appearance));
+            return [row.into_any_element()].into_iter().chain(aside).collect();
+        }
         words.chain(aside).collect()
     }
 

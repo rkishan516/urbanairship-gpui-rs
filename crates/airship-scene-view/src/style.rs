@@ -75,6 +75,8 @@ impl Extent {
 pub(crate) enum Shrink {
     #[default]
     ToContent,
+    /// To its longest word, in a row that says in the end how wide it is.
+    ToWords,
     ToNothing,
     /// To nothing, before anything else gives way.
     First,
@@ -83,6 +85,8 @@ pub(crate) enum Shrink {
     /// To the room of the parent, for what hugs its content and scrolls it.
     ToRoom,
     Never,
+    /// Never, and it can be wider than the parent, for the content of a scroll area.
+    PastRoom,
 }
 
 /// The place that a parent gives to a view.
@@ -163,11 +167,18 @@ impl Slot {
         self.width.is_whole()
     }
 
+    /// Whether the content has to find out how much of the room it takes. A row of flexbox cannot,
+    /// see [`one_cell`].
+    pub fn fits_content(self) -> bool {
+        !self.width.is_known() && self.shrink != Shrink::ToWords
+    }
+
     pub fn apply<E: Styled>(self, element: E) -> E {
         let element = match self.width {
             Extent::Points(value) => element.w(px(value)),
             Extent::Part(part) => element.w(relative(part)).min_w_0(),
-            Extent::Hug => element.min_w_0(),
+            Extent::Hug if self.shrink == Shrink::PastRoom => element.min_w_0(),
+            Extent::Hug => element.min_w_0().max_w_full(),
         };
         let element = match self.height {
             Extent::Points(value) => element.h(px(value)),
@@ -175,12 +186,12 @@ impl Slot {
             Extent::Hug => element,
         };
         let mut element = match self.shrink {
-            Shrink::ToContent => element,
+            Shrink::ToContent | Shrink::ToWords => element,
             Shrink::ToNothing => element.min_w_0().min_h_0(),
             Shrink::First => shrinking(element, SHRINKS_FIRST),
             Shrink::Second => shrinking(element, SHRINKS_SECOND),
             Shrink::ToRoom => element.min_h_0().max_h_full(),
-            Shrink::Never => element.flex_none(),
+            Shrink::Never | Shrink::PastRoom => element.flex_none(),
         };
         element.style().align_self = self.align;
         match self.aspect_ratio {
@@ -370,6 +381,14 @@ pub(crate) fn round_half_up<E: Styled>(panel: E, window: &Window) -> E {
         .mr(relative(-part))
         .mt(relative(part))
         .mb(relative(-part))
+}
+
+/// A grid of one cell that is as wide as its content and no wider than the room. A row of flexbox
+/// takes the width of its content whatever the room is, so one of free width goes into such a
+/// cell.
+pub(crate) fn one_cell() -> StyleRefinement {
+    let grid = StyleRefinement::default().grid();
+    grid.grid_cols_max_content(1).grid_rows(1)
 }
 
 /// Cuts what does not fit. The view still takes the room that its content needs.
