@@ -363,6 +363,34 @@ fn a_dragged_link_presses_no_button(cx: &mut TestAppContext) {
     }
 }
 
+/// As when the window loses the mouse during the press.
+#[gpui::test]
+fn a_press_on_a_link_without_a_release_keeps_no_click_from_the_next_button(
+    cx: &mut TestAppContext,
+) {
+    let line = |view| sized(json!(200), json!(40), view);
+    let buttons = vec![
+        line(button("go", json!({ "label": link() }))),
+        line(button("other", json!({}))),
+    ];
+    let view = list("vertical", buttons);
+    for moved in [0., 8.] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, full(view.clone()));
+        let (start, other) = (scene.at("go").center(), scene.at("other").center());
+        scene.press_down(start, 1, Modifiers::none());
+        let to = start + point(px(moved), px(0.));
+        let keys = Modifiers::none();
+        scene.cx.simulate_mouse_move(to, MouseButton::Left, keys);
+        scene.take_events();
+        scene.press_down(other, 1, keys);
+        scene.release(other);
+        let reports = scene.reports();
+        let tapped = reports.iter().filter(|it| it[0] == "in_app_button_tap");
+        assert_eq!(tapped.count(), 1, "after {moved} px");
+    }
+}
+
 #[gpui::test]
 fn a_link_in_a_toggle_layout_switches_the_toggle(cx: &mut TestAppContext) {
     let view = json!({ "type": "basic_toggle_layout", "identifier": "news", "view": link() });

@@ -8,9 +8,9 @@ use std::{
 use gpui::{
     AlignSelf, App, AvailableSpace, Bounds, ContentMask, CursorStyle, DispatchPhase, Display,
     Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, LayoutId, Length, MouseMoveEvent, Pixels, Point,
-    Position, ShapedLine, SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle,
-    UnderlineStyle, Window, fill, point, px, relative, size,
+    HitboxBehavior, Hsla, InspectorElementId, LayoutId, Length, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, Position, ShapedLine, SharedString, Size, StrikethroughStyle,
+    Style, TextAlign, TextStyle, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
 use super::{
@@ -18,7 +18,7 @@ use super::{
     bidi::Order,
     joined::joined,
     layout::{Flow, Mark, Run, Source, TextPlace},
-    placement,
+    placement, set_pressed,
 };
 use crate::{focus_ring::FocusRing, font_features};
 
@@ -701,6 +701,13 @@ impl Element for RichTextElement {
             None => words.for_each(|it| paint_words(it, window, cx)),
         }
         if let Some(press) = self.link_press.clone() {
+            // The release of the last press can be lost, as when the window loses the mouse.
+            let last = press.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    last.update(cx, |last, cx| set_pressed(last, None, cx));
+                }
+            });
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture {
                     press.update(cx, |press, _| {
