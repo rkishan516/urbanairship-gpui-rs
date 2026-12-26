@@ -575,7 +575,8 @@ fn label_buttons_in_a_nested_low_column_of_automatic_width_shrink(cx: &mut TestA
     }
 }
 
-/// The row gets the 30 that the box leaves of 70. The buttons in it are higher.
+/// The row gets the 30 that the box leaves of 70. The buttons in it are higher. One without a place
+/// is centred, like in a row with room.
 #[gpui::test]
 fn items_too_high_for_a_low_row_go_past_the_edges_that_they_are_not_placed_at(
     cx: &mut TestAppContext,
@@ -600,7 +601,8 @@ fn items_too_high_for_a_low_row_go_past_the_edges_that_they_are_not_placed_at(
     let end = f32::from(bottom.bottom() - row);
     assert!((middle - 15.).abs() <= 1., "{middle}");
     assert!((end - 30.).abs() <= 1., "{end}");
-    assert_eq!(unplaced.top(), row);
+    let unplaced = f32::from(unplaced.center().y - row);
+    assert!((unplaced - 15.).abs() <= 1., "{unplaced}");
 }
 
 /// Without a spacing and with items of automatic size only, but as wide as its parent.
@@ -617,4 +619,92 @@ fn label_buttons_of_automatic_width_in_a_nested_low_column_lie_over_each_other(
     let mut scene = scene(cx, list("vertical", vec![column]));
     let [up, down] = ["up", "down"].map(|it| f32::from(scene.at(it).top()));
     assert!((down - up - 24.).abs() <= 1., "{up} {down}");
+}
+
+/// Where the row has a stated height, an item of automatic height is at most as high, and what is
+/// in it starts at its top. Items of other sizes stay in the middle.
+#[gpui::test]
+fn only_items_of_automatic_height_start_at_the_top_of_a_row_that_is_too_low(
+    cx: &mut TestAppContext,
+) {
+    let text = |name: &str| merged(label(&rows(6)), json!({ "identifier": name }));
+    let row = list(
+        "horizontal",
+        vec![
+            sized(
+                json!(70),
+                json!("auto"),
+                button("auto", json!({ "label": text("words") })),
+            ),
+            sized(
+                json!("50%"),
+                json!("auto"),
+                list(
+                    "vertical",
+                    vec![sized(json!("100%"), json!(80), button("part", json!({})))],
+                ),
+            ),
+            sized(json!(50), json!(80), button("stated", json!({}))),
+        ],
+    );
+    let column = list("vertical", vec![sized(json!("100%"), json!(40), row)]);
+    let mut scene = scene(cx, column);
+    let [auto, part, stated] = ["auto", "part", "stated"].map(|it| scene.at(it));
+    assert_eq!(f32::from(auto.top()), 0.);
+    assert_eq!(f32::from(part.top()), -20.);
+    assert_eq!(f32::from(stated.top()), -20.);
+}
+
+/// A dialog of automatic height over the window: content that scrolls, and a button below it.
+fn dialog(rows: usize, height: Value) -> Value {
+    let boxes = (0..rows).map(|_| block(json!(40), "#00FF00")).collect();
+    let scroll = json!({
+        "type": "scroll_layout",
+        "direction": "vertical",
+        "view": list("vertical", boxes),
+    });
+    let items = vec![
+        sized(json!("100%"), height, scroll),
+        sized(json!("100%"), json!(48), button("go", json!({}))),
+    ];
+    let middle = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+    let column = merged(
+        sized(json!("90%"), json!("auto"), list("vertical", items)),
+        middle,
+    );
+    json!({ "type": "container", "items": [column] })
+}
+
+#[gpui::test]
+fn a_button_below_long_content_in_a_container_stays_in_the_window(cx: &mut TestAppContext) {
+    let mut scene = scene(cx, dialog(30, json!("100%")));
+    let go = scene.at("go");
+    assert_eq!([go.top(), go.bottom()], [px(592.), px(640.)]);
+    let first = |scene: &mut Scene| scene.boxes("panel", 0x00FF00)[0];
+    assert_eq!(first(&mut scene)[1], 0.);
+    scene.wheel(point(px(200.), px(300.)), point(px(0.), px(-20.)));
+    scene.wait(0.5);
+    assert_eq!(first(&mut scene)[3], 20.);
+    scene.click("go");
+    let taps = scene.reports().into_iter();
+    assert_eq!(taps.filter(|it| it[0] == "in_app_button_tap").count(), 1);
+}
+
+/// With 100% and more in it, the column takes the whole height of its place.
+#[gpui::test]
+fn a_button_below_short_content_in_a_container_is_at_the_end_of_the_window(
+    cx: &mut TestAppContext,
+) {
+    let go = scene(cx, dialog(2, json!("100%"))).at("go");
+    assert_eq!([go.top(), go.bottom()], [px(592.), px(640.)]);
+}
+
+/// Content that scrolls takes no more of the window than what is below it leaves.
+#[gpui::test]
+fn a_button_below_long_content_of_automatic_height_stays_in_the_window(cx: &mut TestAppContext) {
+    let mut scene = scene(cx, dialog(30, json!("auto")));
+    let go = scene.at("go");
+    assert_eq!([go.top(), go.bottom()], [px(592.), px(640.)]);
+    let first = |scene: &mut Scene| scene.boxes("panel", 0x00FF00)[0];
+    assert_eq!(first(&mut scene)[1], 0.);
 }

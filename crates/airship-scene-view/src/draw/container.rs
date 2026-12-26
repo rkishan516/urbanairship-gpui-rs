@@ -48,7 +48,7 @@ impl SceneView {
         let mut children = self.draw_backdrops(view.id, &container.backgrounds, inside, cx);
         let mut layers = Layers::default();
         for item in &container.items {
-            let (position, margin) = place_of(item, inside);
+            let (position, mut margin) = place_of(item, inside);
             // In a container that hugs its content, a part of the height means a
             // part of what the other items need.
             let follows = has_natural_height
@@ -63,7 +63,15 @@ impl SceneView {
             }
             let across = style::across(position.horizontal, is_rtl);
             let down = style::down(position.vertical);
-            let mut slot = Slot::new(item.size, parent).in_corners_of(parent, across, down);
+            let mut slot = Slot::new(item.size, parent);
+            if item.size.height == Dimension::Auto
+                && inside.height.is_known()
+                && self.fills_height(&item.view)
+            {
+                slot = Slot::new(whole_height(item.size), parent);
+                (margin.top, margin.bottom) = (0., 0.);
+            }
+            let mut slot = slot.in_corners_of(parent, across, down);
             if has_only_parts && is_lesser_part(slot.width) && !inside.width.is_known() {
                 slot.width = Extent::Hug;
             }
@@ -73,6 +81,10 @@ impl SceneView {
             let hugs_height = !slot.height.is_known();
             if hugs_height && !inside.height.is_known() && can_scroll(&item.view) {
                 slot.shrink = Shrink::ToRoom;
+            } else if hugs_height && gives_way(&item.view) {
+                // On the web, content that scrolls takes no more of the window than what is below
+                // it leaves, however low the container is.
+                slot.shrink = Shrink::UpTo(window.viewport_size().height.into());
             }
             let mut open_edges = style::open_edges(item.size, margin, is_rtl);
             let is_padded = can_pad(slot, margin, is_rtl) && !self.is_outgrown(&item.view, slot);
@@ -100,6 +112,25 @@ impl SceneView {
             children.push(child.into_layer(layer).within(cell).finish());
         }
         self.frame_of_container(view, slot, children, cx)
+    }
+
+    /// Whether `view` is a column of automatic height that takes all of a height that is known.
+    /// The Web SDK does so where parts that make a whole share the column with another item, so
+    /// that a button below content that scrolls keeps its place.
+    fn fills_height(&self, view: &View) -> bool {
+        let ViewKind::LinearLayout(column) = &view.kind else {
+            return false;
+        };
+        let shown = column.items.iter();
+        let shown = shown.filter(|item| self.state.is_visible(item.view.id));
+        let parts = shown.map(|item| match item.size.height {
+            Dimension::Percent(part) => Some(part),
+            Dimension::Auto | Dimension::Points(_) => None,
+        });
+        let parts: Vec<_> = parts.collect();
+        column.direction == Direction::Vertical
+            && parts.contains(&None)
+            && parts.iter().flatten().sum::<f64>() >= 100.
     }
 
     fn frame_of_container(
@@ -200,6 +231,8 @@ impl SceneView {
             is_vertical && !inside.height.is_known() && inside.width.is_known();
         let is_full = is_vertical && self.is_full(linear, &shown, inside);
         let most = inside.known_height().filter(|_| is_full);
+        // On the web such a row keeps its height, and the column cuts it.
+        let is_cut = matches!(slot.shrink, Shrink::UpTo(_));
         let mut items = Vec::new();
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
@@ -254,14 +287,10 @@ impl SceneView {
                 slot.align = item.position.map(across).map(align);
             } else {
                 let down = item.position.map(|it| align(style::down(it.vertical)));
-                // In a row that gets less than its own height, only a stated place moves an item
-                // past the edges.
-                let is_placed_in_low =
-                    down.is_some() && !slot.height.is_known() && !inside.height.is_known();
-                if is_placed_in_low || fits_height(slot, item.margin, inside) {
-                    slot.align = down;
-                } else {
+                if is_cut || shows_top(item, slot, inside) {
                     cell = Some(high_cell(&mut slot, item.margin, down, shares_width));
+                } else {
+                    slot.align = down;
                 }
             }
             if !is_vertical
@@ -706,15 +735,21 @@ pub(super) fn inner_ring() -> FocusRing {
     }
 }
 
-/// Whether it is known by now that an item in `slot` is no higher than the row it is in.
-fn fits_height(slot: Slot, margin: Margin, row: Slot) -> bool {
-    match (slot.height, row.height) {
-        (Extent::Part(_), _) => true,
-        (Extent::Points(height), Extent::Points(room)) => {
-            px(height) + style::points(margin.top + margin.bottom) <= px(room)
-        }
-        _ => false,
+/// Whether an item that is too high for its `row` shows its top wherever it is placed. On the web a
+/// text or a button is no higher than a row of stated height, and what is in it starts at its top.
+/// The same holds for what is not placed in a row of automatic size that a column makes lower, and
+/// for a text that takes a part of a row of automatic height. The others are in the middle of the
+/// row, or where they are placed.
+fn shows_top(item: &LinearItem, slot: Slot, row: Slot) -> bool {
+    if slot.height.is_known() {
+        return false;
     }
+    let is_part = matches!(slot.width, Extent::Part(_));
+    if row.height.is_known() {
+        return !is_part || !matches!(item.view.kind, ViewKind::LinearLayout(_));
+    }
+    let is_text = is_part && !is_label_button(&item.view);
+    item.position.is_none() && (!row.width.is_known() || is_text)
 }
 
 /// Takes the width of an item in a row over into a cell that is as high as the row. Its one line
@@ -773,6 +808,13 @@ fn size_in(linear: &LinearLayout, item: &LinearItem) -> Size {
     size
 }
 
+fn whole_height(size: Size) -> Size {
+    Size {
+        height: Dimension::Percent(100.),
+        ..size
+    }
+}
+
 fn is_label_button(view: &View) -> bool {
     matches!(button_content(view), Some(ButtonContent::Label { .. }))
 }
@@ -827,6 +869,23 @@ fn shrink(slot: Slot, view: &View, is_vertical: bool) -> Shrink {
         Extent::Part(_) => Shrink::First,
         Extent::Hug if is_vertical && can_scroll(view) => Shrink::Second,
         Extent::Hug => Shrink::ToNothing,
+    }
+}
+
+/// Whether a scroll layout in a `view` of automatic height gets its own height from its content.
+fn gives_way(view: &View) -> bool {
+    let is_auto = |size: Size| size.height == Dimension::Auto;
+    match &view.kind {
+        ViewKind::ScrollLayout(scroll) => scroll.direction == Direction::Vertical,
+        ViewKind::LinearLayout(linear) => {
+            let mut items = linear.items.iter();
+            items.any(|item| is_auto(item.size) && gives_way(&item.view))
+        }
+        ViewKind::Container(container) => {
+            let mut items = container.items.iter();
+            items.any(|item| is_auto(item.size) && gives_way(&item.view))
+        }
+        _ => false,
     }
 }
 
