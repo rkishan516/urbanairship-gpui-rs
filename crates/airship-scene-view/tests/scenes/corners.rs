@@ -329,3 +329,40 @@ fn the_mark_of_a_square_view_is_cut_by_the_round_corners_around_it(cx: &mut Test
         [false, true, true, false]
     );
 }
+
+/// The item begins 10 points beside a corner of 40 points of its container. At a height of 10.5
+/// the arc passes 13 points from the side, and at a height of 1.5 it is 29.2 points.
+#[gpui::test]
+fn a_box_beside_a_corner_is_cut_at_the_outline_only(cx: &mut TestAppContext) {
+    const FILL: u32 = 0xFF0000;
+    const LINE: u32 = 0x0000FF;
+    const PAGE: u32 = 0xFFFFFF;
+    let line = json!({ "stroke_width": 4, "stroke_color": hex(BLUE) });
+    let round = merged(line.clone(), json!({ "radius": 6 }));
+    for (look, edge) in [
+        (json!({}), FILL),
+        (json!({ "border": line }), LINE),
+        (json!({ "border": round }), LINE),
+    ] {
+        let mut cx = cx.clone();
+        let item = json!({
+            "position": { "horizontal": "center", "vertical": "top" },
+            "size": { "width": 280, "height": 100 }, "view": merged(empty(RED), look),
+        });
+        let around = json!({ "type": "container", "items": [item], "border": { "radius": 40 } });
+        let start = json!({ "horizontal": "start", "vertical": "top" });
+        let around = sized(json!(300), json!(200), around);
+        let around = merged(around, json!({ "position": start }));
+        let size = json!({ "size": { "width": 300, "height": 200 } });
+        let page = json!({ "type": "container", "items": [around] });
+        let mut scene = Scene::settled(&mut cx, layout(&modal(size, json!({}), page)));
+        let panel = scene.at("panel").origin;
+        let mut colors = |places: [(f32, f32); 4]| {
+            places.map(|(x, y)| scene.color_at(panel + point(px(x), px(y))))
+        };
+        let beside = [(11.5, 10.5), (13.5, 10.5), (15.5, 10.5), (284.5, 10.5)];
+        assert_eq!(colors(beside), [PAGE, edge, FILL, FILL], "{edge:x}");
+        let above = [(27.5, 1.5), (31.5, 1.5), (268.5, 1.5), (272.5, 1.5)];
+        assert_eq!(colors(above), [PAGE, edge, edge, PAGE], "{edge:x}");
+    }
+}

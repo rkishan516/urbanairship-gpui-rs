@@ -24,7 +24,7 @@ pub use decode::{ImageError, LoadedImage};
 use exact::{Area, exact_canvas};
 pub use placed::PlacedImage;
 
-use crate::round_clip::{self, RoundedRect};
+use crate::round_clip::RoundedRect;
 
 /// Fetches the bytes of an image. The entity polls the future on GPUI's
 /// executor, so a loader that needs tokio has to spawn there itself.
@@ -383,9 +383,7 @@ impl Render for RemoteImage {
             let radii = rounded.corner_radii.to_pixels(window.rem_size());
             let placed = area.pixels(fit.place(area.exact, natural), window.scale_factor());
             let outline = RoundedRect::new(area.painted, radii);
-            if let Some(shown) = round_clip::picture(outline, placed) {
-                copies.paint(frame, placed, shown, window);
-            }
+            copies.paint(frame, placed, outline, window);
         }))
     }
 }
