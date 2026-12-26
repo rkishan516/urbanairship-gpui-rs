@@ -378,6 +378,135 @@ fn several_steps_at_once_view_only_the_page_they_end_on() {
 }
 
 /// Played on Web SDK 2.25.2.
+/// A page that is left before the tap is over was viewed, but it never began.
+/// Played on Web SDK 2.25.2.
+#[test]
+fn a_page_that_is_left_at_once_does_not_run_its_actions() {
+    let act = |name: &str| json!({ "type": "airship_action", "actions": { name: true } });
+    let set = json!({
+        "type": "state_action", "action": { "type": "set", "key": "on", "value": true },
+    });
+    let next = &steps(&["next"])[0];
+    for (display, tap) in [
+        (vec![act("p2"), next.clone()], vec![next.clone()]),
+        (vec![act("p2"), set.clone()], vec![next.clone()]),
+        (vec![act("p2")], vec![next.clone(), set]),
+    ] {
+        let begins =
+            |name: &str| json!([{ "identifier": name, "delay": 0, "outcomes": [act(name)] }]);
+        let second =
+            json!({ "display_outcomes": display, "automated_actions": begins("p2 began") });
+        let third = json!({ "automated_actions": begins("p3 began") });
+        let pages = pager(vec![
+            plain("p1"),
+            page("p2", second),
+            page("p3", third),
+            plain("p4"),
+        ]);
+        let on = json!({ "state_triggers": [{
+            "identifier": "on", "trigger_when_state_matches": key_equals("on", json!(true)),
+            "on_trigger": { "outcomes": [next] },
+        }] });
+        let go = button("go", json!({ "outcomes": tap }));
+        let mut stage = Stage::new(with_state(controller(pages, vec![label("on", on), go])));
+        let (reports, actions) = tap_go(&mut stage);
+        assert_eq!(reports, ["in_app_page_view p2", "in_app_page_view p3"]);
+        assert_eq!(actions, ["p2", "p3 began"]);
+        assert_eq!(stage.scene.next_deadline(), None);
+    }
+}
+
+/// The page where a tap runs out of steps is viewed with that tap.
+#[test]
+fn a_turn_with_too_many_steps_still_ends_at_once() {
+    let mut outcomes = ["next", "previous"].repeat(600);
+    outcomes.insert(0, "next");
+    let go = button("go", json!({ "outcomes": steps(&outcomes) }));
+    let pages = pager(vec![plain("p1"), plain("p2"), plain("p3"), plain("p4")]);
+    let mut stage = Stage::new(controller(pages, vec![go]));
+    let (reports, _) = tap_go(&mut stage);
+    let [view] = &reports[..] else {
+        panic!("{reports:?}");
+    };
+    assert!(view.starts_with("in_app_page_view"), "{view}");
+    stage.wait(1.0);
+    assert!(stage.take_reports().is_empty());
+}
+
+/// Whether a pager shows can depend on the state. Its second page notes that
+/// it came on screen, and goes on after 3 s.
+fn hideable_tour(tap: Value) -> Stage {
+    let second = json!({
+        "display_outcomes": [{ "type": "airship_action", "actions": { "seen": true } }],
+        "automated_actions": [
+            { "identifier": "auto", "delay": 3, "outcomes": steps(&["next"]) },
+        ],
+    });
+    let mut pages = pager(vec![plain("p1"), page("p2", second), plain("p3")]);
+    pages["visibility"] = json!({
+        "default": true, "invert_when_state_matches": key_equals("off", json!(true)),
+    });
+    let views = vec![
+        button("go", json!({ "outcomes": tap })),
+        button("turn", json!({ "outcomes": steps(&["next"]) })),
+        setter("hide", "off", json!(true)),
+        setter("show", "off", json!(false)),
+    ];
+    Stage::new(with_state(controller(pages, views)))
+}
+
+/// Played on Web SDK 2.25.2.
+#[test]
+fn a_pager_that_was_switched_off_starts_its_page_anew() {
+    let mut stage = hideable_tour(json!([]));
+    stage.tap("turn");
+    stage.wait(2.0);
+    stage.tap("hide");
+    stage.take_report_types();
+    stage.wait(5.0);
+    stage.tap("show");
+    let reports = stage.take_reports();
+    let views: Vec<_> = reports
+        .iter()
+        .filter(|it| it[0] == "in_app_page_view")
+        .collect();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0][1]["page_identifier"], "p2");
+    assert_eq!(views[0][1]["viewed_count"], 2);
+    stage.wait(2.5);
+    assert_eq!(page_of(&stage), 1);
+    stage.wait(0.5);
+    assert_eq!(page_of(&stage), 2);
+    let pages: Vec<_> = pages_of_the_summary(&mut stage)
+        .into_iter()
+        .map(|(page, time)| format!("{page} {time}"))
+        .collect();
+    assert_eq!(pages, ["p1 0.000", "p2 7.000", "p2 3.000", "p3 2.000"]);
+}
+
+/// Played on Web SDK 2.25.2.
+#[test]
+fn a_turn_ends_when_the_pager_is_on_screen() {
+    let hide = json!({
+        "type": "state_action", "action": { "type": "set", "key": "off", "value": true },
+    });
+    for first in [true, false] {
+        let mut tap = vec![steps(&["next"])[0].clone(), steps(&["next"])[0].clone()];
+        tap.insert(if first { 0 } else { 2 }, hide.clone());
+        let mut stage = hideable_tour(json!(tap));
+        let (reports, _) = tap_go(&mut stage);
+        assert!(reports.is_empty(), "{reports:?}");
+        stage.wait(1.0);
+        stage.tap("show");
+        let reports = stage.take_report_types();
+        let seen: Vec<_> = reports
+            .iter()
+            .filter(|it| *it != "in_app_button_tap")
+            .collect();
+        assert_eq!(seen, ["in_app_pager_completed", "in_app_page_view"]);
+    }
+}
+
 #[test]
 fn a_step_that_closes_the_scene_leaves_the_page_before_it_unseen() {
     let mut outcomes = steps(&["next", "next"]);
@@ -1116,4 +1245,20 @@ fn an_indicator_reads_the_position_of_its_pager() {
     stage.tap("next");
     let position = stage.scene.pager(indicator.unwrap()).unwrap();
     assert_eq!((position.index, position.page), (1, 1));
+}
+
+/// The Web SDK switches it off, also when the pager is right beside it.
+#[test]
+fn a_button_outside_every_pager_has_no_page_to_go_to() {
+    let tour = controller(pager(vec![plain("one"), plain("two")]), vec![]);
+    let of_a_form = button(
+        "sender",
+        json!({ "enabled": ["form_validation", "form_submission"] }),
+    );
+    let mut stage = Stage::new(column(vec![next(), back(), of_a_form, tour]));
+    assert!(!stage.is_enabled("next"));
+    assert!(!stage.is_enabled("back"));
+    assert!(stage.is_enabled("sender"), "no form holds it back");
+    stage.tap("next");
+    assert_eq!(stage.take_report_types(), Vec::<String>::new());
 }

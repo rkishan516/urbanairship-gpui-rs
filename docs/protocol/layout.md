@@ -258,7 +258,9 @@ comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_
 fires, and after that it fires at the next change also if the state matched all along. What one tap sets
 and changes again does not count. A chain of triggers runs to its end. Triggers that set each other off
 in a circle never end on web. Here they stop once the scene is as it was before, so after one round, and any
-chain stops after 100 rounds of triggers for one event from outside.
+chain stops after 100 rounds of triggers for one event from outside. All that follows from one such event
+ends after 1000 outcomes and reports, also when a single button lists more. The page where the scene stops
+is still reported with that event.
 
 ## Outcomes
 
@@ -290,6 +292,13 @@ do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
 Until then the view itself takes no tap. What is inside it still does, as on the web and on Android.
+Outside every pager, also right beside one, `pager_next` and `pager_previous` never hold. Outside every
+form the other two always do. A name that is not listed here is passed over. All of this is as on web.
+
+Buttons go by it, and so do the tap handlers of every other view. An input does not: a text input,
+dropdown, toggle, checkbox, radio button, score or toggle layout with `enabled` can be used all the time
+and is not dimmed, until its form is submitted. Only its tap handlers wait. `enabled` on a form, or on
+the controller of checkboxes, radio buttons or a score, holds nothing back. This too is as on web.
 
 ## Pagers
 
@@ -315,7 +324,16 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 - Several page steps at once, in one list of outcomes, are one turn, as on web. Only the page they end
   on is viewed. The pages in between are not in the summary, and their actions do not run. Steps that
   end where they began view nothing. Coming to the last page on the way completes a pager without
-  `branching`. When the last step closes the scene, the page before it is not viewed either.
+  `branching`. One with `branching` is completed on the page where the turn ends. When the last step
+  closes the scene, the page before it is not viewed either.
+- A pager that the state switches off and on again (`visibility`, its own or of a view around it) starts
+  its page anew, as on web: it is viewed once more, `display_outcomes` and `automated_actions` run again
+  and the clock begins at 0. The time without the pager counts for the view before. A turn ends when the
+  pager shows: until then the new page is neither viewed nor does it complete the pager. When one list of
+  outcomes hides the pager first and then ends on the page where it began, Web 2.25.2 completes it at
+  once.
+- A page that is left at once by its own `display_outcomes` or by a trigger is viewed and those actions
+  run, but none of its `automated_actions`, also those without a delay. As on web.
 
 ### Triggers at open
 
@@ -356,7 +374,19 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   a new page, an edit in another form, or a value of the state that changes or expires. What leads to
   nothing does not count, such as another press of the same button, and neither do Escape, a press
   outside and a view that only dismisses. So a button that closes the scene within the second holds
-  the answers back, unless the exit takes longer than the second.
+  the answers back, unless the exit takes longer than the second. A verdict that would come just when
+  the exit ends (`transition.out.duration_milliseconds`) does not come.
+- What the clock of a page does holds up an `on_demand` form, as on web: beside a story that turns more
+  often than once a second it gets no verdict. It never holds up an `immediate` form, whose verdict
+  comes within the usual second and changes with its answers. Web 2.25.2 calls an `immediate` form beside
+  a page that turns by itself `valid` with the first edit, and leaves it so also when a required field is
+  emptied again.
+- A page action that still waits for its delay does not hold the answers back here. On Web 2.25.2 the
+  verdict of an `on_demand` form comes only after it, so that with an action after 5 s the answers go out
+  after more than 5 s, or not at all if the user closes the scene before that.
+- Forms whose second ends at the same moment go out in the order of the layout, whichever button was
+  pressed first, and a form inside another one before that one. The answers of such a form are then
+  part of those of the form around it. Web 2.25.2 loses them if both end at once.
 - With `immediate` an edit of a text makes the form `validating` too. Any other edit takes it back to
   `pending_validation`, and a button that was waiting does nothing more.
 - `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.

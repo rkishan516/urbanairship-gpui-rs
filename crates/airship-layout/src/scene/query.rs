@@ -131,17 +131,25 @@ impl SceneState {
 
     /// Whether the view itself takes input. Draw a control dimmed when not.
     /// What is inside a view that takes none may take some all the same.
+    ///
+    /// An input goes by its form alone: the Web SDK passes over its `enabled`.
     pub fn is_enabled(&self, node: NodeId) -> bool {
         let Some(it) = self.nodes.get(&node) else {
             return false;
         };
-        if !self.allows(&it.view.common.enable_behaviors, node) {
-            return false;
+        if is_input(&it.view.kind) {
+            it.scope.form.is_none_or(|it| !self.is_submitted(it))
+        } else {
+            self.allows(&it.view.common.enable_behaviors, node)
         }
-        match &it.view.kind {
-            kind if is_input(kind) => it.scope.form.is_none_or(|it| !self.is_submitted(it)),
-            _ => true,
-        }
+    }
+
+    /// Whether a tap runs the tap handlers of the view. Those of an input go by
+    /// its `enabled`, which the input itself does not.
+    pub(super) fn runs_tap_handlers(&self, node: NodeId) -> bool {
+        self.nodes.get(&node).is_some_and(|it| {
+            self.is_enabled(node) && self.allows(&it.view.common.enable_behaviors, node)
+        })
     }
 
     /// Whether the message as a whole takes a click, see
@@ -170,9 +178,9 @@ impl SceneState {
         );
         let handles_taps = || {
             let handlers = &it.view.common.event_handlers;
-            handlers.iter().any(|it| it.event == EventKind::Tap)
+            handlers.iter().any(|it| it.event == EventKind::Tap) && self.runs_tap_handlers(node)
         };
-        (takes_taps || handles_taps()) && self.is_enabled(node)
+        (takes_taps && self.is_enabled(node)) || handles_taps()
     }
 
     /// Whether a checkbox, radio button, toggle or toggle layout is on.
