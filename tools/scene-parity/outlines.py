@@ -271,7 +271,8 @@ class Outlines:
         for area, body in zip(self.areas, self.bodies):
             seen = [colour for row in rows_into(area, body) for colour in row[1:OUTLINE]]
             most = max(set(seen), key=lambda colour: (seen.count(colour), colour))
-            found.append(most if is_square(body) and seen.count(most) >= EDGE_SHARE * len(seen) else None)
+            is_told = is_square(body) and seen.count(most) >= EDGE_SHARE * len(seen)
+            found.append(most if is_told else None)
         return found
 
     def hidden_lines(self):
