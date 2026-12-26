@@ -369,9 +369,10 @@ fn share(items: &mut [Item], room: f32) {
                 continue;
             }
             item.length = limited;
-            item.is_done = off.abs() < 1e-3
-                || (off > 0. && limited > length)
-                || (off < 0. && limited < length);
+            // Written so that lengths that are no numbers come to an end as well.
+            let is_off = off.abs() >= 1e-3;
+            item.is_done =
+                !is_off || (off > 0. && limited > length) || (off < 0. && limited < length);
         }
     }
 }

@@ -156,3 +156,15 @@ fn the_margins_of_a_part_are_the_least_width_of_a_column(cx: &mut TestAppContext
     let [_, blue] = seen(cx, cell(json!("100%"), json!("auto"), row));
     assert_eq!([blue[0][0], blue[0][2]], [0., 15.5]);
 }
+
+/// Each is so many times as large as the one around it that there is no number for it.
+#[gpui::test]
+fn boxes_without_end_come_to_an_end(cx: &mut TestAppContext) {
+    let mut view = label("x");
+    for _ in 0..14 {
+        view = stack(vec![centered(sized(json!("1e39%"), json!("1e39%"), view))]);
+    }
+    let column = list("vertical", vec![auto(view), red(json!(20), json!(20))]);
+    let [red, _] = seen(cx, cell(json!("100%"), json!("100%"), column));
+    assert_eq!(red[0][2], 20.);
+}
