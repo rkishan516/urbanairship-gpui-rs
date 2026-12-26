@@ -199,6 +199,7 @@ impl SceneView {
         let shows_buttons_in_full =
             is_vertical && !inside.height.is_known() && inside.width.is_known();
         let is_full = is_vertical && self.is_full(linear, &shown, inside);
+        let most = inside.known_height().filter(|_| is_full);
         let mut items = Vec::new();
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
@@ -228,8 +229,7 @@ impl SceneView {
                         slot.shrink = Shrink::ToContent;
                         slot.counts = true;
                     }
-                    Least::Nothing if is_full => slot.shrink = Shrink::Whole,
-                    Least::Nothing => {}
+                    Least::Nothing => slot.shrink = most.map_or(slot.shrink, Shrink::UpTo),
                 }
                 if inside.counts {
                     let is_kept = Some(place) <= last_kept && counts(&item.view, item.size);

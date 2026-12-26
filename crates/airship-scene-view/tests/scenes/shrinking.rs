@@ -417,6 +417,38 @@ fn a_text_that_has_no_room_left_shows_in_full(cx: &mut TestAppContext) {
     }
 }
 
+/// The margins alone fill these columns, so the texts show in full. The margins do not count for
+/// what is no higher than the column.
+#[gpui::test]
+fn a_text_between_margins_that_fill_the_column_shows_in_full(cx: &mut TestAppContext) {
+    for (room, count, margin, expected) in [(40, 1, 14, 16.8), (20, 2, 6, 20.), (20, 1, 10, 16.8)] {
+        for width in ["100%", "auto"] {
+            let text = |text: &str| {
+                let text = sized(json!(width), json!("auto"), label(text));
+                merged(
+                    text,
+                    json!({ "margin": { "top": margin, "bottom": margin } }),
+                )
+            };
+            let first: &'static str = rows(count).leak();
+            let second: &'static str = first.replace("One", "Another").leak();
+            let column = list("vertical", vec![text(first), text(second)]);
+            let low = sized(json!(300), json!(room), column);
+            let mut scene = scene(cx, list("vertical", vec![low]));
+            let shown = [first, second].map(|text| scene.at(text));
+            let step = expected + 2. * margin as f32;
+            for (text, top) in shown.iter().zip([margin as f32, margin as f32 + step]) {
+                let is_there = (text.top().as_f32() - top).abs() <= 0.6;
+                let is_as_high = (text.size.height.as_f32() - expected).abs() <= 0.6;
+                assert!(
+                    is_there && is_as_high,
+                    "{count} rows between {margin} in {room}: {shown:?}, not {expected} at {top}"
+                );
+            }
+        }
+    }
+}
+
 /// Each gives way by a part of its whole height, the padding of the buttons included, until the
 /// buttons are down to their padding. The Web SDK shows a text of 22 above buttons of 24.
 #[gpui::test]

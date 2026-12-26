@@ -87,8 +87,8 @@ pub(crate) enum Shrink {
     /// To the room of the parent, for what hugs its content and scrolls it.
     ToRoom,
     Never,
-    /// Never, but it is no higher than the parent.
-    Whole,
+    /// Never, but it is no higher than this.
+    UpTo(f32),
     /// Never, and it can be wider than the parent, for the content of a scroll area.
     PastRoom,
 }
@@ -176,7 +176,7 @@ impl Slot {
     pub fn around(mut self, margin: Margin) -> Self {
         self.width = self.width.plus(margin.start.max(0.) + margin.end.max(0.));
         self.height = self.height.plus(margin.top.max(0.) + margin.bottom.max(0.));
-        if let Shrink::DownTo(height) = &mut self.shrink {
+        if let Shrink::DownTo(height) | Shrink::UpTo(height) = &mut self.shrink {
             *height += (margin.top.max(0.) + margin.bottom.max(0.)) as f32;
         }
         self.aspect_ratio = None;
@@ -238,7 +238,7 @@ impl Slot {
             Shrink::Second => shrinking(element, SHRINKS_SECOND),
             Shrink::ToRoom => element.min_h_0().max_h_full(),
             Shrink::Never | Shrink::PastRoom => element.flex_none(),
-            Shrink::Whole => element.flex_none().max_h_full(),
+            Shrink::UpTo(height) => element.flex_none().max_h(px(height)),
         };
         // A part of a width that is not known yet counts as the content where it is the width,
         // and as nothing where it is the least one.
