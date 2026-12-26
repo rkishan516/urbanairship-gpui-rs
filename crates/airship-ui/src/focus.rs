@@ -24,6 +24,8 @@ actions!(
 const CONTEXT: &str = "AirshipFocusScope";
 /// Also in the key context of a scope that tab only leaves.
 const EXIT_ONLY: &str = "AirshipExitOnly";
+/// In the key context of what [`focus_first`] passes over.
+const NOT_FIRST: &str = "AirshipNotFirst";
 /// The key context of an open modal.
 pub(crate) const MODAL_CONTEXT: &str = "AirshipModal";
 
@@ -237,11 +239,30 @@ pub fn keeps_focus(window: &Window) -> bool {
     is_in_modal(window) || contexts.iter().any(|it| it.contains(EXIT_ONLY))
 }
 
-/// Focuses the first tab stop in `container`, or `container` itself if it has none.
+/// Makes [`focus_first`] pass over the tab stops in an element, which tab still reaches.
+#[doc(hidden)]
+pub fn not_focused_first<E: InteractiveElement>(element: E) -> E {
+    element.key_context(NOT_FIRST)
+}
+
+/// Focuses the first tab stop in `container` that is not in [`not_focused_first`], or `container`
+/// itself if it has none.
 #[doc(hidden)]
 pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus(container, cx);
     step_within(container, Window::focus_next, window, cx);
+    let first = window.focused(cx);
+    while window
+        .context_stack()
+        .iter()
+        .any(|it| it.contains(NOT_FIRST))
+    {
+        step_within(container, Window::focus_next, window, cx);
+        if window.focused(cx) == first {
+            window.focus(container, cx);
+            return;
+        }
+    }
 }
 
 fn step_within(
