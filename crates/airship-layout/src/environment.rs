@@ -1,7 +1,8 @@
 //! The host environment a layout adapts to, and the conditions that test it.
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::predicate::json_equal;
@@ -161,16 +162,35 @@ impl Environment {
 
 /// The tests that a selector applies. Every stated test must pass.
 ///
-/// Decoding is strict on purpose. A selector with an unknown value is dropped
+/// Decoding is strict on purpose. A selector with an unknown value, or with null, is dropped
 /// by its list, because reading it as "any" would make it match too much.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct Condition {
+    #[serde(default, deserialize_with = "stated")]
     pub platform: Option<Platform>,
+    #[serde(default, deserialize_with = "stated")]
     pub dark_mode: Option<bool>,
+    #[serde(default, deserialize_with = "stated")]
     pub window_size: Option<WindowSize>,
+    #[serde(default, deserialize_with = "stated")]
     pub orientation: Option<Orientation>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "named_values")]
     pub environment_conditions: IndexMap<String, Value>,
+}
+
+/// Decodes a value that may be left out, but not be null.
+fn stated<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+/// The Web SDK goes through what the value consists of, which is nothing for most odd values.
+fn named_values<'de, D: Deserializer<'de>>(d: D) -> Result<IndexMap<String, Value>, D::Error> {
+    match Value::deserialize(d)? {
+        Value::Object(values) => Ok(values.into_iter().collect()),
+        Value::Array(items) if !items.is_empty() => Err(D::Error::custom("a list")),
+        Value::String(text) if !text.is_empty() => Err(D::Error::custom("a text")),
+        _ => Ok(IndexMap::new()),
+    }
 }
 
 impl Condition {

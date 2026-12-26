@@ -5,7 +5,7 @@ use std::fmt;
 use serde::de::Visitor;
 use serde::{Deserialize, Deserializer};
 
-use super::color::LayoutColor;
+use super::color::{LayoutColor, or_rgb, or_unseen};
 use crate::environment::{Environment, Platform};
 use crate::lossy;
 
@@ -197,7 +197,7 @@ pub struct Border {
     pub corner_radius: Option<CornerRadius>,
     #[serde(deserialize_with = "lossy::field")]
     pub stroke_width: Option<f64>,
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "or_rgb::<_, 0>")]
     pub stroke_color: Option<LayoutColor>,
 }
 
@@ -246,6 +246,7 @@ pub struct ShadowStyles {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct BoxShadow {
+    #[serde(deserialize_with = "or_unseen")]
     pub color: LayoutColor,
     /// Spread.
     #[serde(default, deserialize_with = "lossy::field")]
@@ -289,7 +290,7 @@ pub enum TextStyle {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct TextAppearance {
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "or_rgb::<_, 0>")]
     pub color: Option<LayoutColor>,
     #[serde(deserialize_with = "lossy::field")]
     pub font_size: Option<f64>,
@@ -307,7 +308,7 @@ pub struct TextAppearance {
     pub line_height_multiplier: Option<f64>,
     #[serde(deserialize_with = "lossy::field")]
     pub kerning: Option<f64>,
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "or_rgb::<_, 0x757575>")]
     pub place_holder_color: Option<LayoutColor>,
 }
 
@@ -345,7 +346,7 @@ pub struct MarkdownAppearance {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct AnchorAppearance {
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "or_rgb::<_, 0x0000EE>")]
     pub color: Option<LayoutColor>,
     #[serde(deserialize_with = "lossy::list")]
     pub styles: Vec<TextStyle>,
@@ -354,7 +355,7 @@ pub struct AnchorAppearance {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct HighlightAppearance {
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "or_rgb::<_, 0xFFFF00>")]
     pub color: Option<LayoutColor>,
     #[serde(deserialize_with = "lossy::field")]
     pub corner_radius: Option<f64>,

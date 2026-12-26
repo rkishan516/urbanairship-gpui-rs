@@ -4,7 +4,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use super::color::{LayoutColor, or_unpainted, unpainted};
+use super::color::{LayoutColor, or_rgb, or_unpainted, unpainted};
 use super::style::{Border, Position, TextAppearance};
 use crate::environment::{Condition, Environment};
 use crate::lossy;
@@ -102,14 +102,25 @@ pub enum ShapeKind {
 pub struct Shape {
     #[serde(rename = "type")]
     pub kind: ShapeKind,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "outline")]
     pub border: Option<Border>,
     #[serde(default, deserialize_with = "lossy::field")]
     pub scale: Option<f64>,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "or_rgb::<_, 0>")]
     pub color: Option<LayoutColor>,
     #[serde(default, deserialize_with = "lossy::field")]
     pub aspect_ratio: Option<f64>,
+}
+
+/// Unlike the border of a view, an outline is not black if its colour is unknown. It is not drawn.
+fn outline<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Border>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    let stroke_color = LayoutColor::deserialize(&value["stroke_color"]).ok();
+    let border = Option::<Border>::deserialize(value).unwrap_or_default();
+    Ok(border.map(|border| Border {
+        stroke_color,
+        ..border
+    }))
 }
 
 /// What a selectable control draws in one state: shapes from back to front,
@@ -332,8 +343,18 @@ pub struct Gradient {
     /// Degrees, clockwise from "towards the top". Read it with [`Self::angle`].
     #[serde(default, rename = "angle", deserialize_with = "lossy::field")]
     pub stated_angle: Option<f64>,
-    #[serde(deserialize_with = "lossy::list")]
+    #[serde(deserialize_with = "stops")]
     pub stops: Vec<GradientStop>,
+}
+
+/// A browser does not draw a gradient at all if it does not know one of its colours.
+fn stops<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<GradientStop>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    let mut stops = value.as_array().into_iter().flatten();
+    if stops.any(|it| !it["color"].is_null() && LayoutColor::deserialize(&it["color"]).is_err()) {
+        return Err(D::Error::custom("a stop with an unknown colour"));
+    }
+    lossy::list(value).map_err(D::Error::custom)
 }
 
 impl Gradient {
