@@ -80,7 +80,7 @@ impl TextElement {
         let line_height = row_height(window);
         let system = window.text_system();
         let blank = system.advance(system.resolve_font(&run.font), font_size, ' ');
-        let blank = blank.map_or(px(0.), |it| it.width);
+        let blank = blank.map_or(px(0.), |it| it.width) + input.letter_spacing;
         let baseline = text_baseline(&run.font, font_size, line_height, window);
         let shape = TextShape {
             text: text.to_owned().into(),
@@ -90,7 +90,7 @@ impl TextElement {
             line_height,
             baseline,
             letter_spacing: input.letter_spacing,
-            blank,
+            blank: blank.max(px(0.)),
             align: style.text_align,
             is_rtl: input.bar.is_rtl,
         };

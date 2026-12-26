@@ -127,18 +127,22 @@ fn letters_that_are_joined_get_no_room_between_them() {
     cx.quit();
 }
 
-/// How wide the rows of a field are that is 40 px wide. Digits belong to the words before them, also
-/// if a row starts between the two.
+/// How wide the marks of the rows of a field are that is 40 px wide, if all of it is selected.
+/// Digits belong to the words before them, also if a row starts between the two. The mark goes on
+/// for a blank with its letter spacing where a row ends, unless the end is not of the direction of
+/// the field.
 #[test]
-fn the_rows_of_a_field_are_as_wide_as_in_a_browser() {
+fn the_rows_of_a_selection_are_as_wide_as_in_a_browser() {
     for (text, spacing, wanted) in [
         ("محل 12.5 34.6 77 11", 3., &[29.89, 35., 35., 39.][..]),
         ("محل 12.5 34.6 77 11", 5., &[31.89, 37., 37., 25., 16.]),
         (
             "abcd 12.5 34.6 77 11",
             5.,
-            &[37.2, 22., 35., 22., 35., 22., 35., 25.41],
+            &[46.2, 31., 44., 31., 44., 31., 44., 25.41],
         ),
+        ("ab\n\ncd", 5., &[34.1, 9., 25.1]),
+        ("ab\n\ncd", -2., &[13.1, 2., 11.1]),
     ] {
         let mut cx = directwrite();
         let (stage, cx) = crate::stage(

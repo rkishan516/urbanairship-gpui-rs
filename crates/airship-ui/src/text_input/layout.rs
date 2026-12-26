@@ -87,7 +87,8 @@ pub(super) struct TextShape {
     /// How far below the top of a row the letters stand.
     pub(super) baseline: Pixels,
     pub(super) letter_spacing: Pixels,
-    /// How wide a blank is, and with it the mark for a selected end of a row.
+    /// How wide a blank with its letter spacing is, and with it the mark for a selected
+    /// end of a row.
     pub(super) blank: Pixels,
     pub(super) align: TextAlign,
     pub(super) is_rtl: bool,
