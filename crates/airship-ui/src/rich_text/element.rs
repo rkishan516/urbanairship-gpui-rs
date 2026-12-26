@@ -100,6 +100,8 @@ pub(super) struct RichTextElement {
     pub(super) raised: Pixels,
     /// The link with the keyboard focus, and its ring.
     pub(super) focused_link: Option<(usize, FocusRing)>,
+    /// Whether the rows cut the ring.
+    pub(super) cuts_ring: bool,
     pub(super) last_layout: LastLayout,
 }
 
@@ -686,7 +688,11 @@ impl Element for RichTextElement {
                 let far = area.bottom_right().map(|it| it.round());
                 Bounds::from_corners(near, far).dilate(gap)
             });
-            ring.paint_around(&areas.collect::<Vec<_>>(), window);
+            let areas: Vec<_> = areas.collect();
+            let rows = self.cuts_ring.then(|| ContentMask {
+                bounds: flow.rows_box() + origin,
+            });
+            window.with_content_mask(rows, |window| ring.paint_around(&areas, window));
         }
     }
 }
@@ -877,6 +883,7 @@ mod tests {
             link_press: None,
             selection: None,
             focused_link: None,
+            cuts_ring: false,
             last_layout: LastLayout::default(),
         };
         // A character is 12 px wide, so the row breaks before "one".

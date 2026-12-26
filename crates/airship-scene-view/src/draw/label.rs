@@ -151,7 +151,8 @@ impl SceneView {
             .min_w_0()
             .letter_spacing(self.letter_spacing(content.appearance))
             .right_to_left(self.is_rtl())
-            .focus_ring(FocusRing::Auto);
+            .focus_ring(FocusRing::Auto)
+            .cut_focus_ring();
         let mut aside = None;
         match words_of {
             WordsOf::Label { alert, drawn } => {

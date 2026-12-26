@@ -17,7 +17,7 @@ use gpui::{
     InteractiveElement, Interactivity, LayoutId, ParentElement, Pixels, Point, Refineable,
     RenderImage, Size, StatefulInteractiveElement, Style, StyleRefinement, Styled, Window,
     accesskit::{Node, Role},
-    point, px, transparent_black,
+    point, px, size, transparent_black,
 };
 
 use crate::focus_ring::{FocusRing, strips_around};
@@ -301,6 +301,7 @@ impl Drop for Inside {
 pub struct RoundClip<E> {
     element: E,
     ring: Option<Ring>,
+    has_square_content: bool,
     reach: Reach,
     /// The corners of what the element holds, if its own do not cut that.
     uncut: Option<Corners<Pixels>>,
@@ -349,6 +350,7 @@ pub fn round_clip<E: Element + Styled>(element: E) -> RoundClip<E> {
     RoundClip {
         element,
         ring: None,
+        has_square_content: false,
         reach: Reach::default(),
         uncut: None,
         veil: None,
@@ -361,6 +363,12 @@ impl<E: Element + Styled> RoundClip<E> {
     pub fn focus_ring(mut self, ring: Option<FocusRing>) -> Self {
         let is_outside = false;
         self.ring = ring.map(|look| Ring { look, is_outside });
+        self
+    }
+
+    /// Whether the element holds a square as wide as its inside, which the ring goes around too.
+    pub(crate) fn square_content(mut self, is_square: bool) -> Self {
+        self.has_square_content = is_square;
         self
     }
 
@@ -393,6 +401,17 @@ impl<E: Element + Styled> RoundClip<E> {
         self
     }
 
+    /// The area of what the element holds, which a square can be higher than its `inside`.
+    fn content_area(&self, inside: Bounds<Pixels>) -> Bounds<Pixels> {
+        let Size { width, height } = inside.size;
+        let least = if self.has_square_content {
+            width
+        } else {
+            height
+        };
+        Bounds::new(inside.origin, size(width, height.max(least)))
+    }
+
     /// What paints the ring once the element is painted. That can change the style.
     fn prepare_ring(
         &mut self,
@@ -402,14 +421,19 @@ impl<E: Element + Styled> RoundClip<E> {
         let Ring { look, is_outside } = self.ring?;
         let style = self.element.style();
         let radii = radii_of(style, bounds.size, window);
-        let opacity = style.opacity.unwrap_or(1.);
+        let veiled = self.veil.map_or(1., |color| 1. - color.a);
+        let opacity = style.opacity.unwrap_or(1.) * veiled;
         let border = border_widths(style, window);
         let has_border = border != Edges::default();
+        let inner = bounds.extend(border.map(|width| -*width));
+        let content = self.content_area(inner);
         Some(move |window: &mut Window| {
+            if content.bottom() > bounds.bottom() {
+                return look.paint_around(&[bounds, content], window);
+            }
             if !is_outside {
                 return look.paint(bounds, radii, has_border, opacity, window);
             }
-            let inner = bounds.extend(border.map(|width| -*width));
             for strip in strips_around(inner, bounds.dilate(look.reach())) {
                 window.with_content_mask(Some(ContentMask { bounds: strip }), |window| {
                     look.paint(bounds, radii, has_border, opacity, window);
@@ -646,7 +670,8 @@ impl<E: Element + Styled> Element for RoundClip<E> {
             if let Some(border) = border {
                 border.paint(window);
             }
-            window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+            let seen = self.content_area(area);
+            window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
                 self.element
                     .paint(id, inspector, bounds, layout, prepaint, window, cx);
             });

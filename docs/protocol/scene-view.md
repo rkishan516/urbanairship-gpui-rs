@@ -230,8 +230,12 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
   `rgb(16, 16, 16)`, half of it inside the edge. The outer radius of both is `max(corner, 3) + 1`. If the
   control has a border, both lie 1 px further in.
 - The ring of a link lies 1 px further out, around the letters. Rows of a link that are close to each
-  other have one line around all of them.
-- A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes.
+  other have one line around all of them. The box around the rows of the text cuts it, so in a text of
+  one row only its sides toward other words show.
+- The figure of a toggle in the style of a checkbox is as high as the toggle is wide, and the ring goes
+  around both. A checkbox and a radio button keep the ring around their own box.
+- A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes. A
+  click gives a ring only to a checkbox, a radio button and a number of a score.
 - A click beside the controls of a modal takes the focus from them. The next Tab goes to the first one.
 - A scene also opens with a ring if nobody has pressed a mouse button in the window yet. GPUI does not
   tell, so `AirshipLayer` notes the first press. A browser even shows the ring if the last press was on an

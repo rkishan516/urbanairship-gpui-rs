@@ -86,6 +86,7 @@ pub struct RichText {
     raised: Pixels,
     is_rtl: bool,
     focus_ring: FocusRing,
+    cuts_ring: bool,
     on_link: Option<LinkHandler>,
     has_fixed_links: bool,
     alert: Option<SharedString>,
@@ -106,6 +107,7 @@ impl RichText {
             raised: px(0.),
             is_rtl: false,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
+            cuts_ring: false,
             on_link: None,
             has_fixed_links: false,
             alert: None,
@@ -154,6 +156,13 @@ impl RichText {
     /// link. A colour stands for a line of two pixels.
     pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
         self.focus_ring = ring.into();
+        self
+    }
+
+    /// The rows of the text cut the ring of a link, so that only what is beside its letters shows.
+    #[doc(hidden)]
+    pub fn cut_focus_ring(mut self) -> Self {
+        self.cuts_ring = true;
         self
     }
 
@@ -213,6 +222,7 @@ pub(crate) fn plain_text(
         link_press: None,
         selection: None,
         focused_link: None,
+        cuts_ring: false,
         last_layout: LastLayout::default(),
     }
 }
@@ -328,6 +338,7 @@ impl RenderOnce for RichText {
             link_press: self.on_link.is_some().then(|| pressed.clone()),
             selection: self.selection,
             focused_link,
+            cuts_ring: self.cuts_ring,
             last_layout,
         };
         self.base

@@ -334,6 +334,13 @@ impl Flow {
         self.size
     }
 
+    /// The box around the rows, which is narrower than the text if no row fills the width.
+    pub(super) fn rows_box(&self) -> Bounds<Pixels> {
+        let rows = self.rows.iter();
+        let rows = rows.map(|it| Bounds::new(point(it.indent, it.y), size(it.width, it.height)));
+        rows.reduce(|a, b| a.union(&b)).unwrap_or_default()
+    }
+
     /// The link under a position relative to the top left of the text.
     pub(super) fn link_at(&self, source: &Source, position: Point<Pixels>) -> Option<usize> {
         let row = self

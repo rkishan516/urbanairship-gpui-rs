@@ -50,6 +50,7 @@ fn every_kind_of_choice_has_the_ring(cx: &mut TestAppContext) {
         "style": { "type": "number_range", "start": 1, "end": 2, "spacing": 2, "bindings": bindings() },
     });
     let toggle = json!({ "type": "toggle", "identifier": "news", "style": box_style() });
+    let toggle = list("vertical", vec![sized(json!(40), json!(40), toggle)]);
     let view = form(vec![toggle, score]);
     let mut scene = Scene::settled(cx, full(view));
     scene.press("tab");
@@ -239,5 +240,122 @@ fn a_focused_field_has_a_blue_line_unless_its_border_has_a_colour(cx: &mut TestA
             }
             scene.press("tab");
         }
+    }
+}
+
+/// The figure is as high as the control is wide. That of a checkbox in a controller is not.
+#[gpui::test]
+fn the_ring_of_a_toggle_goes_around_its_square_figure(cx: &mut TestAppContext) {
+    const RING: u32 = 0x101010;
+    const FIGURE: u32 = 0xdddddd;
+    let look = json!({ "identifier": "own", "reporting_value": "a", "style": box_style() });
+    let kind = |kind: &str| merged(look.clone(), json!({ "type": kind }));
+    let checkbox = json!({
+        "type": "checkbox_controller", "identifier": "all", "view": kind("checkbox"),
+    });
+    let border = json!({ "radius": 20, "stroke_width": 2, "stroke_color": hex("#ff0000") });
+    let with_border = merged(kind("toggle"), json!({ "border": border }));
+    for (view, bottom) in [(kind("toggle"), 180.), (with_border, 178.), (checkbox, 50.)] {
+        let below = sized(json!(180), json!(150), label("Below"));
+        let view = list("vertical", vec![sized(json!(180), json!(50), view), below]);
+        let mut scene = Scene::settled(cx, full(form(vec![view])));
+        scene.press("tab");
+        let own = scene.at("own").origin;
+        let below = own + point(px(90.5), px(bottom + 0.5));
+        let is_ring = scene.color_at(below) == RING || scene.paths_at(below).contains(&RING);
+        assert!(is_ring, "{bottom}");
+        let mut color = |y: f32| scene.color_at(own + point(px(90.5), px(y)));
+        assert_eq!(color(bottom - 5.), FIGURE, "{bottom}");
+        assert_eq!(color(25.), FIGURE, "{bottom}");
+    }
+}
+
+#[gpui::test]
+fn the_ring_of_a_button_that_is_off_is_as_pale_as_the_button(cx: &mut TestAppContext) {
+    let off = json!({ "enabled": ["form_validation"], "background_color": hex("#336699") });
+    let mut field = text_input("name", "text", json!({}));
+    field["required"] = json!(true);
+    let view = form(vec![button("off", off), field]);
+    let mut scene = Scene::settled(cx, modal_of(view));
+    scene.press("a");
+    assert_eq!(scene.lines_around("off"), BROWSER_RING);
+    let own = scene.at("off");
+    let edge = point(own.left(), own.center().y);
+    assert_eq!(scene.color_at(edge + point(px(0.5), px(0.))), 0x74808c);
+}
+
+/// Only what is beside the letters shows.
+#[gpui::test]
+fn the_rows_of_a_label_cut_the_ring_of_a_link(cx: &mut TestAppContext) {
+    const TEXT: &str = "a [link](https://example.com) b";
+    let words = label(TEXT);
+    let on_button = merged(button("own", json!({})), json!({ "label": words.clone() }));
+    for (height, view) in [
+        (json!("auto"), words.clone()),
+        (json!(100), words),
+        (json!(100), on_button),
+    ] {
+        let is_button = view["type"] == "label_button";
+        let case = format!("{height}, {}", view["type"]);
+        let view = list("vertical", vec![sized(json!(200), height, view)]);
+        let mut scene = Scene::settled(cx, modal_of(view));
+        scene.press("tab");
+        let name = if is_button { "own" } else { TEXT };
+        let middle = scene.at(name).center().y.as_f32();
+        let lines = scene.lines_in_sight(0x101010);
+        assert!(!lines.is_empty(), "{case}");
+        for [_, top, _, bottom] in lines {
+            // A row of 14 points is 16.8 high.
+            let is_in_row = (top - middle).abs() < 9.5 && (bottom - middle).abs() < 9.5;
+            assert!(is_in_row, "{case}: {top} to {bottom} around {middle}");
+        }
+    }
+}
+
+/// The Web SDK has an `<input>` in each of the first ones, and a browser marks those.
+#[gpui::test]
+fn a_click_gives_a_ring_to_a_choice_and_not_to_a_button(cx: &mut TestAppContext) {
+    let look = json!({ "identifier": "own", "reporting_value": "a", "style": box_style() });
+    let kind = |kind: &str| merged(look.clone(), json!({ "type": kind }));
+    let within =
+        |controller: &str, view| json!({ "type": controller, "identifier": "all", "view": view });
+    let score = json!({
+        "type": "score", "identifier": "rating",
+        "style": { "type": "number_range", "start": 0, "end": 2, "spacing": 4, "bindings": bindings() },
+    });
+    let switch = json!({
+        "type": "switch",
+        "toggle_colors": { "on": hex("#00AA00"), "off": hex("#AAAAAA") },
+    });
+    let on = BROWSER_RING.to_vec();
+    for (view, name, ring) in [
+        (
+            within("checkbox_controller", kind("checkbox")),
+            "own",
+            on.clone(),
+        ),
+        (
+            within("radio_input_controller", kind("radio_input")),
+            "own",
+            on.clone(),
+        ),
+        (score, "score-1", on),
+        (
+            merged(kind("toggle"), json!({ "style": switch })),
+            "own",
+            vec![],
+        ),
+        (button("own", json!({})), "own", vec![]),
+    ] {
+        let beside = sized(json!(50), json!(50), button("other", json!({})));
+        let view = list("vertical", vec![sized(json!(180), json!(50), view), beside]);
+        let mut scene = Scene::settled(cx, full(form(vec![view])));
+        scene.click("other");
+        scene.click(name);
+        assert_eq!(scene.lines_around(name), ring, "{name}");
+        scene.click(name);
+        assert_eq!(scene.lines_around(name), ring, "{name} again");
+        scene.click("other");
+        assert_eq!(scene.lines_around(name), [], "{name}");
     }
 }

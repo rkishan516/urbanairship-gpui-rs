@@ -203,6 +203,7 @@ impl SceneView {
             // The score is dimmed as a whole.
             .opacity(1.)
             .focus_ring(FocusRing::Auto)
+            .ring_after_press()
             .on_press(cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, event, window, cx| {
                 let selected = SceneEvent::ScoreSelected { input: node, score };

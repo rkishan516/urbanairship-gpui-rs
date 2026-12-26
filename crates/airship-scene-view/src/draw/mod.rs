@@ -27,8 +27,8 @@ pub(crate) use container::can_scroll;
 use std::sync::Arc;
 
 use airship_layout::model::{
-    Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind, View,
-    ViewKind,
+    Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind,
+    ToggleStyle, View, ViewKind,
 };
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, DrawnText, FocusRing, round_clip};
@@ -453,6 +453,14 @@ impl SceneView {
                 Button::stop_when_disabled,
             )
             .focus_ring(self.ring_of(view))
+            .when(
+                matches!(view.kind, ViewKind::Checkbox(_) | ViewKind::RadioInput(_)),
+                Button::ring_after_press,
+            )
+            .when(
+                matches!(&view.kind, ViewKind::Toggle(it) if matches!(it.style, ToggleStyle::Checkbox { .. })),
+                Button::square_content,
+            )
             .on_press(cx.listener(if is_control {
                 Self::take_press
             } else {

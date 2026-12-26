@@ -977,3 +977,26 @@ impl Scene<'_> {
         })
     }
 }
+
+impl Scene<'_> {
+    /// The part in sight of each box that is painted with a border of this colour, as its left,
+    /// top, right and bottom.
+    pub fn lines_in_sight(&mut self, color: u32) -> Vec<[f32; 4]> {
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads().into_iter();
+            let lines = quads.filter(|quad| {
+                quad.border_widths.top.as_f32() > 0.
+                    && u32::from(Rgba::from(quad.border_color)) >> 8 == color
+            });
+            let seen = lines.map(|quad| quad.bounds.intersect(&quad.content_mask.bounds));
+            let seen =
+                seen.filter(|it| it.size.width.as_f32() > 0. && it.size.height.as_f32() > 0.);
+            seen.map(|it| {
+                let (near, far) = (it.origin, it.bottom_right());
+                [near.x, near.y, far.x, far.y].map(|side| side.as_f32() / scale)
+            })
+            .collect()
+        })
+    }
+}
