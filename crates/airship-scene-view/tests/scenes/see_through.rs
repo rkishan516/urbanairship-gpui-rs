@@ -269,6 +269,47 @@ fn what_a_box_holds_does_not_show_under_its_faint_round_border(cx: &mut TestAppC
     }
 }
 
+/// One such shadow is up to 24 paths over each other. A round box around it adds none, however many
+/// rows of pixels its corners take.
+#[gpui::test]
+fn a_round_box_around_a_soft_shadow_adds_no_paths(cx: &mut TestAppContext) {
+    let shadow = json!({ "shadow": { "selectors": [{ "shadow": { "box_shadow": {
+        "color": hex("#000000"), "radius": 2, "blur_radius": 8, "offset_x": 0, "offset_y": 3,
+    } } }] } });
+    let paths = |radius: i32, has_shadow: bool| {
+        let mut card = bordered(empty("#CCCCCC"), faint("#FF0000"), 0);
+        // GPUI draws no blur with corners that differ so much.
+        card["border"]["corner_radius"] =
+            json!({ "top_left": 4, "top_right": 4, "bottom_left": 4, "bottom_right": 40 });
+        if has_shadow {
+            card = merged(card, shadow.clone());
+        }
+        let mut scene = over_each_other(vec![card]);
+        scene["view"]["items"][0]["margin"] = json!({ "start": 8, "top": 8 });
+        scene["view"]["border"] = json!({ "radius": radius });
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let corner = scene.at("panel").origin;
+        let mut is_black = |x: f32, y: f32| {
+            let paths = scene.paths_at(corner + point(px(x), px(y)));
+            paths.contains(&0x000000)
+        };
+        assert_eq!(is_black(58., 71.), has_shadow, "below the box");
+        assert_eq!(
+            is_black(3., 10.),
+            has_shadow && radius == 0,
+            "outside of {radius}"
+        );
+        scene.paths()
+    };
+    let of_shadow = |radius| paths(radius, true) - paths(radius, false);
+    let alone = of_shadow(0);
+    assert!((15..=24).contains(&alone), "{alone}");
+    for radius in [24, 36, 50] {
+        assert!(of_shadow(radius) <= alone, "in corners of {radius}");
+    }
+}
+
 /// The box is 60 high. Edge draws a shadow with a spread of -29 and none from -30 on, blurred or not.
 #[gpui::test]
 fn a_shadow_is_gone_once_its_spread_takes_half_of_a_side(cx: &mut TestAppContext) {

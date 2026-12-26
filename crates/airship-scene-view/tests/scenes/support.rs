@@ -1049,4 +1049,10 @@ impl Scene<'_> {
             shown.count()
         })
     }
+
+    /// How many paths the window paints. Each costs time to make and to draw.
+    pub fn paths(&mut self) -> usize {
+        self.cx
+            .update(|window, _| window.rendered_scene().paths.len())
+    }
 }

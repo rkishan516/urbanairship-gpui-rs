@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::f32::consts::FRAC_1_SQRT_2;
 use std::panic::Location;
 use std::rc::Rc;
+use std::slice;
 use std::sync::Arc;
 
 use gpui::{
@@ -24,7 +25,7 @@ use crate::focus_ring::{FocusRing, RingLayer, strips_around};
 use crate::layers::listen_beyond;
 use crate::painted::{Painting, Part, color_below};
 use crate::round_box::{
-    fit_radii, on_pixels, paint_box, paint_shadows, paint_shadows_around, rows, suits_quad,
+    fit_radii, on_pixels, paint_box, paint_shadow_layers, radii_in_gpui, rows, suits_quad,
 };
 
 thread_local! {
@@ -783,22 +784,51 @@ impl<E: Element + Styled> RoundClip<E> {
         if below.is_empty() {
             return;
         }
-        paint_inside(outlines, reach, window, &mut |window| {
-            if is_opaque {
-                return paint_shadows(own.bounds, own.radii, &below, window);
-            }
-            let scale = window.scale_factor();
-            let seen = window.content_mask().bounds;
-            let beside = || {
-                let (bounds, _) = on_pixels(own.bounds, Edges::default(), scale);
-                let corners = RoundedRect::new(bounds, own.radii).beside_corners(scale);
-                let parts = strips_around(bounds, seen).into_iter().chain(corners);
-                parts
-                    .filter(|part| !part.intersect(&seen).is_empty())
-                    .collect()
+        let seen = reach.intersect(&window.content_mask().bounds);
+        if seen.is_empty() {
+            return;
+        }
+        let scale = window.scale_factor();
+        let (bounds, _) = on_pixels(own.bounds, Edges::default(), scale);
+        let own = RoundedRect::new(bounds, own.radii);
+        let cutting = |outline: &&RoundedRect| {
+            let part = seen.intersect(&outline.bounds);
+            !part.is_empty() && outline.rounding_of(part) != Corners::default()
+        };
+        let cutting: Vec<_> = outlines.iter().filter(cutting).copied().collect();
+        // The parts are the same for each row of pixels in a round corner of an outline.
+        let parts: Vec<_> = if is_opaque {
+            vec![seen]
+        } else {
+            let strips = strips_around(bounds, seen).into_iter();
+            let parts = strips.chain(own.beside_corners(scale));
+            parts
+                .filter(|part| !part.intersect(&seen).is_empty())
+                .collect()
+        };
+        for shadow in &below {
+            let shows_around = !is_opaque;
+            let Some(radii) = radii_in_gpui(shadow, bounds, own.radii, shows_around) else {
+                let outlines = cutting.iter().map(|it| (it.bounds, it.radii));
+                paint_shadow_layers(shadow, bounds, own.radii, shows_around, outlines, window);
+                continue;
             };
-            paint_shadows_around(own.bounds, own.radii, &below, beside, window);
-        });
+            // One place in the order for all of the parts, which do not touch each other.
+            window.paint_layer(|window| {
+                paint_inside(&cutting, reach, window, &mut |window| {
+                    let row = window.content_mask().bounds;
+                    let parts = parts.iter().map(|part| part.intersect(&row));
+                    for part in parts.filter(|part| !part.is_empty()) {
+                        // GPUI rounds the edges of a mask outwards, also the last digits of a whole
+                        // pixel.
+                        let bounds = part.inset(px(0.01));
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            window.paint_drop_shadows(own.bounds, radii, slice::from_ref(shadow));
+                        });
+                    }
+                });
+            });
+        }
     }
 }
 
