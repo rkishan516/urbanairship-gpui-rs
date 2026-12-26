@@ -273,12 +273,15 @@ impl SceneView {
     fn inner_corners(&self, view: &View, slot: Slot) -> CornerRadius {
         let border = self.line(view);
         let width = border.and_then(|it| it.stroke_width).unwrap_or(0.);
-        let corners = match self.cuts_content(view) {
-            true => self.corners(view, slot),
+        match self.cuts_content(view) {
+            true => {
+                let own = self.own_corners(view);
+                let around = style::inside_corners(slot.corners, width);
+                style::rounder(style::inside_border(own, width), around)
+            }
             false if width > 0. => SQUARE,
             false => slot.corners,
-        };
-        style::inside_border(corners, width)
+        }
     }
 
     /// The corners of what `view` holds, if its own do not cut that.
@@ -314,18 +317,13 @@ impl SceneView {
     }
 
     fn corners(&self, view: &View, slot: Slot) -> CornerRadius {
+        style::rounder(self.own_corners(view), slot.corners)
+    }
+
+    fn own_corners(&self, view: &View) -> CornerRadius {
         let own = self.state.border(view.id);
         let own = own.filter(|_| !is_toggle_layout(view));
-        let own = own.map(|border| border.corners());
-        let Some(own) = own else {
-            return slot.corners;
-        };
-        CornerRadius {
-            top_left: own.top_left.max(slot.corners.top_left),
-            top_right: own.top_right.max(slot.corners.top_right),
-            bottom_left: own.bottom_left.max(slot.corners.bottom_left),
-            bottom_right: own.bottom_right.max(slot.corners.bottom_right),
-        }
+        own.map_or(SQUARE, |border| border.corners())
     }
 
     /// Whether `view` has a border, background or shadow.
@@ -337,7 +335,8 @@ impl SceneView {
 
     /// Gives `element` the size, border, background and shadow of `view`.
     fn dress<E: Styled>(&self, element: E, view: &View, slot: Slot) -> E {
-        self.with_look(slot.apply(element), view, self.corners(view, slot))
+        // Those around it cut it, so that its border keeps its own inside.
+        self.with_look(slot.apply(element), view, self.own_corners(view))
     }
 
     /// Gives `element` the border, background and shadow of `view`.
@@ -604,7 +603,6 @@ fn button_content(view: &View) -> Option<&ButtonContent> {
     }
 }
 
-/// The layers between the colour of the view and its content.
 /// Whether `view` shows nothing but its look, its backgrounds and other views.
 fn holds_views(view: &View) -> bool {
     matches!(
@@ -626,6 +624,7 @@ fn holds_views(view: &View) -> bool {
     )
 }
 
+/// The layers between the colour of the view and its content.
 fn backgrounds(view: &View) -> &[Background] {
     match &view.kind {
         ViewKind::Container(it) => &it.backgrounds,

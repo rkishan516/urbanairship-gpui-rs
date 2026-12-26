@@ -186,6 +186,29 @@ fn the_words_of_a_button_that_states_no_alignment_are_in_the_middle(cx: &mut Tes
     );
 }
 
+#[gpui::test]
+fn words_of_automatic_width_wrap_in_a_box_with_room_for_two_rows(cx: &mut TestAppContext) {
+    let label = json!({
+        "type": "label", "text": "many small words that go on", "text_appearance": {
+            "font_size": 10, "color": hex("#000000"), "styles": ["underlined"],
+        },
+    });
+    let button = json!({ "type": "label_button", "identifier": "go", "label": label });
+    for view in [label, button] {
+        let count = [json!("auto"), json!(24), json!(60), json!(23)].map(|height| {
+            let words = sized(json!("auto"), height, view.clone());
+            let words = merged(
+                words,
+                json!({ "position": { "horizontal": "center", "vertical": "center" } }),
+            );
+            let around = json!({ "type": "container", "items": [words] });
+            let narrow = sized(json!(124), json!(100), around);
+            rows(&mut Scene::open(cx, full(list("vertical", vec![narrow])))).len()
+        });
+        assert_eq!(count, [2, 2, 2, 1], "{view}");
+    }
+}
+
 /// Unlike the rows of a label in a `button_layout`.
 #[gpui::test]
 fn the_rows_of_a_button_that_states_no_alignment_are_at_the_start(cx: &mut TestAppContext) {

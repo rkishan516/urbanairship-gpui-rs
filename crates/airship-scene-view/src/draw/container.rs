@@ -461,7 +461,7 @@ impl SceneView {
     }
 
     /// Draws an item of a stack or a grid. One of automatic width can be wider than the room: it
-    /// gets no narrower than its longest word, and a text of known height stays in one row.
+    /// gets no narrower than its longest word, and a text without room for a second row stays in one.
     pub(super) fn draw_in_place(
         &mut self,
         view: &Arc<View>,
@@ -474,12 +474,31 @@ impl SceneView {
             return self.draw_item(view, slot, margin, window, cx);
         }
         let is_whole = slot.height == Extent::Part(1.);
-        if slot.height.is_known() && !is_whole && stays_in_one_row(view) {
+        if slot.height.is_known() && !is_whole && self.stays_in_one_row(view, slot) {
             slot.shrink = Shrink::PastRoom;
         } else if !slot.height.is_known() && holds_words(view) {
             return self.draw_down_to_words(view, slot, margin, window, cx);
         }
         self.draw_item(view, slot, margin, window, cx)
+    }
+
+    /// Whether the content of `view` is as wide as it wants in `slot`, whose height is known.
+    fn stays_in_one_row(&self, view: &View, slot: Slot) -> bool {
+        let label = match &view.kind {
+            ViewKind::ScrollLayout(it) => return it.direction != Direction::Vertical,
+            ViewKind::Button(_) if !matches!(slot.height, Extent::Points(_)) => return false,
+            ViewKind::Button(it) => match &it.content {
+                ButtonContent::Label { label } => label,
+                _ => return false,
+            },
+            _ => view,
+        };
+        let ViewKind::Label(words) = &label.kind else {
+            return false;
+        };
+        let content = self.state.label(label.id, words);
+        let two_rows = 2. * self.row_height(content.appearance) as f32;
+        slot.points_high.is_some_and(|height| height < two_rows)
     }
 
     /// Draws a view that gets no narrower than its longest word. GPUI has such a least width
@@ -828,12 +847,6 @@ fn has_padding(view: &View) -> bool {
 
 fn is_text(view: &View) -> bool {
     matches!(view.kind, ViewKind::Label(_)) || is_label_button(view)
-}
-
-/// Whether the content of `view` is as wide as it wants where the height is known.
-fn stays_in_one_row(view: &View) -> bool {
-    is_text(view)
-        || matches!(&view.kind, ViewKind::ScrollLayout(it) if it.direction != Direction::Vertical)
 }
 
 /// Whether `view` can have a word or a box in it that makes it wider than its place.

@@ -208,6 +208,14 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
   also when it is outside of the area.
 - Ctrl+A takes the page that is on screen. The Web SDK also takes the text of the next page, which nobody sees.
 - A banner whose text is dragged stays where it is.
+- Chinese, Japanese and Thai words come from a dictionary in Edge. Here a double click takes one character of
+  such a text, or a run of katakana. Words with an underscore at their start or end, a Roman number sign after a
+  full stop, and two flags in a row are also cut in another way than in Edge.
+- After a double click on the first word of a wrapped row, a drag to the end of the row above empties the selection
+  in Edge, and it often stays empty as the drag goes on. Here the drag goes on selecting. By words, a drag in a
+  text from right to left with words from left to right can end at another word than in Edge.
+- The mark of a row that wraps at a tab and also changes its direction can end 3 to 6 px before that of Edge. The
+  text that is copied is the same.
 - `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
 
 ## Where the focus goes
@@ -310,7 +318,7 @@ Gradients and images that let the page through are not named.
 
 | Topic | Here |
 | --- | --- |
-| Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A border and a shadow are not cut while their box lies across the edge of the round container. What a `button_layout` or a stack holds, the picture of an image button and the figure of a `toggle` stay square over the round border around them and take presses there, as on the web. Text and the app's own views are not cut. |
+| Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A border keeps the round inside of its own box where the container cuts it. Where GPUI cannot make the shape of a cut border or shadow, it is cut by rows of pixels, without a soft edge. What a `button_layout` or a stack holds, the picture of an image button and the figure of a `toggle` stay square over the round border around them and take presses there, as on the web. Text and the app's own views are not cut. |
 | Percent of an `auto` height | counts as `auto`, except in a `container`, where it means a part of the other items |
 | Pager with an `auto` height | as high as the current page |
 | Generic font names | on Windows the fonts that Edge takes (`sans-serif` is Arial, `monospace` Consolas). Those of macOS and Linux come from documents and are not measured |

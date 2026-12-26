@@ -224,7 +224,10 @@ pub(super) fn dragged(
             return None;
         }
         let is_inside = words.start < other && other < words.end;
-        Some(is_inside.then(|| edge_of(character, !starts_words)))
+        // Words that are embedded once more, as a number is, can end what the pointer went over.
+        let is_far_end = embedded_at(row, other, is_rtl)
+            .is_some_and(|inner| (inner.start == other) != starts_words);
+        Some((is_inside && !is_far_end).then(|| edge_of(character, !starts_words)))
     };
     if let Some(place) = change(from, to) {
         (place.unwrap_or(anchor), head)
@@ -442,6 +445,8 @@ mod tests {
             ("red שלוםא", false, (4, 7), (9, 7)),
             ("red שלוםא", false, (7, 0), (7, 0)),
             ("red שלוםא", false, (3, 9), (3, 9)),
+            ("שלום 12 עולם", false, (0, 5), (12, 5)),
+            ("שלום 12 עולם", false, (0, 7), (0, 7)),
             ("red שלוםא| עולםא", false, (7, 9), (7, 9)),
             ("red שלוםא| עולםא", false, (9, 7), (9, 7)),
         ] {

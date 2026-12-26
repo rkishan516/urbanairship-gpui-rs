@@ -713,6 +713,29 @@ fn the_look_of_an_indicator_is_around_its_dots(cx: &mut TestAppContext) {
     }
 }
 
+/// As with any other box.
+#[gpui::test]
+fn the_fill_of_an_indicator_ends_at_its_border_and_its_shadow_is_around_it(
+    cx: &mut TestAppContext,
+) {
+    let faint = |color: &str| json!({ "default": { "hex": color, "alpha": 0.5 } });
+    let look = json!({
+        "spacing": 4,
+        "background_color": faint("#0000FF"),
+        "border": { "stroke_width": 8, "stroke_color": faint("#FF0000"), "radius": 10 },
+        "shadow": { "selectors": [{ "shadow": { "box_shadow": {
+            "color": hex("#000000"), "radius": 4, "blur_radius": 0, "offset_x": 0, "offset_y": 0,
+        } } }] },
+    });
+    let mut scene = Scene::settled(cx, over(three(), [json!(200), json!(40)], dots(look)));
+    let corner = scene.at("dots").origin;
+    let at = |x: f32, y: f32| corner + point(px(x), px(y));
+    assert_eq!(scene.color_at(at(4., 20.)), 0xFF8080, "the border");
+    assert_eq!(scene.color_at(at(9.5, 20.)), 0x8080FF, "the fill");
+    let shadows = [(-2., 20.), (4., 20.), (9.5, 20.)].map(|(x, y)| scene.shadows_at(at(x, y)));
+    assert_eq!(shadows, [1, 0, 0]);
+}
+
 #[gpui::test]
 fn a_click_on_a_dot_puts_the_focus_and_its_ring_there(cx: &mut TestAppContext) {
     let below = vec![

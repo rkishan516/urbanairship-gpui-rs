@@ -43,6 +43,11 @@ impl Part {
         }
     }
 
+    /// Whether copied text has a line for it.
+    fn is_line(&self) -> bool {
+        self.kind != PartKind::Aside
+    }
+
     pub fn is_words(&self) -> bool {
         matches!(self.kind, PartKind::Words(_))
     }
@@ -95,8 +100,7 @@ impl Unit {
     fn around(self, spot: Spot, parts: &[Part]) -> Range<Place> {
         let Place { part, offset } = spot.place;
         let text = parts[part].text();
-        let is_line = |part: &Part| part.kind != PartKind::Aside;
-        let next = parts[part + 1..].iter().position(is_line);
+        let next = parts[part + 1..].iter().position(Part::is_line);
         let next = next.map(|ix| Place {
             part: part + 1 + ix,
             offset: 0,
@@ -148,7 +152,7 @@ fn word_at(text: &str, at: usize) -> Range<usize> {
         if at < sign.start {
             return start..sign.start;
         }
-        if at < sign.end {
+        if at < sign.end || sign.end == text.len() {
             return sign;
         }
         start = sign.end;
@@ -163,8 +167,81 @@ pub(crate) struct Selection {
     head: Spot,
     /// Where in its part it began, which stays when a drag moves the anchor.
     pressed: usize,
-    /// Whether it went on after the clicks that began it.
-    is_extended: bool,
+    reach: Reach,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Reach {
+    /// What the clicks took that began the selection.
+    Clicked,
+    /// From the unit at the anchor to that at the head.
+    ToHead,
+    /// What a drag by words covers.
+    Words(Ends),
+}
+
+/// The ends of a drag by words. Its next step goes on from them, not from where it was pressed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Ends {
+    from: Place,
+    to: Place,
+    /// Where it began, if a change of direction moved an end.
+    began: Option<Place>,
+}
+
+impl Ends {
+    /// The ends when the pointer comes to the word at `at`. `ends` says what a selection between
+    /// two places of one part covers.
+    fn moved_to(
+        self,
+        at: Place,
+        parts: &[Part],
+        ends: impl FnOnce(usize, usize) -> (usize, usize),
+    ) -> Self {
+        let word = |place: Place| Unit::Word.around(place.into(), parts);
+        let is_back = self.to < self.from;
+        let first = word(if is_back {
+            before(self.from, parts)
+        } else {
+            self.from
+        });
+        let (start, to) = if at < self.from {
+            (first.end, word(at).start)
+        } else {
+            (first.start, word(at).end)
+        };
+        let began = self.began.unwrap_or(start);
+        if began.part == to.part {
+            let turned = ends(began.offset, to.offset);
+            if turned != (began.offset, to.offset) {
+                let place = |offset| Place { offset, ..to };
+                return Self {
+                    from: place(turned.0),
+                    to: place(turned.1),
+                    began: Some(began),
+                };
+            }
+        }
+        let from = if self.from == start { began } else { start };
+        Self {
+            from,
+            to,
+            began: None,
+        }
+    }
+}
+
+/// The place one character before `place`, or the end of the line before its part.
+fn before(place: Place, parts: &[Part]) -> Place {
+    let Place { part, offset } = place;
+    if let Some((offset, _)) = parts[part].text()[..offset].char_indices().next_back() {
+        return Place { part, offset };
+    }
+    let line = parts[..part].iter().rposition(Part::is_line);
+    line.map_or(place, |part| Place {
+        part,
+        offset: parts[part].text().len(),
+    })
 }
 
 impl Selection {
@@ -174,7 +251,7 @@ impl Selection {
             anchor: spot,
             head: spot,
             pressed: spot.place.offset,
-            is_extended: false,
+            reach: Reach::Clicked,
         }
     }
 
@@ -188,18 +265,30 @@ impl Selection {
             anchor: place(first, 0),
             head: place(last, parts[last].text().len()),
             pressed: 0,
-            is_extended: true,
+            reach: Reach::ToHead,
         })
     }
 
     pub fn extend_to(&mut self, spot: Spot) {
         self.anchor.place.offset = self.pressed;
         self.head = spot;
-        self.is_extended = true;
+        self.reach = Reach::ToHead;
     }
 
     /// Follows the mouse. `ends` says what a drag between two places of one part selects.
-    pub fn drag_to(&mut self, spot: Spot, ends: impl FnOnce(usize, usize) -> (usize, usize)) {
+    pub fn drag_to(
+        &mut self,
+        spot: Spot,
+        parts: &[Part],
+        ends: impl FnOnce(usize, usize) -> (usize, usize),
+    ) {
+        if self.unit == Unit::Word {
+            let ends_before = self.ends(parts);
+            self.head = spot;
+            let at = self.last_place(parts);
+            self.reach = Reach::Words(ends_before.moved_to(at, parts, ends));
+            return;
+        }
         self.extend_to(spot);
         let (anchor, head) = (&mut self.anchor.place, &mut self.head.place);
         if self.unit == Unit::Character && anchor.part == head.part {
@@ -207,10 +296,37 @@ impl Selection {
         }
     }
 
+    /// Where a drag by words goes on from.
+    fn ends(&self, parts: &[Part]) -> Ends {
+        if let Reach::Words(ends) = self.reach {
+            return ends;
+        }
+        let Range { start, end } = self.range(parts);
+        let is_back = self.head.place < self.anchor.place;
+        let (from, to) = if is_back { (end, start) } else { (start, end) };
+        Ends {
+            from,
+            to,
+            began: None,
+        }
+    }
+
+    /// The place whose word is the last one. A drag to the end of a row takes none of the next.
+    fn last_place(&self, parts: &[Part]) -> Place {
+        if self.unit == Unit::Word && self.head.ends_row {
+            before(self.head.place, parts)
+        } else {
+            self.head.place
+        }
+    }
+
     /// The selected places. It is empty after a click.
     pub fn range(&self, parts: &[Part]) -> Range<Place> {
+        if let Reach::Words(Ends { from, to, .. }) = self.reach {
+            return from.min(to)..from.max(to);
+        }
         let anchor = self.unit.around(self.anchor, parts);
-        if self.unit == Unit::Word && !self.is_extended {
+        if self.unit == Unit::Word && self.reach == Reach::Clicked {
             // Two clicks take the spaces after the word too.
             let Place { part, offset } = anchor.end;
             if part != anchor.start.part {
@@ -226,12 +342,10 @@ impl Selection {
             let offset = offset + spaces.map_or(0, str::len);
             return anchor.start..Place { part, offset };
         }
-        let mut head = self.head;
-        if self.unit == Unit::Word && head.ends_row {
-            // A drag to the end of a row takes no word of the next one.
-            let before = &parts[head.place.part].text()[..head.place.offset];
-            head.place.offset = before.char_indices().next_back().map_or(0, |it| it.0);
-        }
+        let head = Spot {
+            place: self.last_place(parts),
+            ..self.head
+        };
         let head = self.unit.around(head, parts);
         anchor.start.min(head.start)..anchor.end.max(head.end)
     }
@@ -280,12 +394,24 @@ impl Selection {
     /// The same selection when the scene consists of `new` parts, or `None` if the text at one
     /// of its ends is gone or another.
     pub fn moved(&self, old: &[Part], new: &[Part]) -> Option<Self> {
+        let place = |place: Place| {
+            let part = new.iter().position(|it| *it == old[place.part])?;
+            Some(Place { part, ..place })
+        };
         let find = |spot: Spot| {
-            let part = new.iter().position(|it| *it == old[spot.place.part])?;
-            let place = Place { part, ..spot.place };
+            let place = place(spot.place)?;
             Some(Spot { place, ..spot })
         };
+        let reach = match self.reach {
+            Reach::Words(Ends { from, to, began }) => Reach::Words(Ends {
+                from: place(from)?,
+                to: place(to)?,
+                began: began.and_then(place),
+            }),
+            other => other,
+        };
         Some(Self {
+            reach,
             anchor: find(self.anchor)?,
             head: find(self.head)?,
             ..*self
@@ -380,6 +506,8 @@ mod tests {
             ("e.g. b:c", "e|.|g|. | |b|:|c|c"),
             ("v1.2 a.1", "v1.2 |v1.2 |v1.2 |v1.2 | |a|.|1|1"),
             ("it's", "it's|it's|it's|it's|it's"),
+            ("a.", "a|.|."),
+            ("a?!", "a|?|!|!"),
         ];
         for (text, words) in cases {
             let mut parts = parts();
@@ -415,6 +543,49 @@ mod tests {
         assert_eq!(Selection::new(Unit::Word, end).text(&parts), "\n");
         parts.truncate(2);
         assert_eq!(Selection::new(Unit::Word, end).text(&parts), "two");
+    }
+
+    /// "one" runs to the right and the rest to the left, as a browser shows "one אבג דהו זחט" in a
+    /// text that runs to the right.
+    #[test]
+    fn a_drag_by_words_goes_on_from_where_the_last_step_ended() {
+        let text = "one אבג דהו זחט";
+        let mut parts = parts();
+        parts.truncate(1);
+        parts[0].kind = PartKind::Words(text.into());
+        let at = |word: &str| {
+            Spot::from(Place {
+                part: 0,
+                offset: text.find(word).unwrap(),
+            })
+        };
+        // What the ends of a selection become where the direction changes.
+        let turned = |from: usize, to: usize| match (from < 4, to < 4) {
+            (true, false) => (from, 4),
+            _ => (from, to),
+        };
+        let cases = [
+            (at("דהו"), vec![at("אבג")], "אבג דהו"),
+            (at("דהו"), vec![at("אבג"), at("זחט")], "דהו זחט"),
+            (at("דהו"), vec![at("זחט"), at("אבג")], "אבג דהו"),
+            (at("one"), vec![at("דהו")], "one "),
+            (at("one"), vec![at("דהו"), at("one")], "one"),
+        ];
+        for (from, way, selected) in cases {
+            let mut selection = Selection::new(Unit::Word, from);
+            for to in &way {
+                selection.drag_to(*to, &parts, turned);
+            }
+            assert_eq!(selection.text(&parts), selected, "{from:?} {way:?}");
+        }
+    }
+
+    #[test]
+    fn a_drag_by_words_into_another_text_turns_no_end() {
+        let parts = parts();
+        let mut selection = Selection::new(Unit::Word, spot(0, 5));
+        selection.drag_to(spot(3, 2), &parts, |_, _| (1, 1));
+        assert_eq!(selection.text(&parts), "two\n\nThree");
     }
 
     #[test]

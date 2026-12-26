@@ -277,6 +277,34 @@ fn a_drag_past_a_word_from_right_to_left_selects_what_it_went_over() {
     });
 }
 
+/// What a double click and a drag select in Edge. The words stand from right to left in a text that
+/// runs from left to right.
+#[cfg(windows)]
+#[test]
+fn a_drag_by_words_from_right_to_left_selects_the_words_it_went_over() {
+    const WORDS: &str = "שלום עולם טוב";
+    let words = full(column(vec![label(WORDS)]));
+    in_real_fonts(words, |scene| {
+        let corner = scene.at(WORDS).origin;
+        let place = |x: f32| corner + point(px(x), px(8.));
+        let (last, middle, first) = (place(10.), place(39.), place(71.));
+        let mut select = |way: [Point<Pixels>; 2]| {
+            scene.click_times(way[0], 1, Modifiers::none());
+            scene.press_down(way[0], 2, Modifiers::none());
+            scene
+                .cx
+                .simulate_mouse_move(way[1], gpui::MouseButton::Left, Modifiers::none());
+            scene.release(way[1]);
+            scene.copied()
+        };
+        assert_eq!(select([middle, last]), "שלום ");
+        assert_eq!(select([first, middle]), " טוב");
+        assert_eq!(select([middle, first]), " טוב");
+        assert_eq!(select([last, middle]), "שלום ");
+        assert_eq!(select([first, last]), WORDS);
+    });
+}
+
 #[gpui::test]
 fn a_click_with_shift_moves_the_end(cx: &mut TestAppContext) {
     let mut scene = Scene::settled(cx, words());

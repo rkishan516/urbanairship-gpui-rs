@@ -1,5 +1,7 @@
 //! Layout values as GPUI styles.
 
+use std::f64::consts::SQRT_2;
+
 use airship_layout::model::{
     Border, CornerRadius, Dimension, HorizontalPosition, Margin, Position, Rgba, Shadow, Size,
     VerticalPosition,
@@ -336,6 +338,21 @@ pub(crate) fn inside_border(corners: CornerRadius, width: f64) -> CornerRadius {
         top_right: inner(corners.top_right),
         bottom_left: inner(corners.bottom_left),
         bottom_right: inner(corners.bottom_right),
+    }
+}
+
+/// The least corners of a box this far inside `corners` on every side that keep it in them.
+pub(crate) fn inside_corners(corners: CornerRadius, inset: f64) -> CornerRadius {
+    inside_border(corners, inset * (2. + SQRT_2))
+}
+
+/// The rounder one of each corner.
+pub(crate) fn rounder(one: CornerRadius, other: CornerRadius) -> CornerRadius {
+    CornerRadius {
+        top_left: one.top_left.max(other.top_left),
+        top_right: one.top_right.max(other.top_right),
+        bottom_left: one.bottom_left.max(other.bottom_left),
+        bottom_right: one.bottom_right.max(other.bottom_right),
     }
 }
 

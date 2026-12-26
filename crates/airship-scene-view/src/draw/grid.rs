@@ -208,7 +208,9 @@ impl SceneView {
             has_height,
         };
         children.push(rows.into_any_element());
-        self.frame(view, slot, Frame::column(children), cx)
+        let mut frame = Frame::column(children);
+        frame.layout = style::clip(frame.layout);
+        self.frame(view, slot, frame, cx)
     }
 
     fn draw_row(

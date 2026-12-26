@@ -655,7 +655,7 @@ Not there:
 
 Different because of GPUI:
 
-- Rounded corners cut the boxes, buttons and images that lie or scroll in them. Text, the app's own views, and the border and shadow of a box that crosses a corner are not cut.
+- Rounded corners cut the boxes, buttons and images that lie or scroll in them. Text and the app's own views are not cut.
 - An animated image that mixes with other layers of a background stands still.
 - The SDK tells screen readers the names, states and errors of its controls, and announces new pages and messages. Nobody has tried it with a screen reader. The app behind a dialog stays visible to them, because GPUI cannot hide it.
 - Each star or number of a score is a tab stop of its own. The arrow keys do not move between them.

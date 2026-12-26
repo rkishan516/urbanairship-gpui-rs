@@ -12,7 +12,7 @@ use gpui::{
 use super::label::WordsOf;
 use super::{Frame, Name, hugs, part_id};
 use crate::scene_view::SceneView;
-use crate::style::{SQUARE, Slot};
+use crate::style::Slot;
 
 /// The room around the text of a button that is as large as its text.
 const PADDING: f32 = 12.;
@@ -151,12 +151,6 @@ impl SceneView {
         // The look and the tap are those of the box of the words, inside the room around them.
         let mut area = div().children(words);
         area.style().refine(&layout);
-        let is_inset = hugs(slot.width) || hugs(slot.height);
-        let inside = if is_inset {
-            inside.with_corners(SQUARE)
-        } else {
-            inside
-        };
         frame.layout = padded(frame.layout.clone());
         let area = self.dress(area, view, inside);
         frame.children = vec![if has_tap {

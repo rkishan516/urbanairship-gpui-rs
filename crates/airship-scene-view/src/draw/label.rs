@@ -170,6 +170,10 @@ impl SceneView {
             .min_w_0()
             .letter_spacing(self.letter_spacing(content.appearance))
             .right_to_left(self.is_rtl())
+            .when(
+                content.appearance.alignment.is_none(),
+                RichText::in_the_middle,
+            )
             .focus_ring(FocusRing::Auto)
             .cut_focus_ring();
         let mut aside = None;
@@ -311,6 +315,10 @@ impl SceneView {
 
     pub(super) fn font_size(&self, appearance: &TextAppearance) -> f64 {
         (appearance.size() * self.text_scale()).clamp(1., LARGEST_FONT)
+    }
+
+    pub(super) fn row_height(&self, appearance: &TextAppearance) -> f64 {
+        self.font_size(appearance) * line_height(appearance)
     }
 
     pub(super) fn letter_spacing(&self, appearance: &TextAppearance) -> Pixels {

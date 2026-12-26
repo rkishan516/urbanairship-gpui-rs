@@ -86,6 +86,7 @@ pub struct RichText {
     letter_spacing: Pixels,
     raised: Pixels,
     is_rtl: bool,
+    is_in_middle: bool,
     focus_ring: FocusRing,
     cuts_ring: bool,
     on_link: Option<LinkHandler>,
@@ -109,6 +110,7 @@ impl RichText {
             letter_spacing: px(0.),
             raised: px(0.),
             is_rtl: false,
+            is_in_middle: false,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             cuts_ring: false,
             on_link: None,
@@ -148,6 +150,13 @@ impl RichText {
     /// alignment stays what [`Styled`] says.
     pub fn right_to_left(mut self, is_rtl: bool) -> Self {
         self.is_rtl = is_rtl;
+        self
+    }
+
+    /// Tells that the element is in the middle of the room around it, however its rows are aligned.
+    /// The words are then at the exact part of a pixel.
+    pub fn in_the_middle(mut self) -> Self {
+        self.is_in_middle = true;
         self
     }
 
@@ -241,6 +250,7 @@ pub(crate) fn plain_text(
         fills_height: false,
         letter_spacing,
         is_rtl: false,
+        is_in_middle: false,
         raised: px(0.),
         link_press: None,
         selection: None,
@@ -365,6 +375,7 @@ impl RenderOnce for RichText {
             fills_height: self.fills_height,
             letter_spacing: self.letter_spacing,
             is_rtl: self.is_rtl,
+            is_in_middle: self.is_in_middle,
             raised: self.raised - whole,
             link_press: self.on_link.is_some().then(|| pressed.clone()),
             selection: self.selection,
