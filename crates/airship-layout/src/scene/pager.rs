@@ -44,6 +44,8 @@ pub(super) struct PagerState {
     view_counts: HashMap<String, usize>,
     visits: Vec<Visit>,
     turn: Option<Turn>,
+    /// Whether the last turn came to the last page of the path or left it.
+    has_changed_end: bool,
     /// The pagers that are switched on, in the order in which they came.
     members: Vec<usize>,
     /// The pager whose pages decide where the path leads: the last member.
@@ -129,6 +131,7 @@ impl PagerState {
             view_counts: HashMap::new(),
             visits: Vec::new(),
             turn: None,
+            has_changed_end: true,
             members: Vec::new(),
             ruler,
             announced: None,
@@ -641,6 +644,8 @@ impl SceneState {
                     .iter()
                     .find(|it| self.pagers[**it].is_page_announced);
                 if turn.visited.last() != state.visited.last() {
+                    let was_at_end = turn.position + 1 == state.path.len();
+                    state.has_changed_end = was_at_end != state.is_at_end();
                     state.end_visit(self.clock);
                     for pager in self.pagers.iter_mut().filter(|it| it.state == index) {
                         pager.is_page_announced = false;
@@ -791,11 +796,15 @@ impl SceneState {
         }
     }
 
-    /// The page views that waited for all else. Each has the history as it is
-    /// by now, with the pages that came along with it.
+    /// The page views that waited for all else. After a turn to the last page or away from it each
+    /// has the history as it is by now, with the pages that came along with it. That is what the Web
+    /// SDK 2.25.2 was seen to do with 2 to 5 pages.
     pub(super) fn report_completing_views(&mut self) {
         for (state, mut view, origin) in std::mem::take(&mut self.completing_views) {
-            view.page_history = self.pager_states[state].history(self.clock);
+            let state = &self.pager_states[state];
+            if state.has_changed_end {
+                view.page_history = state.history(self.clock);
+            }
             self.report(Report::PageViewed(view), &origin);
         }
     }

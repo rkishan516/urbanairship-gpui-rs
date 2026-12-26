@@ -473,3 +473,31 @@ fn pages_are_viewed_in_the_order_of_the_layout_whatever_their_pagers_share() {
     let expected = ["A1 0/2 x1 after ", "B1 0/2 x1 after ", "C1 0/2 x1 after A1"];
     assert_eq!(views(&mut stage), expected);
 }
+
+#[test]
+fn views_of_one_moment_name_each_other_when_the_turn_comes_to_the_end_or_leaves_it() {
+    // Each step with the pages before a view, and how many of them came along with it.
+    let forth_and_back = [("next", 2, 0), ("next", 4, 1), ("back", 6, 1), ("back", 8, 0)];
+    let last_two = [("next", 2, 1), ("back", 4, 1), ("next", 6, 1), ("back", 8, 1)];
+    for (count, steps) in [(3, forth_and_back), (2, last_two)] {
+        let mut stage = opened(two_tours(count, count));
+        for round in 0..2 {
+            for (step, (direction, before, along)) in steps.into_iter().enumerate() {
+                views(&mut stage);
+                stage.tap(&format!("{direction} A"));
+                let reports = stage.take_reports().into_iter();
+                let views = reports.filter(|it| it[0] == "in_app_page_view");
+                let counts: Vec<_> = views
+                    .map(|it| it[1]["page_history"].as_array().unwrap().len())
+                    .collect();
+                let before = before + 8 * round;
+                let expected = if along == 1 {
+                    [before + 1, before + 1]
+                } else {
+                    [before, before + 1]
+                };
+                assert_eq!(counts, expected, "{count} pages, round {round}, step {step}");
+            }
+        }
+    }
+}

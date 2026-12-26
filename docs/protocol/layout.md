@@ -517,8 +517,9 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
 - Pagers of one identifier can differ in length. If the longer one was at a page that the shorter one
   lacks, is switched off, and comes back after the shorter one turned back, its page is viewed and runs
   its `automated_actions` here. Web 2.25.2 views it without them.
-- Where several pagers of one identifier are completed, the `page_history` of a page view names also
-  the pages that were viewed in the same moment. Web 2.25.2 can name fewer.
+- Where several pagers of one identifier are completed and a turn comes to their last page or leaves
+  it, the `page_history` of a page view names also the pages that were viewed in the same moment. In all
+  other turns it names those before it, as on web.
 - Inputs outside every form share nothing. On web a text input or a switch there fails when it is used.
 - Web 2.25.2 can stay `validating` for good when form controllers of one identifier have different
   `validation_mode`s. Here such a form gets its verdict.
