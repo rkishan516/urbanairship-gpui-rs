@@ -294,13 +294,18 @@ fn primitive(value: Value) -> Option<Value> {
     }
 }
 
+/// What JavaScript takes off the ends of a text.
+fn is_space(it: char) -> bool {
+    it == '\u{feff}' || (it.is_whitespace() && it != '\u{85}')
+}
+
 /// `Number(value)` of JavaScript.
 fn number(value: &Value) -> Option<f64> {
     let text = match value {
         Value::Null => return Some(0.),
         Value::Bool(it) => return Some(f64::from(u8::from(*it))),
         Value::Number(it) => return it.as_f64(),
-        Value::String(text) => text.trim(),
+        Value::String(text) => text.trim_matches(is_space),
         _ => return None,
     };
     if text.is_empty() {

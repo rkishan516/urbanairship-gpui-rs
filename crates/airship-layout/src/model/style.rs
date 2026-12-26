@@ -51,7 +51,7 @@ impl<'de> Deserialize<'de> for Dimension {
             }
 
             fn visit_str<E>(self, value: &str) -> Result<Dimension, E> {
-                let value = value.trim();
+                let value = css_trim(value);
                 let length = if let Some(percent) = value.strip_suffix('%') {
                     css_number(percent).map(Dimension::Percent)
                 } else {
@@ -62,6 +62,11 @@ impl<'de> Deserialize<'de> for Dimension {
         }
         deserializer.deserialize_any(DimensionVisitor)
     }
+}
+
+/// Takes off what CSS counts as space, which is less than Unicode does.
+pub(super) fn css_trim(text: &str) -> &str {
+    text.trim_matches([' ', '\t', '\n', '\r', '\u{c}'])
 }
 
 /// The points of a length with an absolute unit. Only 0 can do without one.

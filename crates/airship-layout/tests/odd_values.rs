@@ -122,6 +122,7 @@ fn an_opacity_is_read_as_in_css() {
         (json!(-1), 0.),
         (json!("0.5"), 0.5),
         (json!(" 0.5 "), 0.5),
+        (json!("\t\n\r\u{c}0.5\u{c}"), 0.5),
         (json!("50%"), 0.5),
         (json!([0.5]), 0.5),
         (json!("+.5"), 0.5),
@@ -148,6 +149,11 @@ fn an_opacity_is_read_as_in_css() {
         json!("nan"),
         json!("infinity"),
         json!([null]),
+        // Unlike JavaScript, CSS takes none of these for a space.
+        json!("\u{b}0.5"),
+        json!("0.5\u{a0}"),
+        json!("\u{2003}0.5"),
+        json!("\u{feff}0.5"),
     ] {
         let color = icon_color(hex(json!("#FF0000"), alpha.clone()));
         assert_eq!(color, Some(Rgba::BLACK), "{alpha}");
@@ -663,6 +669,10 @@ fn the_ends_of_a_score_are_read_however_they_are_written() {
         (json!(8), json!("10"), vec![8, 9, 10]),
         (json!("1"), json!("3"), vec![1, 2, 3]),
         (json!(" 1"), json!(" 3 "), vec![1, 2, 3]),
+        (json!("\u{feff}1"), json!(3), vec![1, 2, 3]),
+        (json!(1), json!("\u{a0}3\u{2028}\u{feff}"), vec![1, 2, 3]),
+        (json!("\u{85}1"), json!(3), vec![]),
+        (json!("\u{200b}1"), json!(3), vec![]),
         (json!("+1"), json!(3), vec![1, 2, 3]),
         (json!("0x1"), json!(3), vec![1, 2, 3]),
         (json!(0), json!(2.5), vec![0, 1, 2]),

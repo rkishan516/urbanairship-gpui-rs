@@ -383,6 +383,16 @@ fn a_tab_at_the_start_of_a_line_is_four_spaces() {
         ("a\tb \t", "a\tb \t"),
         ("\u{a0}\tx", "\u{a0}\tx"),
         ("x **\n\ty** \tz", "x **\n    y** \tz"),
+        // Only the first run of tabs counts, after spaces alone.
+        (" \t\tx", "         x"),
+        ("\t \tx", "     \tx"),
+        ("  \t\t \t x", "           \t x"),
+        ("\t\u{a0}\tx", "    \u{a0}\tx"),
+        ("\u{feff}\tx", "\u{feff}\tx"),
+        ("a\u{b}\tx", "a\u{b}\tx"),
+        ("a\u{85}\tx", "a\u{85}\tx"),
+        ("a\u{2028}\tx", "a\u{2028}    x"),
+        ("a\u{2029} \t \tx", "a\u{2029}      \tx"),
     ] {
         assert_eq!(parse(source), [text(shown)], "{source:?}");
     }

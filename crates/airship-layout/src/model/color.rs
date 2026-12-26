@@ -7,6 +7,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use super::style::css_trim;
 use crate::environment::{Condition, Environment};
 use crate::lossy;
 
@@ -157,9 +158,9 @@ fn opacity(alpha: &Value) -> Option<f32> {
     match alpha {
         Value::Null => Some(1.0),
         Value::Number(number) => Some(number.as_f64()? as f32),
-        Value::String(text) => match text.trim().strip_suffix('%') {
+        Value::String(text) => match css_trim(text).strip_suffix('%') {
             Some(percent) => Some(css_number(percent)? / 100.0),
-            None => css_number(text.trim()),
+            None => css_number(css_trim(text)),
         },
         Value::Array(items) => match &items[..] {
             [item] if !item.is_null() => opacity(item),
