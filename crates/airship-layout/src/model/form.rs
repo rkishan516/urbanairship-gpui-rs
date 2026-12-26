@@ -1,7 +1,8 @@
 //! Attribute names, channel registrations and validation settings of forms.
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use super::outcome::Outcomes;
@@ -64,12 +65,21 @@ impl<'de> Deserialize<'de> for ValidationMode {
 pub struct Validation {
     #[serde(deserialize_with = "lossy::field")]
     pub required: bool,
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "signal_outcomes")]
     pub on_edit: Outcomes,
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "signal_outcomes")]
     pub on_valid: Outcomes,
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "signal_outcomes")]
     pub on_error: Outcomes,
+}
+
+/// A validation signal runs `outcomes` and `state_actions`. Its `actions` and `behaviors` do nothing on web.
+fn signal_outcomes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Outcomes, D::Error> {
+    let Value::Object(mut signal) = Value::deserialize(deserializer)? else {
+        return Ok(Outcomes::default());
+    };
+    signal.retain(|key, _| matches!(key.as_str(), "outcomes" | "state_actions"));
+    Outcomes::deserialize(Value::Object(signal)).map_err(D::Error::custom)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -172,6 +172,34 @@ fn an_on_demand_form_checks_when_the_button_asks() {
     );
 }
 
+/// Played on Web SDK 2.25.2 with text fields, radio buttons and checkboxes.
+#[test]
+fn a_validation_signal_runs_its_outcomes_and_state_actions_only() {
+    let send = json!({ "ran": true });
+    let signals = [
+        (
+            json!({ "outcomes": [{ "type": "airship_action", "actions": send }] }),
+            1,
+        ),
+        (json!({ "actions": send }), 0),
+        (json!({ "behaviors": ["dismiss"] }), 0),
+    ];
+    for (signal, actions) in signals {
+        let mut input = text("name", "text", false);
+        input["on_edit"] = signal.clone();
+        let mut stage = Stage::new(form("on_demand", vec![input]));
+        stage.type_text("name", "Ada");
+        let ran = stage.take();
+        let is_action = |it: &&SceneEffect| matches!(it, SceneEffect::RunActions { .. });
+        assert_eq!(ran.iter().filter(is_action).count(), actions, "{signal}");
+        assert!(
+            !ran.iter()
+                .any(|it| matches!(it, SceneEffect::Dismiss { .. })),
+            "{signal}"
+        );
+    }
+}
+
 /// The limits as `min_selection` and `max_selection`. Played on Web SDK 2.25.2.
 #[test]
 fn every_choice_is_taken_and_reported_whatever_the_maximum() {

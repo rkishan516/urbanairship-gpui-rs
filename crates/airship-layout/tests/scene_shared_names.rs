@@ -37,7 +37,11 @@ fn tap_at(stage: &mut Stage, spot: &str) {
 
 /// Leaves a trace of the validation signals under `name`.
 fn traced(name: &str, view: Value) -> Value {
-    let trace = |signal: &str| json!({ "actions": { "ran": format!("{name} {signal}") } });
+    let trace = |signal: &str| {
+        json!({ "outcomes": [{
+        "type": "airship_action", "actions": { "ran": format!("{name} {signal}") },
+    }] })
+    };
     let signals = json!({
         "on_edit": trace("edit"), "on_valid": trace("valid"), "on_error": trace("error"),
     });

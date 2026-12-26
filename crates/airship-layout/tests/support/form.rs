@@ -102,7 +102,11 @@ pub fn with(mut view: Value, extra: Value) -> Value {
 /// Lets a view leave a trace of its validation signals, see [`ran`].
 pub fn traced(view: Value) -> Value {
     let name = view["identifier"].as_str().unwrap().to_owned();
-    let trace = |signal: &str| json!({ "actions": { "ran": format!("{name} {signal}") } });
+    let trace = |signal: &str| {
+        json!({ "outcomes": [{
+        "type": "airship_action", "actions": { "ran": format!("{name} {signal}") },
+    }] })
+    };
     with(
         view,
         json!({
