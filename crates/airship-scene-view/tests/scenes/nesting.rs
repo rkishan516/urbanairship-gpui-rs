@@ -269,3 +269,24 @@ fn words_in_a_column_without_lengths_are_as_high_as_their_rows(cx: &mut TestAppC
         assert_near(&blue, &[[46.6, 33.6, 16.8, 16.8]]);
     }
 }
+
+/// Only the larger one of two margins counts between items of a column that is no flex box.
+#[gpui::test]
+fn margins_meet_in_a_column_without_lengths(cx: &mut TestAppContext) {
+    let word = |color, margin| {
+        let margin = json!({ "margin": margin });
+        merged(auto(filled(color, label("Ok"))), margin)
+    };
+    let column = list(
+        "vertical",
+        vec![
+            word("#FF0000", json!({ "top": 3, "bottom": 8 })),
+            word("#0000FF", json!({ "top": 3, "bottom": 5 })),
+            word("#FF0000", json!({})),
+        ],
+    );
+    let row = list("horizontal", vec![auto(column)]);
+    let [red, blue] = seen(cx, sized(json!(110), json!("auto"), row));
+    assert_near(&red, &[[0., 3., 16.8, 16.8], [0., 49.6, 16.8, 16.8]]);
+    assert_near(&blue, &[[0., 27.8, 16.8, 16.8]]);
+}

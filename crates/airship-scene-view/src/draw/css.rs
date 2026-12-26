@@ -316,6 +316,11 @@ struct Item {
     is_done: bool,
 }
 
+/// The room between two boxes of a block whose margins meet.
+fn met(below: f32, above: f32) -> f32 {
+    below.max(above).max(0.) + below.min(above).min(0.)
+}
+
 /// Shares `room` between the items by their factors to grow and to shrink.
 fn share(items: &mut [Item], room: f32) {
     let wished: f32 = items.iter().map(|it| it.length + it.margin).sum();
@@ -656,15 +661,19 @@ impl<'a> Solver<'a> {
 
     fn block(&mut self, id: usize, room: Room) -> Flow {
         let mut flow = Flow::default();
+        let mut below = 0.;
         for &child in &self.tree.boxes[id].children {
             let margin = self.layout(child).margin;
             let width = self.width_in(child, room.width, true);
             let inside = self.room_in(child, width, room.height.filter(|_| room.is_sure));
             let height = self.flow(child, inside).height;
+            flow.height += met(below, margin.top);
             flow.children
-                .push((child, margin.left, flow.height + margin.top, height, inside));
-            flow.height += height + margin.down();
+                .push((child, margin.left, flow.height, height, inside));
+            flow.height += height;
+            below = margin.bottom;
         }
+        flow.height += below;
         flow
     }
 
