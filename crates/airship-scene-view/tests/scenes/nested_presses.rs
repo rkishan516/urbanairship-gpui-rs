@@ -1,0 +1,290 @@
+//! What a press does on a control that is inside something that can be tapped.
+
+use gpui::{TestAppContext, point, px};
+use serde_json::{Value, json};
+
+use crate::sample::*;
+use crate::support::{Scene, full};
+
+/// What a tap on the view with this name sets.
+fn tapped(name: &str) -> Value {
+    let action = json!({ "type": "set", "key": name, "value": "yes" });
+    json!({ "event_handlers": [{ "type": "tap", "state_actions": [action] }] })
+}
+
+fn view(kind: &str, identifier: &str, extra: Value) -> Value {
+    let view = json!({ "type": kind, "identifier": identifier });
+    merged(view, extra)
+}
+
+fn controller(kind: &str, view: Value) -> Value {
+    json!({ "type": kind, "identifier": format!("{kind} of it"), "view": view })
+}
+
+/// `inner` below some words, in an outer view that can be tapped.
+fn nested(outer: &str, inner: Value) -> Value {
+    let around = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(40), label("Around")),
+            sized(json!("100%"), json!(80), inner),
+        ],
+    );
+    let handler = tapped("outer");
+    let outer = match outer {
+        "linear_layout" => merged(around, merged(handler, json!({ "identifier": "outer" }))),
+        "label_button" => view(outer, "outer", merged(handler, json!({ "label": around }))),
+        _ => view(outer, "outer", merged(handler, json!({ "view": around }))),
+    };
+    let outer = match outer["type"].as_str().unwrap() {
+        "checkbox_toggle_layout" => controller(
+            "checkbox_controller",
+            merged(outer, json!({ "reporting_value": "outer" })),
+        ),
+        "radio_input_toggle_layout" => controller(
+            "radio_input_controller",
+            merged(outer, json!({ "reporting_value": "outer" })),
+        ),
+        "score_toggle_layout" => controller(
+            "score_controller",
+            merged(outer, json!({ "reporting_value": 1 })),
+        ),
+        _ => outer,
+    };
+    let ran = |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
+    let needed = text_input("needed", "text", json!({ "required": true }));
+    with_state(form(vec![ran("outer"), ran("inner"), outer, needed]))
+}
+
+const OUTER: [&str; 7] = [
+    "label_button",
+    "button_layout",
+    "linear_layout",
+    "basic_toggle_layout",
+    "checkbox_toggle_layout",
+    "radio_input_toggle_layout",
+    "score_toggle_layout",
+];
+
+fn inner_button(extra: Value) -> Value {
+    button("inner", merged(tapped("inner"), extra))
+}
+
+/// Which of the outer and the inner view did something.
+fn ran(scene: &mut Scene<'_>) -> (bool, bool) {
+    (scene.has("outer ran"), scene.has("inner ran"))
+}
+
+fn has_focus(scene: &mut Scene<'_>, name: &str) {
+    for _ in 0..6 {
+        if scene.focused() == name {
+            return;
+        }
+        scene.press("tab");
+    }
+    panic!("{name} never has the focus");
+}
+
+#[gpui::test]
+fn a_control_keeps_the_press_from_what_it_is_in(cx: &mut TestAppContext) {
+    let inner = |kind: &str, extra: Value| view(kind, "inner", merged(tapped("inner"), extra));
+    let icon = json!({ "type": "icon", "icon": "close", "color": hex("#000000"), "scale": 0.5 });
+    let words = || json!({ "view": label("Inner") });
+    let answer = |extra: Value| merged(json!({ "reporting_value": "a" }), extra);
+    let look = || json!({ "style": box_style() });
+    let controls = [
+        inner_button(json!({})),
+        inner("image_button", json!({ "image": icon })),
+        inner("button_layout", words()),
+        inner("toggle", look()),
+        inner("basic_toggle_layout", words()),
+        controller("checkbox_controller", inner("checkbox", answer(look()))),
+        controller(
+            "radio_input_controller",
+            inner("radio_input", answer(look())),
+        ),
+        controller(
+            "checkbox_controller",
+            inner("checkbox_toggle_layout", answer(words())),
+        ),
+        controller(
+            "radio_input_controller",
+            inner("radio_input_toggle_layout", answer(words())),
+        ),
+    ];
+    for control in controls {
+        for outer in OUTER {
+            let mut scene = Scene::settled(cx, full(nested(outer, control.clone())));
+            scene.click("inner");
+            assert_eq!(ran(&mut scene), (false, true), "{control} in {outer}");
+            scene.click("Around");
+            assert_eq!(ran(&mut scene), (true, true), "beside {control} in {outer}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_view_that_is_no_control_shares_the_press_with_what_it_is_in(cx: &mut TestAppContext) {
+    let stack = list(
+        "vertical",
+        vec![sized(json!("100%"), json!(80), label("Inner"))],
+    );
+    for inner in [stack, label("Inner")] {
+        for outer in OUTER {
+            let inner = merged(inner.clone(), tapped("inner"));
+            let mut scene = Scene::settled(cx, full(nested(outer, inner)));
+            scene.click("Inner");
+            assert_eq!(ran(&mut scene), (true, true), "{outer}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_button_that_is_off_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContext) {
+    for outer in OUTER {
+        let off = inner_button(json!({ "enabled": ["form_validation"] }));
+        let mut scene = Scene::settled(cx, full(nested(outer, off)));
+        scene.click("inner");
+        assert_eq!(ran(&mut scene), (true, false), "{outer}");
+    }
+}
+
+/// Without a tap of its own a field does nothing with the click, and still keeps it.
+#[gpui::test]
+fn a_field_keeps_the_press_too(cx: &mut TestAppContext) {
+    for extra in [json!({}), tapped("inner")] {
+        let has_tap = extra != json!({});
+        for outer in OUTER {
+            let field = text_input("inner", "text", extra.clone());
+            let mut scene = Scene::settled(cx, full(nested(outer, field)));
+            scene.click("inner");
+            assert_eq!(ran(&mut scene), (false, has_tap), "{outer}");
+            let from = scene.at("inner").center();
+            let to = scene.at("Around").center();
+            scene.drag(from, to - from);
+            assert_eq!(
+                ran(&mut scene),
+                (true, has_tap),
+                "out of the field in {outer}"
+            );
+        }
+    }
+}
+
+/// A number keeps the click. What is beside the numbers does so only for a tap of the score.
+#[gpui::test]
+fn a_score_keeps_the_press_on_its_numbers(cx: &mut TestAppContext) {
+    let numbers = json!({
+        "type": "number_range", "start": 1, "end": 3, "spacing": 20, "bindings": bindings(),
+    });
+    for extra in [json!({}), tapped("inner")] {
+        let has_tap = extra != json!({});
+        for outer in OUTER {
+            let score = merged(json!({ "style": numbers }), extra.clone());
+            let score = view("score", "inner", score);
+            let mut scene = Scene::settled(cx, full(nested(outer, score)));
+            let number = scene.at("score-2");
+            scene.click_at(number.center());
+            assert_eq!(ran(&mut scene), (false, false), "a number in {outer}");
+            scene.click_at(number.top_right() + point(px(4.), px(8.)));
+            assert_eq!(ran(&mut scene), (!has_tap, has_tap), "a gap in {outer}");
+        }
+    }
+}
+
+#[gpui::test]
+fn what_takes_no_tap_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContext) {
+    let in_pager = |below: Value| {
+        let pages = vec![page("one", json!({})), page("two", json!({}))];
+        let pages = json!({ "type": "pager", "identifier": "pages", "items": pages });
+        let parts = vec![
+            sized(json!("100%"), json!(40), pages),
+            sized(json!("100%"), json!(40), below),
+        ];
+        let view = list("vertical", parts);
+        json!({ "type": "pager_controller", "identifier": "tour", "view": view })
+    };
+    let dots = json!({ "type": "pager_indicator", "spacing": 4, "bindings": bindings() });
+    let bars = json!({
+        "type": "story_indicator", "source": { "type": "pager" },
+        "style": {
+            "type": "linear_progress", "direction": "horizontal", "sizing": "equal", "spacing": 4,
+            "progress_color": hex("#003366"), "track_color": hex("#dddddd"),
+        },
+    });
+    let list = json!({
+        "type": "dropdown_input", "identifier": "inner",
+        "text_appearance": { "font_size": 14, "color": hex("#000000") },
+        "options": { "type": "static", "options": [{ "reporting_value": "a", "label": "One" }] },
+    });
+    for (inner, below) in [(in_pager(dots), 60.), (in_pager(bars), 60.), (list, 40.)] {
+        for outer in OUTER {
+            let mut scene = Scene::settled(cx, full(nested(outer, inner.clone())));
+            let around = scene.at("Around");
+            scene.click_at(around.center() + point(px(0.), px(below)));
+            assert_eq!(ran(&mut scene), (true, false), "{inner} in {outer}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_key_is_for_the_one_that_has_the_focus(cx: &mut TestAppContext) {
+    let layout = || nested("button_layout", inner_button(json!({})));
+    for key in ["enter", "space"] {
+        let mut scene = Scene::settled(cx, full(layout()));
+        has_focus(&mut scene, "inner label");
+        scene.press(key);
+        assert_eq!(ran(&mut scene), (false, true), "{key}");
+    }
+}
+
+/// A key on the outer one works after a click that the inner one has kept.
+#[gpui::test]
+fn a_kept_click_keeps_no_later_press(cx: &mut TestAppContext) {
+    let layout = nested("button_layout", inner_button(json!({})));
+    let mut scene = Scene::settled(cx, full(layout));
+    scene.click("inner");
+    scene.press("shift-tab enter");
+    assert_eq!(ran(&mut scene), (true, true));
+}
+
+/// It is no click on the inner one, and the outer one had both ends of it.
+#[gpui::test]
+fn a_press_that_leaves_the_inner_button_is_a_click_on_the_outer_one(cx: &mut TestAppContext) {
+    let layout = nested("button_layout", inner_button(json!({})));
+    let mut scene = Scene::settled(cx, full(layout));
+    let from = scene.at("inner").center();
+    let to = scene.at("Around").center();
+    scene.drag(from, to - from);
+    assert_eq!(ran(&mut scene), (true, false));
+}
+
+#[gpui::test]
+fn a_button_in_one_that_closes_the_scene_does_not_close_it(cx: &mut TestAppContext) {
+    let inner = view(
+        "container",
+        "none",
+        json!({ "items": [
+        merged(
+            sized(json!(100), json!(50), button("inner", json!({}))),
+            json!({ "position": { "horizontal": "start", "vertical": "top" } }),
+        ),
+    ] }),
+    );
+    let outer = view(
+        "button_layout",
+        "outer",
+        json!({ "button_click": ["dismiss"], "view": inner }),
+    );
+    let mut scene = Scene::settled(cx, full(outer));
+    let start = scene.at("inner").origin;
+    scene.click("inner");
+    let reports = scene.reports();
+    let taps = reports.iter().filter(|it| it[0] == "in_app_button_tap");
+    let taps: Vec<_> = taps.map(|it| &it[1]["button_identifier"]).collect();
+    assert_eq!(taps, ["inner"]);
+    assert!(!scene.is_dismissed());
+    scene.click_at(start + point(px(20.), px(80.)));
+    scene.wait(1.);
+    assert!(scene.is_dismissed());
+}

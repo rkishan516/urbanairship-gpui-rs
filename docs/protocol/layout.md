@@ -291,6 +291,12 @@ do nothing.
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
 Until then the view itself takes no tap. What is inside it still does, as on the web and on Android.
 
+A click on a control inside something else that takes taps runs only the control, as on the web. A
+number of a score and a text field keep the click too, also without a tap of their own. A control that
+is off, a dropdown, a pager and its dots or bars, and a label or a stack leave it to what they are in,
+which runs after their own tap if they have one. A key and the action of a screen reader run only what
+has the focus.
+
 ## Pagers
 
 - Pages: `items[] {identifier, view, automated_actions, accessibility_actions, display_outcomes, branching}`.

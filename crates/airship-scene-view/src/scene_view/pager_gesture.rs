@@ -365,7 +365,8 @@ impl SceneView {
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                     let release = |this: &mut Self, cx: &mut Context<Self>| {
-                        this.front = None;
+                        this.pressed = this.front.take().map(|(node, _)| node);
+                        this.is_click_kept = false;
                         this.release_pagers(event.position, window, cx);
                     };
                     scene.update(cx, release).ok();
