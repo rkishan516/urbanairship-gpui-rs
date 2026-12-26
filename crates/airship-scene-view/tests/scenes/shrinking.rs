@@ -292,3 +292,76 @@ fn a_short_label_beside_a_long_one_stays_in_one_row(cx: &mut TestAppContext) {
     let height = scene.at("right side").size.height;
     assert!(height < px(20.), "{height}");
 }
+
+/// Two views of a kind stand over a label of 20 in a column of 30. The numbers are where that
+/// label begins. What gives way to nothing leaves it at 10.
+#[gpui::test]
+fn what_holds_a_control_keeps_the_room_for_it_in_a_low_column(cx: &mut TestAppContext) {
+    let block = || sized(json!(30), json!(30), empty("#0000FF"));
+    let words = || hugging(label("Words"));
+    let press = || hugging(button("press", json!({ "label": label("Go") })));
+    let field = || {
+        let looks = json!({ "text_appearance": { "font_size": 14 } });
+        hugged(text_input("name", "text", looks))
+    };
+    let column = |items| list("vertical", items);
+    let row = |items| list("horizontal", items);
+    let middle = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+    let stack = |items: Vec<Value>| {
+        let items = items.into_iter().map(|item| merged(item, middle.clone()));
+        json!({ "type": "container", "items": items.collect::<Vec<_>>() })
+    };
+    let kinds = [
+        ("a text", words(), 10.),
+        ("a button", press(), 48.),
+        ("a field", field(), 20.),
+        ("a stack of a box", hugging(stack(vec![block()])), 60.),
+        ("a stack of a button", hugging(stack(vec![press()])), 48.),
+        ("a stack of a text", hugging(stack(vec![words()])), 10.),
+        (
+            "a row with a box",
+            hugging(row(vec![words(), block()])),
+            60.,
+        ),
+        ("a row of a text", hugging(row(vec![words()])), 10.),
+        ("texts", hugging(column(vec![words(), words()])), 10.),
+        ("one box", hugging(column(vec![block()])), 10.),
+        ("boxes", hugging(column(vec![block(), block()])), 120.),
+        ("buttons", hugging(column(vec![press(), press()])), 96.),
+        (
+            "text, button",
+            hugging(column(vec![words(), press()])),
+            81.6,
+        ),
+        ("button, text", hugging(column(vec![press(), words()])), 48.),
+        (
+            "a list, button",
+            hugging(column(vec![hugging(scrolling(label(&rows(9)))), press()])),
+            48.,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, view, begins) in kinds {
+        let end = sized(json!(50), json!(20), label("end"));
+        let low = sized(json!(200), json!(30), column(vec![view.clone(), view, end]));
+        let top = f32::from(scene(cx, column(vec![low])).at("end").top());
+        if (top - begins).abs() > 1. {
+            wrong.push(format!("{name}: {top}, not {begins}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A button under a text, with a long label, in a column of 90 that is itself in a low column.
+#[gpui::test]
+fn a_long_button_in_a_low_column_is_no_wider_than_its_column(cx: &mut TestAppContext) {
+    let words = label("several words that take some rows");
+    let press = button("press", json!({ "label": words }));
+    let press = sized(json!("100%"), json!("auto"), press);
+    let inner = list("vertical", vec![hugging(label("Words")), press]);
+    let inner = sized(json!(90), json!("auto"), inner);
+    let end = sized(json!(50), json!(20), label("end"));
+    let low = sized(json!(200), json!(30), list("vertical", vec![inner, end]));
+    let mut scene = scene(cx, list("vertical", vec![low]));
+    assert_eq!(scene.at("press").size.width, px(90.));
+}

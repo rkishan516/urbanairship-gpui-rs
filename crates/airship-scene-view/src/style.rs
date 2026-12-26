@@ -78,6 +78,8 @@ pub(crate) enum Shrink {
     /// To its longest word, in a row that says in the end how wide it is.
     ToWords,
     ToNothing,
+    /// To this height.
+    DownTo(f32),
     /// To nothing, before anything else gives way.
     First,
     /// To nothing, after [`Shrink::First`] and before the rest.
@@ -101,6 +103,8 @@ pub(crate) struct Slot {
     pub shrink: Shrink,
     /// Whether a parent of free width is only as wide as its other views.
     pub adds_no_width: bool,
+    /// Whether a column around the view that is too low keeps the room for its content.
+    pub counts: bool,
     /// Where the view sits across the direction of its parent.
     pub align: Option<AlignSelf>,
     /// The plain colour that the view lies on, where that is known.
@@ -115,6 +119,7 @@ impl Slot {
         corners: SQUARE,
         shrink: Shrink::ToContent,
         adds_no_width: false,
+        counts: false,
         align: None,
         behind: None,
     };
@@ -125,6 +130,7 @@ impl Slot {
             width: Extent::new(size.width, true),
             height: Extent::new(size.height, parent.height.is_known()),
             aspect_ratio: size.aspect_ratio.map(|ratio| ratio as f32),
+            counts: parent.counts && size.height == Dimension::Auto,
             behind: parent.behind,
             ..Self::FILL
         }
@@ -148,6 +154,9 @@ impl Slot {
     pub fn around(mut self, margin: Margin) -> Self {
         self.width = self.width.plus(margin.start.max(0.) + margin.end.max(0.));
         self.height = self.height.plus(margin.top.max(0.) + margin.bottom.max(0.));
+        if let Shrink::DownTo(height) = &mut self.shrink {
+            *height += (margin.top.max(0.) + margin.bottom.max(0.)) as f32;
+        }
         self.aspect_ratio = None;
         self
     }
@@ -192,6 +201,7 @@ impl Slot {
         let mut element = match self.shrink {
             Shrink::ToContent | Shrink::ToWords => element,
             Shrink::ToNothing => element.min_w_0().min_h_0(),
+            Shrink::DownTo(height) => element.min_w_0().min_h(px(height)),
             Shrink::First => shrinking(element, SHRINKS_FIRST),
             Shrink::Second => shrinking(element, SHRINKS_SECOND),
             Shrink::ToRoom => element.min_h_0().max_h_full(),

@@ -72,7 +72,7 @@ iOS SDKs count the same way.
 | `type` | Drawn as |
 | --- | --- |
 | `container` | a grid of one cell, so that every item lies in it and an `auto` height is that of the tallest |
-| `linear_layout` | a flex row or column. Rows turn round in RTL. Like a container, it cuts off what does not fit, as on the web. |
+| `linear_layout` | a flex row or column. Rows turn round in RTL. Like a container, it cuts off what does not fit, as on the web. In a column that is too low, texts give way to nothing first. A view keeps the room down to the last button, field or view of fixed height in it, and a label button keeps its padding. |
 | `scroll_layout` | airship-ui `ScrollArea`, always a focus stop, as on the web. Keys scroll it as a browser on Windows does: arrows 40 px, a page 7/8 of the area, Space only while the area or a link has the focus. A notch of the wheel scrolls 100 px. The arrows, the track and the thumb of its bar work as there. A control that gets the focus from the keyboard comes into view. |
 | `grid_layout` | rows of fixed columns, measured once and sent back as `GridResized` |
 | `label` | airship-ui `RichText`, between its icons if it has any. Such an icon is as large as the font size, whatever scale it states, as on the web. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |

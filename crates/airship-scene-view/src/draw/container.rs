@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::backdrop::{self, Travel, Way};
+use super::least::{Least, counts};
 use super::nest::Nest;
 use super::share_row::{Share, ShareRow};
 use super::{Frame, button_content, part_id};
@@ -173,6 +174,20 @@ impl SceneView {
         let has_only_parts = shown
             .iter()
             .all(|index| has_part(linear.items[*index].size));
+        let is_auto = |size: Size| size.width == Dimension::Auto && size.height == Dimension::Auto;
+        // Such a column is no flexbox on the web, so its items do not give way.
+        let is_loose = is_vertical
+            && !inside.height.is_known()
+            && linear.spacing <= 0.
+            && shown.iter().all(|index| {
+                let item = &linear.items[*index];
+                is_auto(item.size) && !can_scroll(&item.view)
+            });
+        let last_kept = shown.iter().rposition(|index| {
+            let item = &linear.items[*index];
+            let is_auto = item.size.width == Dimension::Auto;
+            self.least_of_item(&item.view, item.size, item.margin, is_auto) != Least::Nothing
+        });
         let mut items = Vec::new();
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
@@ -184,6 +199,36 @@ impl SceneView {
                 slot.adds_no_width = !has_only_parts;
             }
             slot.shrink = shrink(slot, &item.view, is_vertical);
+            let mut boxed = None;
+            if is_vertical && !slot.height.is_known() {
+                let is_width_auto = item.size.width == Dimension::Auto;
+                let least = if inside.counts {
+                    self.least(&item.view, is_width_auto)
+                } else {
+                    self.least_at_top(&item.view, is_width_auto)
+                };
+                slot.counts = false;
+                match least {
+                    Least::Points(height) => slot.shrink = Shrink::DownTo(height as f32),
+                    Least::Content => {
+                        slot.shrink = Shrink::ToContent;
+                        slot.counts = true;
+                    }
+                    Least::Nothing => {}
+                }
+                if inside.counts {
+                    let is_kept = Some(place) <= last_kept && counts(&item.view, item.size);
+                    boxed = match least {
+                        Least::Points(height) => Some(height as f32),
+                        Least::Nothing if !is_kept => Some(0.),
+                        Least::Nothing | Least::Content => None,
+                    };
+                    slot.counts = boxed.is_none();
+                }
+                if is_loose {
+                    slot.shrink = Shrink::Never;
+                }
+            }
             let part = match slot.width {
                 Extent::Part(part) => Some(part),
                 Extent::Points(_) | Extent::Hug => None,
@@ -217,7 +262,9 @@ impl SceneView {
                 }
             }
             let keeps_words = !is_vertical && !shares_width && !slot.width.is_known();
-            let drawn = if keeps_words {
+            let drawn = if let Some(least) = boxed {
+                self.draw_boxed(&item.view, slot, item.margin, least, window, cx)
+            } else if keeps_words {
                 self.draw_down_to_words(&item.view, slot, item.margin, window, cx)
             } else {
                 self.draw_item(&item.view, slot, item.margin, window, cx)
@@ -344,6 +391,34 @@ impl SceneView {
             Extent::Hug => words,
         };
         Some(child.within(words))
+    }
+
+    /// Draws an item of a column that counts for `least` where its own column is in one that is
+    /// too low, and for its content elsewhere. Taffy asks for the least height of a column that
+    /// wraps by the basis of its items, and for the height by their content.
+    fn draw_boxed(
+        &mut self,
+        view: &Arc<View>,
+        slot: Slot,
+        margin: Margin,
+        least: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Nest> {
+        let child = self.draw_item(view, slot.within_wrapper(), margin, window, cx)?;
+        let cell = if slot.fits_content() {
+            style::one_cell().max_w_full()
+        } else {
+            StyleRefinement::default()
+                .grid()
+                .grid_cols(1)
+                .grid_rows(1)
+                .w_full()
+        };
+        let margins = style::points(margin.top.max(0.) + margin.bottom.max(0.));
+        let cell = cell.min_h_0().flex_grow(1.).flex_basis(px(least) + margins);
+        let column = StyleRefinement::default().flex().flex_col().flex_wrap();
+        Some(child.within(cell).within(slot.around(margin).apply(column)))
     }
 
     pub(super) fn draw_scroll(
