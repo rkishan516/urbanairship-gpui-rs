@@ -331,6 +331,43 @@ fn content_that_is_no_view_counts_as_a_failure() {
     }
 }
 
+/// "late" shows once "go" is tapped.
+#[test]
+fn an_unreadable_view_in_loaded_content_stops_the_scene_when_it_shows() {
+    let broken = || json!({ "type": "label", "text": "late" });
+    let when = key_equals("late", json!(true));
+    let hidden = |mut view: Value| {
+        view["visibility"] = json!({ "default": false, "invert_when_state_matches": when });
+        view
+    };
+    let with = |view: Value| column(vec![label("in", json!({})), view]);
+    let answer = |view: Value| json!({ "type": "async_response", "view": view });
+    for (content, stops_at_once, stops_later) in [
+        (label("late", json!({})), false, false),
+        (with(hidden(label("late", json!({})))), false, false),
+        (broken(), true, true),
+        (answer(broken()), true, true),
+        (with(broken()), true, true),
+        (with(hidden(broken())), false, true),
+        // Nobody knows this one, so its place stays empty.
+        (with(json!({ "type": "hologram" })), false, false),
+    ] {
+        let mut stage = Stage::new(with_state(column(vec![
+            setter("go", "late", json!(true)),
+            async_view(json!({})),
+        ])));
+        let controller = stage.id("offer");
+        assert!(!stage.scene.is_broken());
+        stage.send(SceneEvent::AsyncViewLoaded {
+            controller,
+            content: content.clone(),
+        });
+        assert_eq!(stage.scene.is_broken(), stops_at_once, "{content}");
+        stage.tap("go");
+        assert_eq!(stage.scene.is_broken(), stops_later, "{content}, later");
+    }
+}
+
 fn grid() -> Value {
     json!({
         "type": "grid_layout",

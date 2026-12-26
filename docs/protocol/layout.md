@@ -531,7 +531,8 @@ handed in last, also for a tap inside another one, as on web. The button of a ta
 layout. `auth` is `app`, `channel` or `contact`. Web waits 60 s, and tries again only after a server
 error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10 s, unless
 `retry` says otherwise. When the host cannot supply the credentials, answer
-`AsyncViewError::Client`.
+`AsyncViewError::Client`. Content of an unknown type leaves the place empty. Content with a view that
+cannot be read takes the scene away when that view would show, as on web.
 
 ## Label markdown
 

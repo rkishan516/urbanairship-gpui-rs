@@ -64,7 +64,7 @@ impl AsyncView {
 }
 
 /// The body of an answer: a view, or a view with colours of its own. It goes
-/// below `depth` views.
+/// below `depth` views. One that cannot be read is an answer too, because it stops the scene.
 fn decode(content: Value, depth: usize) -> Option<(View, Palette)> {
     let Value::Object(mut object) = lossy::with_whole_numbers(content) else {
         return None;
@@ -83,7 +83,8 @@ fn decode(content: Value, depth: usize) -> Option<(View, Palette)> {
         };
     }
     let view = View::at_depth(depth, object);
-    (!matches!(view.kind, ViewKind::Unsupported(_))).then_some((view, palette))
+    let is_unknown = matches!(&view.kind, ViewKind::Unsupported(it) if !it.is_known);
+    (!is_unknown).then_some((view, palette))
 }
 
 impl SceneState {

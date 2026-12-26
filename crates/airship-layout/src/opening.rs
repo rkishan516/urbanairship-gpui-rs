@@ -42,12 +42,9 @@ impl SceneState {
     /// Whether the scene has come to a view that cannot be read. The Web SDK takes the whole scene
     /// away then, at once and without a report of its end.
     pub fn is_broken(&self) -> bool {
-        let mut is_broken = false;
-        self.layout().view.walk(&mut |view| {
-            is_broken |= matches!(&view.kind, ViewKind::Unsupported(it) if it.is_known)
-                && is_built(self, view);
-        });
-        is_broken
+        self.views().any(|view| {
+            matches!(&view.kind, ViewKind::Unsupported(it) if it.is_known) && is_built(self, view)
+        })
     }
 }
 
