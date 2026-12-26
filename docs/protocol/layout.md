@@ -279,7 +279,19 @@ shows 24 of the 275 others.
 
 ## State and predicates
 
-A `state_controller` holds a JSON object. `visibility`, `view_overrides`, triggers and branching test it.
+A message has one state, a JSON object. `visibility`, `view_overrides`, triggers and branching test it, in every
+view and also without a `state_controller`. What one view sets, all others see. Each display begins anew, and
+two messages share nothing. Measured in the Web SDK 2.25.2:
+
+- The state begins with the `initial_state` of the first controller that is built, as a whole. No other one adds
+  to it. One without an `initial_state` counts too, and the state begins empty.
+- A controller inside another one comes first, then the order in the message counts. Those on the pages of a pager
+  come after all that is around the pager.
+- A controller that is hidden, on a page that is not built yet or in content that has not loaded comes later. It
+  gives the state its values only if nothing has begun it by then. A `set` begins it too, also to null, but a
+  `clear` does not.
+- A controller that goes and comes back changes nothing. `clear` removes every value for the whole message, and
+  no initial value returns. What forms and pagers hold stays.
 
 ```json
 { "invert_when_state_matches": { "key": "answer", "value": { "equals": "yes" } }, "default": false }
@@ -313,15 +325,15 @@ Beside its own keys, a predicate sees:
 | `$ai.current.text_input_inference` | absent until the host sends `TextInferenceChanged`, as on web. Then whether the app's model can be used. |
 | `$environment` | `platform`, `dark_mode`, `text_scale`, `layout_direction`, `locale`, `window {size, orientation}`, `conditions` |
 
-State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
-`{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` each time the state
-comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never
-fires, and after that it fires at the next change also if the state matched all along. What one tap sets
-and changes again does not count. A chain of triggers runs to its end. Triggers that set each other off
-in a circle never end on web. Here they stop once the scene is as it was before, so after one round, and any
-chain stops after 100 rounds of triggers for one event from outside. All that follows from one such event
-ends after 1000 outcomes and reports, also when a single button lists more. The page where the scene stops
-is still reported with that event.
+State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`, `{"type":
+"set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A value that is set again loses its lifetime here.
+On web a new value without one still went when the old lifetime ended. A trigger runs `on_trigger` each time the state
+comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never fires, and
+after that it fires at the next change also if the state matched all along. What one tap sets and changes again does
+not count. A chain of triggers runs to its end. Triggers that set each other off in a circle never end on web. Here
+they stop once the scene is as it was before, so after one round, and any chain stops after 100 rounds of triggers for
+one event from outside. All that follows from one such event ends after 1000 outcomes and reports, also when a single
+button lists more. The page where the scene stops is still reported with that event.
 
 ## Outcomes
 

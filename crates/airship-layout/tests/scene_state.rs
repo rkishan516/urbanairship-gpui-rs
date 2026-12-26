@@ -93,7 +93,7 @@ fn an_answer_in_the_state_can_have_a_lifetime_too() {
 }
 
 #[test]
-fn a_nested_controller_keeps_its_state_to_itself() {
+fn a_nested_controller_shares_its_state_with_what_is_outside() {
     let mut stage = Stage::new(with_state(column(vec![
         label("outside", visible_when("on", json!(true))),
         with_state(column(vec![
@@ -103,7 +103,7 @@ fn a_nested_controller_keeps_its_state_to_itself() {
     ])));
     stage.tap("inner");
     assert!(stage.is_visible("inside"));
-    assert!(!stage.is_visible("outside"));
+    assert!(stage.is_visible("outside"));
 }
 
 #[test]

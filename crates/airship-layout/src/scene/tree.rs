@@ -5,7 +5,6 @@ use std::sync::Arc;
 use super::async_view::AsyncView;
 use super::context::PredicateContext;
 use super::field::Field;
-use super::variables::Variables;
 use super::{SceneState, Trigger};
 use crate::model::{NodeId, View, ViewKind};
 
@@ -24,7 +23,6 @@ pub(super) struct Node {
 /// `SceneState`. A controller is in its own scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Scope {
-    pub variables: usize,
     pub form: Option<usize>,
     pub pager: Option<usize>,
     /// Page of the nearest pager.
@@ -52,10 +50,6 @@ impl SceneState {
         let mut scope = outer;
         let mut field = None;
         match &view.kind {
-            ViewKind::StateController(it) => {
-                self.variables.push(Variables::new(&it.initial_state));
-                scope.variables = self.variables.len() - 1;
-            }
             ViewKind::FormController(it) => {
                 scope.form = Some(self.add_form(view.id, it, parent, outer));
                 scope.choice = None;
@@ -123,6 +117,9 @@ impl SceneState {
         }
         if matches!(view.kind, ViewKind::PagerController(_)) {
             self.pager_order.extend(scope.pager);
+        }
+        if matches!(view.kind, ViewKind::StateController(_)) {
+            self.state_controllers.push(view.id);
         }
     }
 

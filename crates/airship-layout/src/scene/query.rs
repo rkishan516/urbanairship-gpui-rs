@@ -329,6 +329,26 @@ impl SceneState {
             Some(&controller.placeholder)
         })
     }
+
+    /// Whether the Web SDK has built the view: everything that is switched on, on the pages around
+    /// the one that shows and on those it has built before. With `is_hidden_too` the view itself
+    /// can be switched off.
+    pub(crate) fn has_built(&self, node: NodeId, is_hidden_too: bool) -> bool {
+        let line: Vec<&Arc<View>> = self.with_parents(node).collect();
+        let is_near = |child: &View, parent: &View| match &parent.kind {
+            ViewKind::Pager(pager) => {
+                let page = pager.items.iter().position(|it| it.view.id == child.id);
+                page.is_some_and(|it| self.has_built_page(parent.id, it))
+            }
+            ViewKind::AsyncViewController(_) => self
+                .async_content(parent.id)
+                .is_some_and(|content| content.id == child.id),
+            _ => true,
+        };
+        let mut switched = line.iter().skip(usize::from(is_hidden_too));
+        switched.all(|it| self.is_visible(it.id))
+            && line.windows(2).all(|pair| is_near(pair[0], pair[1]))
+    }
 }
 
 fn is_input(kind: &ViewKind) -> bool {

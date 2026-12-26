@@ -148,22 +148,21 @@ impl SceneState {
     }
 
     fn run_state_action(&mut self, action: StateAction, origin: &Origin) {
-        let variables = origin.scope.variables;
         match action {
-            StateAction::Clear => self.variables[variables].clear(),
+            StateAction::Clear => self.variables.clear(),
             StateAction::Set {
                 key,
                 value,
                 ttl_seconds,
             } => {
                 let expires_at = self.expiry(ttl_seconds);
-                self.variables[variables].set(&key, value, expires_at);
+                self.variables.set(&key, value, expires_at);
             }
             StateAction::SetFormValue { key, ttl_seconds } => {
                 if let Some(field) = origin.field {
                     let value = self.fields[field].input.state_value();
                     let expires_at = self.expiry(ttl_seconds);
-                    self.variables[variables].set(&key, value, expires_at);
+                    self.variables.set(&key, value, expires_at);
                 }
             }
         }

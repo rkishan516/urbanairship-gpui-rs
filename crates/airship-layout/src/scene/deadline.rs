@@ -29,7 +29,7 @@ impl SceneState {
         if matches!(self.life, Life::Over) {
             return None;
         }
-        let variables = self.variables.iter().filter_map(|it| it.next_expiry());
+        let variables = self.variables.next_expiry().into_iter();
         let requests = self.async_views.iter().filter_map(|it| it.retry_at);
         let checks = self.fields.iter().filter_map(Field::next_check);
         let inferences = self.fields.iter().filter_map(Field::next_inference);

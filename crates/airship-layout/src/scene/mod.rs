@@ -67,8 +67,9 @@ pub struct SceneState {
     seed: String,
 
     nodes: HashMap<NodeId, Node>,
-    /// The first entry is the state that exists outside all controllers.
-    variables: Vec<Variables>,
+    variables: Variables,
+    /// In the order in which the Web SDK gets to know them: one inside another comes first.
+    state_controllers: Vec<NodeId>,
     forms: Vec<Form>,
     form_views: Vec<FormView>,
     fields: Vec<Field>,
@@ -168,7 +169,8 @@ impl SceneState {
             palette: layout.references.colors.clone(),
             seed: seed.into(),
             nodes: HashMap::new(),
-            variables: vec![Variables::default()],
+            variables: Variables::default(),
+            state_controllers: Vec::new(),
             forms: Vec::new(),
             form_views: Vec::new(),
             fields: Vec::new(),
@@ -205,8 +207,7 @@ impl SceneState {
         };
         let root = scene.layout.view.clone();
         scene.add_view(&root, None, Scope::default());
-        scene.run_to_rest();
-        scene.refresh_built_pages();
+        scene.come_to_rest();
         scene
     }
 
@@ -240,8 +241,7 @@ impl SceneState {
             }
         }
         if is_heard {
-            self.run_to_rest();
-            self.refresh_built_pages();
+            self.come_to_rest();
             self.report_completing_views();
         }
         std::mem::take(&mut self.effects)
@@ -329,9 +329,7 @@ impl SceneState {
     fn tick(&mut self, elapsed: Duration) {
         self.clock = self.clock.saturating_add(elapsed);
         let now = self.clock;
-        for variables in &mut self.variables {
-            variables.expire(now);
-        }
+        self.variables.expire(now);
         self.retry_async_views();
         let waiting = self.queue.len();
         for pager in self.pagers_in_turn() {
@@ -341,6 +339,42 @@ impl SceneState {
         if self.banner_timeout().is_some_and(|at| at <= now) {
             self.dismiss(Resolution::TimedOut, false);
         }
+    }
+
+    /// Runs what is waiting, and builds the pages that it leads to. The state can begin with a
+    /// controller on one of them, and more follows from that.
+    fn come_to_rest(&mut self) {
+        loop {
+            self.run_to_rest();
+            self.refresh_built_pages();
+            if !self.begin_state() {
+                return;
+            }
+        }
+    }
+
+    /// Gives the state the values of the first controller that is built, unless it has begun.
+    /// The pages of a pager are built after what is around it.
+    fn begin_state(&mut self) -> bool {
+        if self.variables.has_begun() {
+            return false;
+        }
+        let built = self.state_controllers.iter().filter_map(|controller| {
+            let view = &self.nodes.get(controller)?.view;
+            self.has_built(view.id, false).then_some(view)
+        });
+        let pagers_around = |node| {
+            self.with_parents(node)
+                .filter(|it| matches!(it.kind, ViewKind::Pager(_)))
+                .count()
+        };
+        let first = built.min_by_key(|it| pagers_around(it.id)).cloned();
+        let first = first.as_deref().map(|it| &it.kind);
+        let Some(ViewKind::StateController(first)) = first else {
+            return false;
+        };
+        self.variables.begin(&first.initial_state);
+        true
     }
 
     /// Runs queued work, with derived state brought up to date in between.
@@ -412,6 +446,9 @@ impl SceneState {
             // All that follows sees the new contexts, so they alone are no
             // reason for another pass.
             self.refresh_contexts();
+            if self.begin_state() {
+                self.refresh_contexts();
+            }
             let mut has_changed = self.refresh_registrations();
             has_changed |= self.refresh_pagers();
             has_changed |= self.refresh_checks();
