@@ -165,7 +165,6 @@ fn keys_highlight_in_the_open_options_until_they_close(cx: &mut TestAppContext) 
     }
 }
 
-/// The mouse shows an option, and only a click on it chooses.
 #[gpui::test]
 fn shift_and_control_change_what_some_keys_do(cx: &mut TestAppContext) {
     let (select, _, cx) = host(cx);
@@ -235,6 +234,7 @@ fn shift_and_control_change_what_some_keys_do(cx: &mut TestAppContext) {
     }
 }
 
+/// The mouse shows an option, and only a click on it chooses.
 #[gpui::test]
 fn the_option_under_the_mouse_is_not_chosen_by_escape(cx: &mut TestAppContext) {
     let (select, _, cx) = host(cx);
