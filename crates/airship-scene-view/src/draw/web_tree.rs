@@ -169,18 +169,15 @@ impl Least {
                 let last = items
                     .iter()
                     .rposition(|(least, ..)| least.height(tree, places, measure).is_some())?;
-                let mut sum = gap * last as f32;
-                for (index, (least, content, margin)) in items[..=last].iter().enumerate() {
+                let mut sum = gap * items.len().saturating_sub(1) as f32;
+                for (index, (least, content, margin)) in items.iter().enumerate() {
                     let least = least.height(tree, places, measure);
-                    let is_last = index + 1 == items.len();
-                    let content = if is_last {
-                        None
-                    } else {
+                    let content = if index < last {
                         content.height(tree, places, measure)
+                    } else {
+                        None
                     };
-                    if let Some(height) = least.into_iter().chain(content).reduce(f32::max) {
-                        sum += height + margin;
-                    }
+                    sum += least.into_iter().chain(content).fold(0., f32::max) + margin;
                 }
                 Some(sum)
             }
@@ -1363,7 +1360,7 @@ impl<'a> Builder<'a> {
             ViewKind::Container(it) => {
                 let items = it.items.iter().filter(|item| self.shown(&item.view));
                 let leasts = items.map(|item| match item.view.kind {
-                    ViewKind::Grid(_) => self.content_of(&item.view),
+                    ViewKind::Grid(_) => self.content_in(item.size, &item.view),
                     _ => self.within(item.margin, self.least_of(item.size, &item.view, false)),
                 });
                 Least::Most(leasts.collect())

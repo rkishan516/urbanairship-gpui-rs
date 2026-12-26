@@ -328,3 +328,44 @@ fn a_grid_in_a_box_of_unknown_width_is_as_wide_as_the_message(cx: &mut TestAppCo
         assert_near(&blue, &[[217.6, 0., 16.8, 16.8]]);
     }
 }
+
+/// The words want many rows, but the grid around them is told to be 24 high.
+#[gpui::test]
+fn a_part_keeps_the_height_that_its_grid_is_told(cx: &mut TestAppContext) {
+    let words = || label("A much longer line of words that surely has to wrap in here");
+    let grid = columns(vec![
+        sized(json!(90), json!("auto"), words()),
+        sized(json!(90), json!(24), words()),
+    ]);
+    let grid = sized(json!("auto"), json!(24), grid);
+    let part = filled("#FF0000", container(vec![at_start(grid)]));
+    let column = list("vertical", vec![sized(json!("50%"), json!("auto"), part)]);
+    let [red, _] = seen(cx, sized(json!(150), json!("auto"), column));
+    assert_near(&red, &[[37.5, 0., 75., 24.]]);
+}
+
+/// The inner column keeps its borders, the least height of the button and the room between its
+/// items, 36 in all. The rows of the button and the text under it add nothing.
+#[gpui::test]
+fn a_low_column_keeps_a_button_and_the_room_after_it(cx: &mut TestAppContext) {
+    let text = "A much longer line of words that surely has to wrap in here";
+    let button = button("words", json!({ "label": label(text) }));
+    let border = json!({ "border": { "stroke_width": 4, "stroke_color": hex("#000000") } });
+    let mut inner = list(
+        "vertical",
+        vec![
+            sized(json!(90), json!("auto"), button),
+            auto(label("Some more words here")),
+        ],
+    );
+    inner["spacing"] = json!(4);
+    let inner = sized(
+        json!(90),
+        json!("auto"),
+        merged(filled("#FF0000", inner), border),
+    );
+    let after = block(json!(40), json!(40), "#0000FF");
+    let outer = list("vertical", vec![inner, after]);
+    let [_, blue] = seen(cx, sized(json!("auto"), json!(60), outer));
+    assert_eq!(blue[0][1], 36.);
+}
