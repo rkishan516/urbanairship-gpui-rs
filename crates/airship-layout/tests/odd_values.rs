@@ -696,3 +696,35 @@ fn a_score_with_more_numbers_than_the_web_can_count_stops_the_scene() {
         assert!(matches!(score, ViewKind::Score(_)));
     }
 }
+
+#[test]
+fn a_page_shows_whatever_its_identifier_is() {
+    let page = |identifier: Option<Value>| {
+        let mut page = json!({ "view": label("Page", json!({})) });
+        if let Some(it) = identifier {
+            page["identifier"] = it;
+        }
+        page
+    };
+    let first = |identifier: Option<Value>| {
+        let items = [page(identifier), page(Some(json!("two")))];
+        let ViewKind::Pager(pager) = read(json!({ "type": "pager", "items": items })) else {
+            panic!()
+        };
+        assert_eq!(pager.items.len(), 2);
+        pager.items[0].identifier.clone()
+    };
+    for (identifier, expected) in [
+        (json!("one"), "one"),
+        (json!(""), ""),
+        (json!(null), ""),
+        (json!(5), "5"),
+        (json!(1.5), "1.5"),
+        (json!(false), "false"),
+        (json!({}), "{}"),
+        (json!(["a"]), "[\"a\"]"),
+    ] {
+        assert_eq!(first(Some(identifier.clone())), expected, "{identifier}");
+    }
+    assert_eq!(first(None), "");
+}

@@ -40,6 +40,7 @@ pub struct DisableSwipe {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "PagerItemWire")]
 pub struct PagerItem {
+    /// Empty if the page has none. Anything but a text is written as JSON.
     pub identifier: String,
     /// Run every time the page is shown.
     pub on_display: Vec<Outcome>,
@@ -53,6 +54,7 @@ pub struct PagerItem {
 
 #[derive(Deserialize)]
 struct PagerItemWire {
+    #[serde(default, deserialize_with = "text_of")]
     identifier: String,
     #[serde(default, deserialize_with = "lossy::optional_list")]
     display_outcomes: Option<Vec<Outcome>>,
@@ -67,6 +69,16 @@ struct PagerItemWire {
     #[serde(default, deserialize_with = "lossy::field")]
     branching: PageBranchingWire,
     view: Arc<View>,
+}
+
+fn text_of<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(
+        match lossy::with_whole_numbers(Value::deserialize(deserializer)?) {
+            Value::Null => String::new(),
+            Value::String(text) => text,
+            other => other.to_string(),
+        },
+    )
 }
 
 #[derive(Default, Deserialize)]

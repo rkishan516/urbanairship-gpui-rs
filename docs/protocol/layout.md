@@ -218,7 +218,7 @@ measured part by part; `crates/airship-layout/tests/fixtures/web_outcomes.json` 
 
 | Without | Shows |
 | --- | --- |
-| the `identifier` of a controller, a grid or an input | all of it, with an empty `identifier` |
+| the `identifier` of a controller, a grid, an input or a page of a pager | all of it, with an empty `identifier` |
 | `icon` of an `icon_view`, or an icon with an unknown name | an empty place, with no size of its own |
 | `type` or `icon` of the picture of an `image_button` | the button, empty |
 | the `color` of an icon, `on` or `off` of `toggle_colors`, `progress_color` or `track_color` | that part unpainted |
@@ -243,6 +243,7 @@ A value of a wrong kind is read as web reads it:
 | `submit` of a form: `""`, `false` or `0`, or anything else | a child form, or a form that reports by itself |
 | `toggle_colors`, a `placeholder` or `columns` that is no object | one that is empty |
 | `start` or `end` of a `score`: a text, null, a boolean, a list with one item | the number that JavaScript makes of it. A score with more numbers than fit into a list stops the message. |
+| `identifier` of a page: a number, a boolean, a list, an object | that value as JSON text. Web reports the value itself. |
 | a list in the place of a view, or as the `text` of a label | an empty place, the texts in a row |
 
 The other way round, this shows many broken scenes of which web shows nothing. Examples, not the whole list:
