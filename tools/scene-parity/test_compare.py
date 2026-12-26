@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 import compare
 
@@ -1162,6 +1162,76 @@ class Pictures(unittest.TestCase):
                         kind, side, self.small_control(kind, side, scale, False, **look, **one),
                         self.small_control(kind, side, scale, True, **look, **other), True)
                     self.assertEqual(code, expected, err)
+
+    def score(self, size, digit="2", ink=(27, 36, 48), fill=(244, 246, 248), ground=WHITE,
+              in_thirds=False, by=0.0):
+        """A round score of 36 pixels at 20,20. The Web SDK smooths its digits in grey and
+        scene_shot in thirds of a pixel, so that they have edges of other colours."""
+        fine = 12
+        made = Image.new("RGB", (SIZE[0] * fine, SIZE[1] * fine), ground)
+        draw = ImageDraw.Draw(made)
+        draw.ellipse([20 * fine] * 2 + [56 * fine - 1] * 2, fill)
+        round_box = made.resize(SIZE, Image.Resampling.BOX)
+        stroke, high = size * 0.13, size * 0.72
+        strokes = {
+            "1": [(-0.25, -0.3), (0.05, -0.5), (0.05, 0.5)],
+            "2": [(-0.3, -0.3), (-0.12, -0.48), (0.15, -0.48), (0.3, -0.25), (0.2, 0),
+                  (-0.3, 0.46), (0.34, 0.46)],
+            "7": [(-0.3, -0.46), (0.3, -0.46), (-0.1, 0.5)],
+        }
+        letters = Image.new("L", made.size, 0)
+        if digit:
+            ImageDraw.Draw(letters).line(
+                [(fine * (38 + by + x * high), fine * (38 + y * high))
+                 for x, y in strokes[digit]], 255, round(stroke * fine), "curve")
+        shares = []
+        for third in (-1, 0, 1):
+            moved = ImageChops.offset(letters, -third * fine // 3, 0) if in_thirds else letters
+            shares.append(moved.resize(SIZE, Image.Resampling.BOX))
+        channels = [
+            Image.composite(Image.new("L", SIZE, colour), channel, share)
+            for colour, channel, share in zip(ink, round_box.split(), shares)]
+        return Image.merge("RGB", channels)
+
+    def compare_scores(self, one, other, digit="2"):
+        shown = tree(("radio", 20, 20, 36, 36, True))
+        shown["nodes"][0].update(text=digit, path="0", color=None)
+        code, _report, err = self.compare(
+            one, other, "--reference-tree", self.save("tree.json", shown),
+            "--max-ink-distance", "32")
+        return code, err
+
+    def test_the_digits_of_a_score_are_judged_as_text(self):
+        looks = {
+            "light": {"ink": (27, 36, 48), "fill": (244, 246, 248)},
+            "light, chosen": {"ink": WHITE, "fill": (0, 80, 200)},
+            "dark": {"ink": (242, 244, 247), "fill": (45, 52, 63), "ground": STAGE},
+            "dark, chosen": {"ink": (16, 24, 32), "fill": (120, 170, 255), "ground": STAGE},
+        }
+        for (name, look), size, digit, by in itertools.product(
+                looks.items(), (12, 14, 16), "127", (0, 0.4)):
+            with self.subTest(look=name, size=size, digit=digit, by=by):
+                code, err = self.compare_scores(
+                    self.score(size, digit, by=by, **look),
+                    self.score(size, digit, by=by, in_thirds=True, **look), digit)
+                self.assertEqual(code, 0, err)
+
+        for (name, look), size in itertools.product(looks.items(), (12, 14, 16)):
+            ink = tuple((3 * it + other) // 4 for it, other in zip(look["ink"], look["fill"]))
+            for what, change in (("no digit", {"digit": ""}), ("another digit", {"digit": "7"}),
+                                 ("another colour", {"ink": ink}), ("moved", {"by": 3}),
+                                 ("smaller", {"size": size - 1})):
+                with self.subTest(look=name, size=size, what=what):
+                    code, err = self.compare_scores(
+                        self.score(size, **look),
+                        self.score(**{"size": size, "in_thirds": True, **look, **change}))
+                    self.assertEqual(code, 1, err)
+            for digit in "27":
+                with self.subTest(look=name, size=size, what="larger", digit=digit):
+                    code, err = self.compare_scores(
+                        self.score(size, digit, **look),
+                        self.score(size + 1, digit, in_thirds=True, **look), digit)
+                    self.assertEqual(code, 1, err)
 
     def test_a_radio_that_fills_its_place_equals_itself(self):
         """The Web SDK draws its circle a quarter of a pixel further in than scene_shot. Beside a

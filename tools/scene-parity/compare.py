@@ -16,6 +16,7 @@ The distance of two pixels is the largest difference of their red, green and blu
 import argparse
 import json
 import math
+import re
 import sys
 import textwrap
 from pathlib import Path
@@ -35,6 +36,9 @@ TEXT_MARGIN = 2
 # The kinds of TEXT_KINDS that paint a box around their letters. The border and the round corners
 # of the box lie within this share of its smaller side.
 BOX_KINDS = ("button", "input", "dropdown")
+# A number score is a row of radios that show their digits. The text of any other radio is only
+# read out.
+WORDED_BOX_KINDS = (*BOX_KINDS, "radio")
 BOX_EDGE = 0.15
 # The arrow of a dropdown lies this close to its right end and to its middle, and this far from the
 # border.
@@ -46,6 +50,12 @@ LETTERS_OFF = 2
 LETTERS_ELSEWHERE = 0.15
 # The same for one word, which has fewer letters to even out what two text engines draw.
 WORD_ELSEWHERE = 0.17
+# How many pixels wider a digit of a score may be, and how many narrower. Those of the Web SDK are
+# bolder on a dark ground: 646 equal numbers of 11 to 20 pixels in 4 families were 0.05 wider to
+# 0.5 narrower. In a score that is a pixel larger, one was 0.2 wider or more wherever the share of
+# the ink did not tell it.
+DIGIT_WIDER = 0.12
+DIGIT_NARROWER = 0.6
 # How far a text or an icon on a picture may be from that of the other picture, and how much of a
 # letter may have a colour that the other lacks. shapes.py says what was measured.
 TEXT_ON_PICTURE = 0.38
@@ -174,7 +184,13 @@ def shown(tree, kinds):
 
 def text_nodes(tree):
     """The nodes on show that hold letters, each with its place."""
-    return ((node, place) for node, place in shown(tree, TEXT_KINDS) if not is_wordless(node))
+    return ((node, place) for node, place in shown(tree, (*TEXT_KINDS, "radio"))
+            if not is_wordless(node) and (node["kind"] != "radio" or is_score(node)))
+
+
+def is_score(node):
+    """Whether a small control is a number of a score, whose digits are judged as text."""
+    return node["kind"] == "radio" and bool(re.fullmatch("[0-9]{1,3}", node.get("text") or ""))
 
 
 def holds(place, other):
@@ -276,7 +292,7 @@ def marks_of(trees, size):
     made = []
     for node, place in without_twins(
             found for tree in trees for found in shown(tree, SELECTABLE_KINDS)):
-        if any(holds(place, other) and other[2] * other[3] < place[2] * place[3]
+        if is_score(node) or any(holds(place, other) and other[2] * other[3] < place[2] * place[3]
                and not is_same_place(place, other) for other in nodes):
             continue
         x, y, w, h = place
@@ -539,7 +555,7 @@ def line_places(trees, drawings, size):
     shortest line from left to right and from top to bottom, and the part of the box that is left
     out. Controls and texts come first, so that a line is told with the nearest of them."""
     boxes = {id(node): box for node, _place, box in drawings}
-    texts = [found for tree in trees for found in text_nodes(tree)]
+    texts = [found for tree in trees for found in text_nodes(tree) if not is_score(found[0])]
     texts.sort(key=lambda found: found[0]["kind"] not in BOX_KINDS)
     nodes = without_twins([(node, place) for node, place, _box in drawings] + texts)
     bordered = [found for tree in trees for found in shown(tree, BORDERED_KINDS)]
@@ -833,7 +849,7 @@ def inside(kind, place, picture):
     """The pixels of a node that can hold letters, without the border of a box. None when the
     picture has none of them."""
     x, y, w, h = place
-    edge = min(BOX_EDGE * min(w, h), BORDER_REACH) if kind in BOX_KINDS else 0
+    edge = min(BOX_EDGE * min(w, h), BORDER_REACH) if kind in WORDED_BOX_KINDS else 0
     box = (
         max(math.floor(x + edge), 0), max(math.floor(y + edge), 0),
         min(math.ceil(x + w - edge), picture.width), min(math.ceil(y + h - edge), picture.height),
@@ -899,7 +915,7 @@ def text_areas(trees, icons, reference, candidate, tolerance):
     areas = Image.new("L", size, 0)
     draw = ImageDraw.Draw(areas)
     for node, place in (found for tree in trees for found in text_nodes(tree)):
-        if node["kind"] in BOX_KINDS:
+        if node["kind"] in WORDED_BOX_KINDS:
             for picture in (reference, candidate):
                 box = within_cut(node, inside(node["kind"], place, picture))
                 letters = letters_in(picture.crop(box), tolerance) if box else None
@@ -1023,8 +1039,8 @@ def texts_of(trees):
     for tree in trees[1:]:
         found += [
             (node, place) for node, place in text_nodes(tree)
-            if not any(is_same_place(place, other) and (node["kind"] in BOX_KINDS)
-                       == (known["kind"] in BOX_KINDS) for known, other in found)
+            if not any(is_same_place(place, other) and (node["kind"] in WORDED_BOX_KINDS)
+                       == (known["kind"] in WORDED_BOX_KINDS) for known, other in found)
         ]
     return found
 
@@ -1146,6 +1162,9 @@ def faults_of_letters(ink):
         elif apart_by and apart_by["elsewhere"] > LETTERS_ELSEWHERE:
             yield (f'the letters of {name_of(node)} have another shape: '
                    f'{apart_by["elsewhere"]:.0%} of their ink lies elsewhere')
+        elif apart_by and not -DIGIT_NARROWER <= apart_by.get("wider", 0) <= DIGIT_WIDER:
+            how = "wider" if apart_by["wider"] > 0 else "narrower"
+            yield f'the digits of {name_of(node)} are {abs(apart_by["wider"])} pixels {how}'
         elif apart_by:
             word = node["words"]["worst_elsewhere"]
             if word and word["elsewhere"] > WORD_ELSEWHERE and has_ink_twice(word):
@@ -1265,6 +1284,9 @@ def compare_ink(trees, reference, candidate, tolerance):
             words_in = "neither"
         greys = [shapes.coverage(area, ground, drawn) for area, ground in zip(areas, grounds)]
         letters = shapes.letters_apart(greys, tolerance)
+        if letters and named["kind"] == "radio":
+            one_wide, other_wide = map(shapes.ink_width, greys)
+            letters["wider"] = round((other_wide - one_wide) / len(named["text"]), 2)
         texts.append({
             **named,
             "words_in": words_in,

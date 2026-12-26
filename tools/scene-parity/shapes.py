@@ -611,6 +611,14 @@ def ink_elsewhere(pictures):
     return round(elsewhere / sum(map(amount, evened)), 4)
 
 
+def ink_width(grey):
+    """How wide a grey picture of letters is, by the strongest pixel of each column. A column that
+    is inked in part counts as that part, so that it is measured in fractions of a pixel."""
+    strongest = grey.getextrema()[1]
+    columns = (grey.crop((x, 0, x + 1, grey.height)) for x in range(grey.width))
+    return sum(column.getextrema()[1] for column in columns) / strongest
+
+
 def letters_apart(pictures, tolerance):
     """How many pixels the edges of the letters in two grey pictures lie apart, and the share of
     their ink that lies elsewhere. None when one of them has no letters."""
