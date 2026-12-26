@@ -23,6 +23,11 @@ fn controller(kind: &str, view: Value) -> Value {
 
 /// `inner` below some words, in an outer view that can be tapped.
 fn nested(outer: &str, inner: Value) -> Value {
+    let needed = text_input("needed", "text", json!({ "required": true }));
+    nested_above(outer, inner, needed)
+}
+
+fn nested_above(outer: &str, inner: Value, below: Value) -> Value {
     let around = list(
         "vertical",
         vec![
@@ -52,8 +57,7 @@ fn nested(outer: &str, inner: Value) -> Value {
         _ => outer,
     };
     let ran = |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
-    let needed = text_input("needed", "text", json!({ "required": true }));
-    with_state(form(vec![ran("outer"), ran("inner"), outer, needed]))
+    with_state(form(vec![ran("outer"), ran("inner"), outer, below]))
 }
 
 const OUTER: [&str; 7] = [
@@ -212,6 +216,52 @@ fn a_button_that_is_off_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContex
         let mut scene = Scene::settled(cx, full(nested(outer, off)));
         scene.click("inner");
         assert_eq!(ran(&mut scene), (true, false), "{outer}");
+    }
+}
+
+/// The inputs of a form are off once it is submitted.
+#[gpui::test]
+fn an_input_that_is_off_keeps_the_press_unless_it_is_a_toggle_layout(cx: &mut TestAppContext) {
+    let look = || json!({ "style": box_style() });
+    let answer = |extra: Value| merged(json!({ "reporting_value": "a" }), extra);
+    let words = || json!({ "view": label("Inner") });
+    let inner = |kind: &str, extra: Value| view(kind, "inner", extra);
+    let checks = |view: Value| controller("checkbox_controller", view);
+    let radios = |view: Value| controller("radio_input_controller", view);
+    let numbers = json!({ "type": "number_range", "start": 1, "end": 3, "bindings": bindings() });
+    let list = json!({
+        "options": { "type": "static", "options": [{ "reporting_value": "a", "label": "One" }] },
+    });
+    let inputs = [
+        (inner("toggle", look()), "inner", true),
+        (checks(inner("checkbox", answer(look()))), "inner", true),
+        (radios(inner("radio_input", answer(look()))), "inner", true),
+        (inner("score", json!({ "style": numbers })), "score-2", true),
+        (text_input("inner", "text", json!({})), "inner", true),
+        (inner("dropdown_input", list), "inner", true),
+        (inner("basic_toggle_layout", words()), "inner", false),
+        (
+            checks(inner("checkbox_toggle_layout", answer(words()))),
+            "inner",
+            false,
+        ),
+        (
+            radios(inner("radio_input_toggle_layout", answer(words()))),
+            "inner",
+            false,
+        ),
+    ];
+    for (input, area, keeps) in inputs {
+        // The other outer views are inputs, and off as well.
+        for outer in ["label_button", "button_layout", "linear_layout"] {
+            let layout = nested_above(outer, input.clone(), submit());
+            let mut scene = Scene::settled(cx, full(layout));
+            scene.hand_in();
+            scene.click(area);
+            assert_eq!(ran(&mut scene), (!keeps, false), "{input} in {outer}");
+            scene.click("Around");
+            assert_eq!(ran(&mut scene), (true, false), "beside {input} in {outer}");
+        }
     }
 }
 

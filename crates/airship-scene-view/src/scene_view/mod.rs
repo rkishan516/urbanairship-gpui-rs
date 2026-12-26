@@ -35,6 +35,7 @@ pub(crate) use selection::{BEHIND, BEHIND_OPACITY, PressOn, Texts};
 use crate::check::can_display_in;
 use crate::draw::{
     Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage, ends_clicks,
+    ends_clicks_when_off,
 };
 use crate::event::SceneViewEvent;
 use crate::host_style::HostStyle;
@@ -106,8 +107,8 @@ pub struct SceneView {
     /// The view in front where the left button just went down or came up, and
     /// what it is to a pager. In a browser it is the target of the event.
     pub(crate) front: Option<(NodeId, Under)>,
-    /// The view in front where the press began that the last release ended.
-    pressed: Option<NodeId>,
+    /// What `front` was where the press began that the last release ended.
+    pressed: Option<(NodeId, Under)>,
     /// Whether a view has kept the click that the last release was from all that it is in.
     is_click_kept: bool,
     /// The press that is under way, for each pager that it is on. The inner one
@@ -377,12 +378,16 @@ impl SceneView {
     /// Whether the press and the release were both on the same view in `node` that keeps clicks
     /// although it does nothing with them.
     fn is_kept_inside(&self, node: NodeId) -> bool {
-        let keepers = |front: NodeId| {
+        let keepers = |(front, under): (NodeId, Under)| {
             let inside = self.state.with_parents(front);
             let inside = inside.take_while(move |view| view.id != node);
-            inside.filter(|view| ends_clicks(view)).map(|view| view.id)
+            let keeps = inside.filter(move |view| {
+                ends_clicks(view)
+                    || !self.state.is_enabled(view.id) && ends_clicks_when_off(view, under)
+            });
+            keeps.map(|view| view.id)
         };
-        let (Some(pressed), Some((released, _))) = (self.pressed, self.front) else {
+        let (Some(pressed), Some(released)) = (self.pressed, self.front) else {
             return false;
         };
         keepers(pressed).any(|keeper| keepers(released).any(|it| it == keeper))
