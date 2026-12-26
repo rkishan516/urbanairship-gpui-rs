@@ -142,18 +142,10 @@ impl SceneState {
         };
         let used = self.field_view(field, node);
         let field = &mut self.fields[field];
-        let count = match &self.nodes.get(&node).map(|it| &it.view.kind) {
-            Some(ViewKind::TextInput(it)) => it.locales.len(),
-            _ => 0,
-        };
-        if index >= count {
+        if !field.pick_locale(used, index) {
             return;
         }
         field.take_rule(used);
-        match &mut field.input {
-            Input::Sms { locale, .. } if *locale != index => *locale = index,
-            _ => return,
-        }
         field.plan_check(self.clock);
         if let Some(form) = field.form {
             self.forms[form].input_changed(false, self.clock);

@@ -484,6 +484,9 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
   Until the user answers, `required`, the attribute and the options are those of the first input, then
   those of the one that was used last. `on_edit` runs for the input that was used, `on_valid` and
   `on_error` for each input that is switched on. Inputs of different forms share nothing.
+- Each SMS input of a field shows the country that was picked in it. The number is checked and registered
+  with the country picked last in any of them, whichever is typed in later. Where nobody picked one it is
+  the first country of the input that was typed in first.
 - Without an identifier the field is called `undefined` in the state and in the result. A text input
   without one runs `on_edit`, but neither `on_valid` nor `on_error`.
 - Form controllers of one identifier are one form, wherever they are. Each reports its own display, with

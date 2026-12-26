@@ -654,8 +654,8 @@ impl SceneState {
                     .resolve_email(&field.identifier, registration.as_ref(), state)
                     .map(Registered::Email)
             }
-            input @ Input::Sms { .. } => {
-                let sender = input.locale()?.registration.clone();
+            Input::Sms { .. } => {
+                let sender = field.locale.as_ref()?.registration.clone();
                 sender.map(Registered::Sms)
             }
             _ => None,
