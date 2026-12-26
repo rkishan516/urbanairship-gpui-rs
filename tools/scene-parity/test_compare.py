@@ -900,6 +900,47 @@ class Pictures(unittest.TestCase):
                         self.assertIn("a frame around", err)
                         self.assertIn(said, err)
 
+    def test_a_border_on_a_photo_of_another_thickness_or_colour_is_above(self):
+        photo = picture()
+        photo.putdata([((x * 7 + y * 3) % 90 + 20, 60 + (x * x // 40 + y * 5) % 70, 40 + y)
+                       for y in range(photo.height) for x in range(photo.width)])
+
+        def bordered(width, colour=WHITE):
+            shown = photo.copy()
+            ImageDraw.Draw(shown).rectangle((30, 20, 109, 69), outline=colour, width=width)
+            return shown
+
+        for kind in ("container", "button"):
+            shown = self.save("tree.json", tree((kind, 30, 20, 80, 50, True)))
+            for name, one, other, said in (
+                ("thicker", bordered(1), bordered(2), r"1(\.0\d)? px thicker in the candidate"),
+                ("thinner", bordered(3), bordered(2), r"1(\.0\d)? px thinner in the candidate"),
+                ("a shade", bordered(2), bordered(2, (240, 240, 240)), r"is 15 off \(#ffffff"),
+                ("itself", bordered(2), bordered(2), None),
+            ):
+                with self.subTest(kind=kind, name=name):
+                    code, _report, err = self.compare(
+                        one, other, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(code, 1 if said else 0, err)
+                    self.assertRegex(err, said or "^compare: within")
+                    self.assertNotIn("nothing tells the thickness", err)
+
+    def test_a_border_whose_thickness_nothing_tells_is_named(self):
+        """The two photos are not the same beside the border, so no difference is that of it."""
+        def bordered(by):
+            shown = picture()
+            shown.putdata([((x * 37 + y * 11 + by) % 160 + 90, (x * 5 + y * 71 + by) % 160 + 90, 220)
+                           for y in range(shown.height) for x in range(shown.width)])
+            ImageDraw.Draw(shown).rectangle((30, 20, 109, 69), outline=(0, 0, 0), width=2)
+            return shown
+
+        shown = self.save("tree.json", tree(("container", 30, 20, 80, 50, True)))
+        _code, _report, err = self.compare(
+            bordered(0), bordered(20), "--reference-tree", shown, "--max-ink-distance", "32")
+
+        self.assertIn('nothing tells the thickness of a line in container "text"', err)
+
     def test_a_ring_of_two_colours_is_held_against_the_same_line_of_the_other(self):
         """The focus ring of a browser: a dark line between two light ones."""
         def ringed(dark=(16, 16, 16), by=0, light=WHITE):

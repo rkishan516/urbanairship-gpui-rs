@@ -179,6 +179,12 @@ def holds(place, other):
     return place[0] <= x <= place[0] + place[2] and place[1] <= y <= place[1] + place[3]
 
 
+def holds_all(place, other):
+    """Whether all of another place lies in this one."""
+    return all(place[at] <= other[at] and other[at] + other[at + 2] <= place[at] + place[at + 2]
+               for at in (0, 1))
+
+
 def is_same_place(one, other):
     """Whether two places cover each other by half and more."""
     across = min(one[0] + one[2], other[0] + other[2]) - max(one[0], other[0])
@@ -419,10 +425,12 @@ def compare_lines(places, reference, candidate):
                 })
             both = shapes.line_colours(areas[side], areas[other], lengths, without)
             for way, lines in zip(("across", "down"), both):
-                for bounds, *colours, thick in lines:
+                for bounds, *colours, thick, thicker in lines:
                     line = line_box(box, bounds)
                     distance = apart(*colours)
-                    if any(way == it["way"] and touches(line, it["line"]) for it in compared) or any(
+                    is_told = bool(thick) or thicker is not None
+                    if any(way == it["way"] and touches(line, it["line"])
+                           and (is_thickness_told(it) or not is_told) for it in compared) or any(
                         way == it["way"] and touches(line, it["line"])
                         and distance <= it["distance"] for it in here
                     ):
@@ -434,8 +442,12 @@ def compare_lines(places, reference, candidate):
                         "thickness": thick and {
                             it: round(value, 2) for it, value in zip((side, other), thick)
                         },
+                        "thicker_by": thicker if thicker is None else round(
+                            thicker if side == "candidate" else -thicker, 2),
                     })
-        compared += here
+        # The next node outwards may show the ground beside a line that the box of a text cuts off.
+        compared = [it for it in compared if is_thickness_told(it) or not any(
+            it["way"] == new["way"] and touches(it["line"], new["line"]) for new in here)] + here
     return {"missing": missing, "compared": compared}
 
 
@@ -455,9 +467,13 @@ def name_of(node):
     return f'{node["kind"]} "{text}"' if text else placed(node)
 
 
+def is_thickness_told(line):
+    return bool(line["thickness"]) or line["thicker_by"] is not None
+
+
 def thickness_apart(line):
     thick = line["thickness"]
-    return abs(thick["reference"] - thick["candidate"]) if thick else 0
+    return abs(thick["reference"] - thick["candidate"] if thick else line["thicker_by"] or 0)
 
 
 def worst_by_node(lines, badness):
@@ -477,13 +493,16 @@ def faults_of_lines(lines, max_ink_distance):
     for what, worst in worst_by_node((
         line for line in lines["compared"] if thickness_apart(line) > LINE_THICKNESS
     ), thickness_apart):
-        yield (f'{what} {name_of(worst)} is {worst["thickness"]["reference"]:.3g} px thick in the '
-               f'reference and {worst["thickness"]["candidate"]:.3g} px in the candidate')
+        thick, by = worst["thickness"], worst["thicker_by"]
+        yield f'{what} {name_of(worst)} is ' + (
+            f'{thick["reference"]:.3g} px thick in the reference and {thick["candidate"]:.3g} px '
+            'in the candidate' if thick else
+            f'{abs(by):.3g} px {"thicker" if by > 0 else "thinner"} in the candidate')
     if max_ink_distance is None:
         return
     for what, worst in worst_by_node((
         line for line in lines["compared"]
-        if line["distance"] > (min(LINE_COLOUR, max_ink_distance) if line["thickness"]
+        if line["distance"] > (min(LINE_COLOUR, max_ink_distance) if is_thickness_told(line)
                                else max_ink_distance)
     ), lambda line: line["distance"]):
         yield (f'the colour of {what} {name_of(worst)} is {worst["distance"]} off '
@@ -1102,6 +1121,18 @@ def said_of_not_judged(ink, drawings):
     return f"nothing tells {listed} from what is under them"
 
 
+def said_of_lines(lines):
+    """The lines of which nothing says how thick they are. They have been found in both pictures and
+    their colours compared, so this does not make the run one that compared nothing. What lies
+    inside a label are the bars of its letters, which are judged as letters."""
+    names = {f'a line in {name_of(line)}': None for line in lines["compared"]
+             if not is_thickness_told(line) and not (
+                 line["kind"] == "label"
+                 and holds_all(*([it[side] for side in "xywh"]
+                                 for it in (line, line["line"]))))}
+    return names and f'nothing tells the thickness of {", ".join(names)}'
+
+
 def ink_apart(inks):
     colours = ", ".join(inks[side] or "no ink" for side in ("reference", "candidate"))
     return f'{inks["distance"]} off ({colours})'
@@ -1427,6 +1458,8 @@ def main(argv=None):
         said += ", and no limit was given"
     if not_told and not_compared != not_told:
         said += f"; {not_told}"
+    if trees and said_of_lines(lines):
+        said += f"; {said_of_lines(lines)}"
     print(f"compare: {verdict}: {said}", file=sys.stderr)
     return 2 if not_compared else 1 if above else 0
 
