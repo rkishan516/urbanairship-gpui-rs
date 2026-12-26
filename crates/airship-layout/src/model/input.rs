@@ -17,13 +17,13 @@ use super::outcome::Outcomes;
 use super::preset;
 use super::style::TextAppearance;
 use super::view::{EnableBehavior, View};
-use crate::lossy;
+use crate::{lossy, name};
 
 /// Collects the answers of the inputs below it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct FormController {
-    /// Empty if the layout has none.
-    #[serde(default, deserialize_with = "lossy::field")]
+    /// `undefined` if the layout has none.
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     pub identifier: String,
     #[serde(flatten)]
     pub kind: FormKind,
@@ -95,8 +95,8 @@ impl FormKind {
 /// A multiple choice answer.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CheckboxController {
-    /// Empty if the layout has none.
-    #[serde(default, deserialize_with = "lossy::field")]
+    /// `undefined` if the layout has none.
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     pub identifier: String,
     #[serde(default, deserialize_with = "lossy::field")]
     pub min_selection: Option<usize>,
@@ -111,8 +111,8 @@ pub struct CheckboxController {
 /// A single choice or score answer.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ChoiceController {
-    /// Empty if the layout has none.
-    #[serde(default, deserialize_with = "lossy::field")]
+    /// `undefined` if the layout has none.
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     pub identifier: String,
     #[serde(default, deserialize_with = "lossy::field")]
     pub attribute_name: AttributeName,
@@ -148,8 +148,8 @@ fn radio_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ToggleStyle
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Toggle {
-    /// Empty if the layout has none.
-    #[serde(default, deserialize_with = "lossy::field")]
+    /// `undefined` if the layout has none.
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     pub identifier: String,
     pub style: ToggleStyle,
     #[serde(default, deserialize_with = "lossy::field")]
@@ -163,8 +163,8 @@ pub struct Toggle {
 /// A selectable area with a view of its own as content.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ToggleLayout {
-    /// Empty if the layout has none.
-    #[serde(default, deserialize_with = "lossy::field")]
+    /// `undefined` if the layout has none.
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     pub identifier: String,
     #[serde(flatten)]
     pub kind: ToggleLayoutKind,
@@ -216,8 +216,8 @@ pub enum ToggleLayoutKind {
 /// A row of numbers to pick one from.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Score {
-    /// Empty if the layout has none.
-    #[serde(default, deserialize_with = "lossy::field")]
+    /// `undefined` if the layout has none.
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     pub identifier: String,
     #[serde(deserialize_with = "score_style")]
     pub style: ScoreStyle,
@@ -366,8 +366,8 @@ pub struct ScoreWrapping {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TextInput {
-    /// Empty if the layout has none.
-    #[serde(default, deserialize_with = "lossy::field")]
+    /// `undefined` if the layout has none.
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     pub identifier: String,
     #[serde(default, deserialize_with = "lossy::field")]
     pub input_type: TextInputType,
@@ -426,8 +426,8 @@ pub enum TextInputType {
 /// A single choice from a menu.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Dropdown {
-    /// Empty if the layout has none.
-    #[serde(default, deserialize_with = "lossy::field")]
+    /// `undefined` if the layout has none.
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     pub identifier: String,
     #[serde(default, rename = "place_holder", deserialize_with = "lossy::field")]
     pub placeholder: Option<String>,

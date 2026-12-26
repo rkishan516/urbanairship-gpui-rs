@@ -121,6 +121,12 @@ fn views(stage: &mut Stage) -> Vec<String> {
     reports.filter_map(tell).collect()
 }
 
+/// `view` without its identifier.
+fn unnamed(mut view: Value) -> Value {
+    view.as_object_mut().unwrap().remove("identifier");
+    view
+}
+
 fn opened(view: Value) -> Stage {
     let mut stage = Stage::waiting(view);
     stage.send(SceneEvent::Displayed);
@@ -318,22 +324,22 @@ fn a_pause_holds_all_of_them() {
 
 #[test]
 fn pagers_without_a_name_turn_together_and_report_no_pages() {
-    let a = tour("", "A", pages("A", 2));
-    let b = tour("", "B", pages("B", 2));
+    let a = unnamed(tour("", "A", pages("A", 2)));
+    let b = unnamed(tour("", "B", pages("B", 2)));
     let mut stage = opened(column(vec![a, b]));
     stage.tap("next A");
     assert_eq!(position(&stage, "B").page, 1);
     assert_eq!(ran(&mut stage)[..3], ["show A1", "show B1", "start B1"]);
 
     // On web the actions of the other pages never run without a name.
-    let mut stage = opened(tour("", "A", pages("A", 2)));
+    let mut stage = opened(unnamed(tour("", "A", pages("A", 2))));
     stage.tap("next A");
     stage.wait(1.0);
     assert_eq!(ran(&mut stage), ["show A1", "start A1", "show A2"]);
     stage.tap("back A");
     assert_eq!(ran(&mut stage), ["show A1", "start A1"]);
 
-    let mut stage = opened(tour("", "A", pages("A", 2)));
+    let mut stage = opened(unnamed(tour("", "A", pages("A", 2))));
     stage.tap("next A");
     stage.send(SceneEvent::Gone);
     assert_eq!(
@@ -406,9 +412,20 @@ fn hearing(stage: &Stage) -> Vec<&'static str> {
 #[test]
 fn every_view_hears_whether_the_first_pager_is_paused() {
     let all = ["outside", "A", "B"];
-    for (a, b) in [("one", "two"), ("", "two"), ("one", "")] {
-        let a = told_tour(a, "A", pages("A", 2));
-        let b = told_tour(b, "B", pages("B", 2));
+    for (a, b) in [
+        (Some("one"), Some("two")),
+        (None, Some("two")),
+        (Some("one"), None),
+    ] {
+        let tour = |identifier: Option<&str>, letter: &str| {
+            let tour = told_tour(identifier.unwrap_or_default(), letter, pages(letter, 2));
+            if identifier.is_some() {
+                tour
+            } else {
+                unnamed(tour)
+            }
+        };
+        let (a, b) = (tour(a, "A"), tour(b, "B"));
         let mut stage = opened(column(vec![pause_label("outside"), a, b]));
         stage.tap("stop B");
         assert_eq!(hearing(&stage), Vec::<&str>::new());

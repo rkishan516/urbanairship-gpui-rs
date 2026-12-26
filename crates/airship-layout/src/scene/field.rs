@@ -12,6 +12,7 @@ use crate::model::{
     AiInference, AttributeName, AttributeValue, EmailRegistration, NodeId, SmsLocale,
     SmsRegistration, TextInputType, ToggleLayoutKind, Validation, View, ViewKind,
 };
+use crate::name;
 use crate::predicate::json_equal;
 use crate::report::FormAnswer;
 
@@ -19,7 +20,6 @@ use crate::report::FormAnswer;
 /// form. Outside of a form each input is a field of its own.
 #[derive(Debug, Clone)]
 pub(super) struct Field {
-    /// See `name_or_undefined`.
     pub identifier: String,
     pub form: Option<usize>,
     /// The inputs, and for a child form its controllers. Never empty.
@@ -179,20 +179,10 @@ impl Selection {
     }
 }
 
-/// The Web SDK keeps the state of whatever has no identifier under this name,
-/// and reports it so.
-pub(super) fn name_or_undefined(identifier: &str) -> &str {
-    if identifier.is_empty() {
-        "undefined"
-    } else {
-        identifier
-    }
-}
-
 impl Field {
     fn new(identifier: &str, node: NodeId, scope: Scope, input: Input, rule: Rule) -> Self {
         Self {
-            identifier: name_or_undefined(identifier).to_owned(),
+            identifier: identifier.to_owned(),
             form: scope.form,
             views: vec![FieldView {
                 node,
@@ -200,7 +190,7 @@ impl Field {
                 form_view: None,
                 order: 0,
                 has_joined: false,
-                is_named: !identifier.is_empty(),
+                is_named: name::is_given(identifier),
                 locale: 0,
                 input: input.clone(),
                 rule: rule.clone(),

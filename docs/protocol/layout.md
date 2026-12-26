@@ -218,7 +218,7 @@ measured part by part; `crates/airship-layout/tests/fixtures/web_outcomes.json` 
 
 | Without | Shows |
 | --- | --- |
-| the `identifier` of a controller, a grid, an input or a page of a pager | all of it. An empty `identifier` counts as none. See "Views of one name" for what they share |
+| the `identifier` of a controller, a grid, an input or a page of a pager | all of it. Null and an empty `identifier` are names like any other. See "Views of one name" for what is shared and "Odd identifiers" for what is reported |
 | `icon` of an `icon_view`, or an icon with an unknown name | an empty place, with no size of its own |
 | `type` or `icon` of the picture of an `image_button` | the button, empty |
 | the `color` of an icon, `on` or `off` of `toggle_colors`, `progress_color` or `track_color` | that part unpainted |
@@ -366,7 +366,9 @@ on it would.
   Its outcomes come from `outcomes`, or else from `behaviors` and `actions` (an object or a list).
   `button_click` and `state_actions` directly in the entry do nothing, as on web.
   A `delay` can have a fraction, and every action runs. In tests of Web SDK 2.25.2 only delays of 0 and
-  1 ran, those of 0.3, 0.5, 0.9, 1.5 and 2.5 never did.
+  1 ran, those of 0.3, 0.5, 0.9, 1.5 and 2.5 never did. An action without outcomes that end the page, with
+  another action after it, ran there about every 108 ms until a second was over. That is a fault, and here
+  each action runs once.
 - The clock stops while paused, while held, and while media of the page loads. A page whose media is
   not there yet waits again when the user comes back to it.
 - Pages that arrive later, inside an async view, start from the first page and count as a new visit.
@@ -497,11 +499,10 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
   its own `response_type`. There is one result with the answers of all, and a second press sends nothing.
   How the form is validated goes by the controller around the input or button that was used last. Whether
   it reports or becomes an answer of the form around it goes by the controller around the button.
-- Forms without an identifier report their display without a `form_identifier` and are no part of the
-  context of other reports. Their result is called `undefined`.
-- `$forms.current` is the form around a view. A view outside all forms, or in one without an identifier,
-  hears of the form that was built first. One inside another form is built before it, and a form that was
-  switched off and comes back is the last. If the first has no identifier, `$forms` says nothing.
+- `$forms.current` is the form around a view. A view outside all forms, or in one without an identifier
+  or with an empty one, hears of the form that was built first. One inside another form is built before it, and a form that was
+  switched off and comes back is the last. If that has no identifier or an empty one, `$forms`
+  says nothing.
 - Inputs of different kinds with one identifier keep their own values. In the result one that the user
   changed counts, and one that was left alone does not replace it. Web 2.25.2 mixes the values: a text
   after a switch reads `trueabc`.
@@ -513,9 +514,7 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
 - A pager that was switched off and comes back takes its place in the layout again. Its page is viewed and
   runs its `automated_actions`, until the next turn. Web 2.25.2 does so only with as many pages as the last
   one has. Else it runs those of the last one on the first page, and none on another.
-- Pagers without an identifier turn together too. Their pages are neither viewed nor completed in any
-  report, have no summary and are no part of the context. Only the first page runs its
-  `automated_actions`, each time it is shown.
+- Pagers without an identifier turn together too.
 - `$pagers.current.paused` tells of one pager to all views, also to those inside another one: the one
   that was switched on first, an outer one before one inside it. It stays the first when it is switched
   off.
@@ -562,6 +561,36 @@ A text input of type `text`, `text_multiline` or `number` inside a form may have
 that does not fit the schema counts as failed. Only a real answer is kept for its text. While the
 host says that the model cannot be used, the field is `failed` at once and the form does not wait.
 
+### Odd identifiers
+
+Web SDK 2.25.2 was measured with an empty `identifier`, null, a number, a switch and none.
+
+| Identifier | Name in reports and answers | In the context of other reports, in `$forms` |
+| --- | --- | --- |
+| a text | the text | yes |
+| `""` | the empty text | a page or an input is, a pager or a form is not |
+| null | `null` | the same |
+| `5` or `true` | `5` or `true` | yes |
+| none | see below | a pager, a page or a form is not |
+
+- A form without one reports its display without a `form_identifier`, and its result as `undefined`. An
+  input without one answers as `undefined`.
+- A pager without one has no page views, no completion and no summary.
+- A page without one, in a pager that has one, runs its `display_outcomes`, but is not viewed, is not in
+  the history and is no part of the context. The page before it stays there, and its `display_time` runs
+  on. Whoever turns back to that page does not view it again. A pager that is completed on a page without
+  an identifier says so at the next one that has one, or never.
+- Only the first page runs its `automated_actions` when the pager or the page has none, each time it is
+  shown. A page that is not viewed again runs them only if it is the first.
+
+Different from web:
+
+- Web sends a page or a pager named null, `5` or `true` as such a value. Here it is a text.
+- Something with the identifier `"undefined"` counts as without one. On web it is a name.
+- "Next" on web never leaves a page whose neighbour has the same identifier, or none like itself. Here
+  it does.
+- A child form in a form named `""` or null reports a display of its own on web, and none here.
+
 ## Reports
 
 `SceneEffect::Report` carries a `Report` (`event_type()`, `body()`) and a `LayoutContext`
@@ -576,7 +605,7 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
 | `in_app_pager_summary` | `pager_identifier`, `viewed_pages[] {page_identifier, page_index, display_time}` |
-| `in_app_form_display` | `form_identifier` unless it is empty, `form_type` (`nps` if that is the `response_type`, else `form`), `form_response_type` as the layout has it |
+| `in_app_form_display` | `form_identifier` unless the form has none, `form_type` (`nps` if that is the `response_type`, else `form`), `form_response_type` as the layout has it |
 | `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}`, or `"type": "nps", "response_type": "nps", "score_id": "rating"` |
 
 As on web, a form with another `response_type`, or with none, is reported under `user_feedback`. A

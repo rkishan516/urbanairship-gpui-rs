@@ -16,6 +16,7 @@ use crate::model::{
     AtBoundary, AutomatedAction, NodeId, Outcome, PagerCompletion as CompletionRule,
     PagerController, PagerEnd, PagerItem, PagerPlayback, PagerStep,
 };
+use crate::name;
 use crate::predicate::applies;
 use crate::report::{
     Interaction, PageCount, PageSwipe, PageView, PagerCompletion, PagerContext, Report, ViewedPage,
@@ -25,7 +26,7 @@ use crate::report::{
 /// without an identifier are such pagers too.
 #[derive(Debug, Clone)]
 pub(super) struct PagerState {
-    /// Empty when the pagers have none. Nothing is reported about those.
+    /// Nothing is reported about pagers without one.
     identifier: String,
     /// The pages from the first to the last one that "next" leads to, each at
     /// most once. With branching, the part after `position` is a forecast.
@@ -52,13 +53,15 @@ pub(super) struct PagerState {
     /// The pager whose pages decide where the path leads: the last member.
     /// When all are switched off, the one that was it before.
     ruler: usize,
-    announced: Option<Announced>,
+    /// The pager whose page came on screen last. Only its automated actions run.
+    running: Option<usize>,
+    last_view: Option<LastView>,
+    /// The pager is to be completed at the next page that has an identifier.
+    owes_completion: bool,
 }
 
-/// The page that was reported last. Only its automated actions run.
 #[derive(Debug, Clone)]
-struct Announced {
-    pager: usize,
+struct LastView {
     page_identifier: String,
     page_index: usize,
 }
@@ -84,9 +87,11 @@ pub(super) struct Pager {
     is_page_announced: bool,
     /// The page of this pager that was reported last.
     viewed: Option<usize>,
-    /// A longer pager of the same identifier went on to a page that this one
-    /// does not have.
-    is_past_its_end: bool,
+    /// It went on from there to a page without an identifier, or a longer pager of the same
+    /// identifier to one that this pager does not have.
+    is_past_its_view: bool,
+    /// Its current page was reported as it came on screen.
+    is_view_new: bool,
 }
 
 /// Steps that follow each other at once are one turn. The Web SDK looks at the
@@ -135,7 +140,9 @@ impl PagerState {
             has_changed_end: true,
             members: Vec::new(),
             ruler,
-            announced: None,
+            running: None,
+            last_view: None,
+            owes_completion: false,
         }
     }
 
@@ -144,12 +151,14 @@ impl PagerState {
     }
 
     fn is_named(&self) -> bool {
-        !self.identifier.is_empty()
+        name::is_given(&self.identifier)
     }
 
     /// Back to the first page, as if nothing had been seen. The history stays.
     fn start_over(&mut self, now: Duration) {
         self.end_visit(now);
+        self.restart_clock();
+        self.owes_completion = false;
         self.turn = None;
         self.position = 0;
         self.path.clear();
@@ -158,11 +167,14 @@ impl PagerState {
         self.view_counts.clear();
     }
 
-    /// Stops everything that runs on the current page.
     fn end_visit(&mut self, now: Duration) {
         if let Some(visit) = self.visits.last_mut() {
             visit.until.get_or_insert(now);
         }
+    }
+
+    /// Stops everything that runs on the current page.
+    fn restart_clock(&mut self) {
         self.elapsed = Duration::ZERO;
         self.finished_actions.clear();
     }
@@ -222,7 +234,8 @@ impl PagerState {
     }
 
     pub fn report_context(&self, now: Duration) -> Option<PagerContext> {
-        let page = self.announced.as_ref()?;
+        let is_told = name::is_told_in_contexts(&self.identifier);
+        let page = self.last_view.as_ref().filter(|_| is_told)?;
         let count = self.view_counts.get(&page.page_identifier);
         Some(PagerContext {
             identifier: self.identifier.clone(),
@@ -283,7 +296,8 @@ impl Pager {
             loading_media: HashSet::new(),
             is_page_announced: false,
             viewed: None,
-            is_past_its_end: false,
+            is_past_its_view: false,
+            is_view_new: false,
         }
     }
 
@@ -292,7 +306,7 @@ impl Pager {
         self.built.clear();
         self.is_page_announced = false;
         self.viewed = None;
-        self.is_past_its_end = false;
+        self.is_past_its_view = false;
     }
 
     /// Where a turn ends, the Web SDK builds the page, the one before it and the one after it. It
@@ -331,6 +345,12 @@ impl Pager {
         } else {
             PageCount::Known(self.pages.len())
         }
+    }
+
+    /// Whether the page has an identifier, or is none of this pager.
+    fn has_name(&self, page: usize) -> bool {
+        let page = self.pages.get(page);
+        page.is_none_or(|it| name::is_given(&it.identifier))
     }
 
     /// Seconds until a page ends by itself.
@@ -443,17 +463,18 @@ impl SceneState {
         let state = self.state_of_pager(index);
         let is_loading = |page| pager.loading_media.iter().any(|(it, _)| *it == page);
         pager.is_page_announced
-            && state.announced.as_ref().is_some_and(|it| it.pager == index)
+            && state.running == Some(index)
             && !state.is_paused
             && !state.page().is_some_and(is_loading)
             && self.is_shown(pager.node)
     }
 
-    /// Automated actions of the current page that did not run yet. The Web SDK
-    /// runs only those of the first page in a pager without an identifier.
+    /// Automated actions of the current page that did not run yet. The Web SDK runs those of the
+    /// first page, and else only those of a page that it reports.
     fn waiting_actions(&self, pager: usize) -> impl Iterator<Item = (usize, &AutomatedAction)> {
         let state = self.state_of_pager(pager);
-        let page = state.page().filter(|it| state.is_named() || *it == 0);
+        let is_reported = state.is_named() && self.pagers[pager].is_view_new;
+        let page = state.page().filter(|it| is_reported || *it == 0);
         let page = page.and_then(|it| self.pagers[pager].pages.get(it));
         page.into_iter()
             .flat_map(|it| it.automated_actions.iter().enumerate())
@@ -543,7 +564,8 @@ impl SceneState {
                 .collect();
             // Completion counts from the first page view on, and names the page
             // where a turn ends.
-            let is_at_rest = pager.is_page_announced && pager_state.turn.is_none();
+            let is_named = pager_state.page().is_some_and(|it| pager.has_name(it));
+            let is_at_rest = pager.is_page_announced && is_named && pager_state.turn.is_none();
             let origin = self.origin(pager.node);
             let pager_state = &mut self.pager_states[index];
             if path != pager_state.path || position != pager_state.position {
@@ -648,7 +670,16 @@ impl SceneState {
                 if turn.visited.last() != state.visited.last() {
                     let was_at_end = turn.position + 1 == state.path.len();
                     state.has_changed_end = was_at_end != state.is_at_end();
-                    state.end_visit(self.clock);
+                    // The page before one without an identifier counts on.
+                    let page = state.page().unwrap_or(0);
+                    if state
+                        .members
+                        .iter()
+                        .all(|it| self.pagers[*it].has_name(page))
+                    {
+                        state.end_visit(self.clock);
+                    }
+                    state.restart_clock();
                     state.is_paused = false;
                     for pager in self.pagers.iter_mut().filter(|it| it.state == index) {
                         pager.is_page_announced = false;
@@ -713,19 +744,33 @@ impl SceneState {
         let state = &mut self.pager_states[state_index];
         let Some(page) = state.page() else { return };
         let Some(item) = pager.pages.get(page).cloned() else {
-            pager.is_past_its_end = true;
+            pager.is_past_its_view = true;
             return;
         };
-        let is_seen = std::mem::take(&mut pager.is_past_its_end) && pager.viewed == Some(page);
-        if is_seen {
-            // The Web SDK does not take it for another page than before.
+        let is_named = name::is_given(&item.identifier);
+        let is_seen = std::mem::take(&mut pager.is_past_its_view) && pager.viewed == Some(page);
+        pager.is_view_new = is_named && !is_seen;
+        if !is_named {
+            pager.is_past_its_view = true;
+            state.running = Some(index);
+            state.owes_completion |= has_met_end || state.is_at_end();
             let origin = self.origin(origin_node);
             self.enqueue(&item.on_display, &origin);
             return;
         }
+        let is_due = !is_seen && (has_met_end || state.is_at_end());
+        let is_due = std::mem::take(&mut state.owes_completion) || is_due;
+        let completion = state.complete_at_end(pager, is_due);
+        if is_seen {
+            // The Web SDK does not take it for another page than before.
+            let origin = self.origin(origin_node);
+            if let Some(completion) = completion {
+                self.report(completion, &origin);
+            }
+            self.enqueue(&item.on_display, &origin);
+            return;
+        }
         pager.viewed = Some(page);
-        let is_at_end = state.is_at_end();
-        let completion = state.complete_at_end(pager, has_met_end || is_at_end);
         let count = state
             .view_counts
             .entry(item.identifier.clone())
@@ -733,14 +778,15 @@ impl SceneState {
         *count += 1;
         let viewed_count = *count;
         state.end_visit(now);
+        state.restart_clock();
         state.visits.push(Visit {
             page_identifier: item.identifier.clone(),
             page_index: state.position,
             from: now,
             until: None,
         });
-        state.announced = Some(Announced {
-            pager: index,
+        state.running = Some(index);
+        state.last_view = Some(LastView {
             page_identifier: item.identifier.clone(),
             page_index: state.position,
         });

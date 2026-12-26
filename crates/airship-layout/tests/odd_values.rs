@@ -717,7 +717,7 @@ fn a_page_shows_whatever_its_identifier_is() {
     for (identifier, expected) in [
         (json!("one"), "one"),
         (json!(""), ""),
-        (json!(null), ""),
+        (json!(null), "null"),
         (json!(5), "5"),
         (json!(1.5), "1.5"),
         (json!(false), "false"),
@@ -726,5 +726,5 @@ fn a_page_shows_whatever_its_identifier_is() {
     ] {
         assert_eq!(first(Some(identifier.clone())), expected, "{identifier}");
     }
-    assert_eq!(first(None), "");
+    assert_eq!(first(None), "undefined");
 }

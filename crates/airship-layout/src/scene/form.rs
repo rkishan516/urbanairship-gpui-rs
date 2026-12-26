@@ -6,7 +6,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
-use super::field::{Field, FieldStatus, Input, name_or_undefined};
+use super::field::{Field, FieldStatus, Input};
 use super::outcome::{Origin, PendingTap};
 use super::protocol::{AttributeChange, ChannelRegistration, SceneEffect};
 use super::tree::Scope;
@@ -14,6 +14,7 @@ use super::{Life, SceneState};
 use crate::model::{
     EnableBehavior, FormController, FormKind, NodeId, RegistrationOverrides, ValidationMode,
 };
+use crate::name;
 use crate::report::{
     AnswerDetail, Cause, FormAnswer, FormContext, FormInfo, FormResult, Registered, Report,
 };
@@ -591,7 +592,6 @@ impl SceneState {
     fn report_of(&self, form: usize) -> Option<FormResult> {
         let mut result = self.form_result(form, Reader::Airship);
         result.form = self.forms[form].info();
-        result.form.identifier = name_or_undefined(&result.form.identifier).to_owned();
         if result.form.form_type == "nps" {
             return result.score_id.is_some().then_some(result);
         }
@@ -726,21 +726,20 @@ impl SceneState {
         views.any(|it| it.has_joined && is_around(it.form_view))
     }
 
-    /// Nothing tells of a form without an identifier, nor that one was handed in
+    /// Nothing tells of a form without an identifier or with an empty one, nor that one was handed in
     /// to the form around it.
     pub(super) fn form_context(&self, form: usize) -> Option<FormContext> {
         let is_submitted = self.sent_from(form).is_some_and(|it| !it.is_child);
         let form = self.forms[form].info();
-        (!form.identifier.is_empty()).then_some(FormContext { form, is_submitted })
+        name::is_told_in_contexts(&form.identifier).then_some(FormContext { form, is_submitted })
     }
 
-    /// `$forms.current` in `form`. Views outside all forms, or in one without an
-    /// identifier, hear of the form that was built first, which can be one that
-    /// has nothing to say.
+    /// `$forms.current` in `form`. Views outside all forms, or in one that is not
+    /// told of, hear of the form that was built first, which can be one that has nothing to say.
     pub(super) fn form_payload(&self, form: Option<usize>) -> Value {
-        let is_named = |it: &usize| !self.forms[*it].identifier.is_empty();
+        let is_told = |it: &usize| name::is_told_in_contexts(&self.forms[*it].identifier);
         let first = || self.built_forms.first().copied();
-        let index = form.filter(is_named).or_else(first).filter(is_named);
+        let index = form.filter(is_told).or_else(first).filter(is_told);
         let Some(form) = index.map(|it| &self.forms[it]) else {
             return json!({
                 "data": { "children": {} },
