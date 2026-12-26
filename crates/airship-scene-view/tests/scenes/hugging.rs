@@ -20,7 +20,9 @@ fn hugging(view: Value) -> Value {
 }
 
 fn stack(items: Vec<Value>) -> Value {
-    json!({ "type": "container", "items": items })
+    let center = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+    let items = items.into_iter().map(|item| merged(center.clone(), item));
+    json!({ "type": "container", "items": items.collect::<Vec<_>>() })
 }
 
 fn red(view: Value) -> Value {
