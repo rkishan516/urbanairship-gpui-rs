@@ -59,6 +59,7 @@ pub(super) struct FormView {
     is_child: bool,
     mode: ValidationMode,
     info: FormInfo,
+    is_built: bool,
     /// Whether it is switched on and has an input. Airship hears of it each time
     /// that this comes true.
     is_displayed: bool,
@@ -182,6 +183,7 @@ impl SceneState {
             is_child: controller.is_child() && outer.form.is_some(),
             mode: controller.validation_mode,
             info: info(name, controller.response_type.as_ref()),
+            is_built: false,
             is_displayed: false,
         });
         // A form is no answer of its own, nor of one that is an answer of it.
@@ -253,6 +255,10 @@ impl SceneState {
         for form in &mut self.forms {
             form.active.clear();
         }
+        for view in &mut self.form_views {
+            view.is_built = false;
+        }
+        self.built_forms.clear();
     }
 
     /// Whether the form itself was handed in. The forms around it and inside it
@@ -309,7 +315,7 @@ impl SceneState {
                 self.fields[field].views[view].has_joined |= is_built;
             }
         }
-        let mut has_changed = false;
+        let mut has_changed = self.refresh_built_forms();
         for form in self.forms_from_the_inside() {
             // What a child form handed in is part of its parent's answers, so
             // it stays when the user turns the page.
@@ -329,6 +335,36 @@ impl SceneState {
             }
         }
         has_changed
+    }
+
+    /// Puts the form of every controller that was switched on last in
+    /// `built_forms`.
+    fn refresh_built_forms(&mut self) -> bool {
+        let first = self.built_forms.first().copied();
+        for index in self.form_views_from_the_inside() {
+            let FormView { node, form, .. } = self.form_views[index];
+            let is_built = self.is_built(node);
+            let was_built = std::mem::replace(&mut self.form_views[index].is_built, is_built);
+            if is_built && !was_built {
+                self.built_forms.retain(|it| *it != form);
+                self.built_forms.push(form);
+            }
+        }
+        self.built_forms.first().copied() != first
+    }
+
+    /// The form controllers in the order of the layout, but each after those
+    /// inside it.
+    fn form_views_from_the_inside(&self) -> Vec<usize> {
+        fn add(views: &[FormView], outer: Option<usize>, order: &mut Vec<usize>) {
+            for (index, _) in views.iter().enumerate().filter(|it| it.1.outer == outer) {
+                add(views, Some(index), order);
+                order.push(index);
+            }
+        }
+        let mut order = Vec::with_capacity(self.form_views.len());
+        add(&self.form_views, None, &mut order);
+        order
     }
 
     /// The forms in the order of the layout, but each after those inside it.
@@ -656,15 +692,10 @@ impl SceneState {
         }
     }
 
-    /// Reports the forms inside the controller `outer` that came to be displayed,
-    /// each controller for itself. One that is inside another one goes first.
-    pub(super) fn refresh_displayed_forms(&mut self, outer: Option<usize>) -> bool {
+    /// Reports the forms that came to be displayed, each controller for itself.
+    pub(super) fn refresh_displayed_forms(&mut self) -> bool {
         let mut has_changed = false;
-        for index in 0..self.form_views.len() {
-            if self.form_views[index].outer != outer {
-                continue;
-            }
-            has_changed |= self.refresh_displayed_forms(Some(index));
+        for index in self.form_views_from_the_inside() {
             let it = &self.form_views[index];
             let is_displayed = !it.is_child && self.is_built(it.node) && self.has_inputs(index);
             if is_displayed && !it.is_displayed {
@@ -700,12 +731,14 @@ impl SceneState {
         (!form.identifier.is_empty()).then_some(FormContext { form, is_submitted })
     }
 
-    /// `$forms.current`. The first form speaks for views outside all forms, and
-    /// one without an identifier says nothing.
+    /// `$forms.current` in `form`. Views outside all forms, or in one without an
+    /// identifier, hear of the form that was built first, which can be one that
+    /// has nothing to say.
     pub(super) fn form_payload(&self, form: Option<usize>) -> Value {
-        let index = form.unwrap_or(0);
-        let named = self.forms.get(index).filter(|it| !it.identifier.is_empty());
-        let Some(form) = named else {
+        let is_named = |it: &usize| !self.forms[*it].identifier.is_empty();
+        let first = || self.built_forms.first().copied();
+        let index = form.filter(is_named).or_else(first).filter(is_named);
+        let Some((index, form)) = index.map(|it| (it, &self.forms[it])) else {
             return json!({
                 "data": { "children": {} },
                 "status": { "type": FormStatus::PendingValidation.as_str() },

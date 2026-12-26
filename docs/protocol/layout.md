@@ -431,8 +431,11 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
   its own `response_type`. There is one result with the answers of all, and a second press sends nothing.
   How the form is validated goes by the controller around the input or button that was used last. Whether
   it reports or becomes an answer of the form around it goes by the controller around the button.
-- Forms without an identifier report their display without a `form_identifier`, are no part of the
-  context of other reports and say nothing in `$forms`. Their result is called `undefined`.
+- Forms without an identifier report their display without a `form_identifier` and are no part of the
+  context of other reports. Their result is called `undefined`.
+- `$forms.current` is the form around a view. A view outside all forms, or in one without an identifier,
+  hears of the form that was built first. One inside another form is built before it, and a form that was
+  switched off and comes back is the last. If the first has no identifier, `$forms` says nothing.
 - Inputs of different kinds with one identifier keep their own values. In the result one that the user
   changed counts, and one that was left alone does not replace it. Web 2.25.2 mixes the values: a text
   after a switch reads `trueabc`.

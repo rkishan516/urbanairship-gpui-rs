@@ -103,6 +103,8 @@ pub struct SceneState {
     /// The state of the pager whose page was viewed last, if it has a name.
     latest_pager: Option<usize>,
     latest_form: Option<usize>,
+    /// The forms that were ever switched on. One that comes back moves to the end.
+    built_forms: Vec<usize>,
     /// Whether the app's model that reads text can be used. `None` until the
     /// host says that it has one.
     text_inference: Option<bool>,
@@ -183,6 +185,7 @@ impl SceneState {
             next_request: 0,
             latest_pager: None,
             latest_form: None,
+            built_forms: Vec::new(),
             text_inference: None,
             queue: VecDeque::new(),
             steps_left: MAX_STEPS,
@@ -468,7 +471,7 @@ impl SceneState {
         }
         // The pages around a form are reported before it.
         if self.queue.is_empty() && !self.has_page_to_start() {
-            has_changed |= self.refresh_displayed_forms(None);
+            has_changed |= self.refresh_displayed_forms();
         }
         for view in 0..self.async_views.len() {
             let it = &self.async_views[view];

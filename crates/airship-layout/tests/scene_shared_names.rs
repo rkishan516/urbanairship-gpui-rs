@@ -509,6 +509,87 @@ fn forms_without_a_name_are_one_form_that_reports_do_not_name() {
     assert!(answers(&stage, "send").is_empty());
 }
 
+/// The answers that `$forms.current` holds for the view `name`.
+fn heard(stage: &Stage, name: &str) -> String {
+    let answers = answers(stage, name);
+    answers.keys().cloned().collect::<Vec<_>>().join(" ")
+}
+
+/// A form with a text of the name `field`, and a label `in <field>`.
+fn told_form(identifier: Option<&str>, field: &str, mut more: Vec<Value>) -> Value {
+    let hears = label(&format!("in {field}"), json!({}));
+    more.extend([text(field, "text", false), hears]);
+    let view = own_form(identifier.unwrap_or_default(), more);
+    if identifier.is_none() {
+        unnamed(view)
+    } else {
+        view
+    }
+}
+
+/// Views outside all forms, and those in one without a name, hear of the form
+/// that was built first, an inner one before the one around it. The last of the
+/// controllers with one identifier counts.
+#[test]
+fn a_view_without_a_named_form_hears_of_the_form_that_was_built_first() {
+    let own = |identifier, field| told_form(identifier, field, vec![]);
+    let (g, f) = (Some("g"), Some("f"));
+    let child = with(own(f, "b"), json!({ "submit": null }));
+    for (forms, outside, in_a, in_b) in [
+        (vec![own(g, "a"), own(f, "b")], "a", "a", "b"),
+        (vec![own(g, "a"), own(None, "b")], "a", "a", "a"),
+        (vec![own(None, "a"), own(f, "b")], "", "", "b"),
+        (vec![own(None, "a")], "", "", ""),
+        (vec![own(g, "a"), own(f, "b"), own(g, "c")], "b", "a c", "b"),
+        (
+            vec![own(g, "a"), own(None, "b"), own(g, "c")],
+            "",
+            "a c",
+            "",
+        ),
+        (
+            vec![own(None, "a"), own(f, "b"), own(None, "c")],
+            "b",
+            "b",
+            "b",
+        ),
+        (vec![told_form(g, "a", vec![child])], "b", "a", "b"),
+    ] {
+        let mut views = vec![label("outside", json!({}))];
+        views.extend(forms);
+        let names = json!(views);
+        let stage = Stage::new(column(views));
+        assert_eq!(heard(&stage, "outside"), outside, "{names}");
+        assert_eq!(heard(&stage, "in a"), in_a, "{names}");
+        if names.to_string().contains("in b") {
+            assert_eq!(heard(&stage, "in b"), in_b, "{names}");
+        }
+    }
+}
+
+/// A form keeps its place while it is off, and is the last when it comes back.
+#[test]
+fn a_form_that_comes_back_is_no_longer_the_first() {
+    let is_off =
+        json!({ "default": true, "invert_when_state_matches": key_equals("off", json!(true)) });
+    let first = with(
+        told_form(Some("g"), "a", vec![]),
+        json!({ "visibility": is_off }),
+    );
+    let mut stage = Stage::new(with_state(column(vec![
+        label("outside", json!({})),
+        first,
+        told_form(Some("f"), "b", vec![]),
+        setter("off", "off", json!(true)),
+        setter("on", "off", json!(false)),
+    ])));
+    assert_eq!(heard(&stage, "outside"), "a");
+    stage.tap("off");
+    assert_eq!(heard(&stage, "outside"), "a");
+    stage.tap("on");
+    assert_eq!(heard(&stage, "outside"), "b");
+}
+
 /// Whether a form reports, or leaves its answers to the form around it, goes by
 /// the controller around the button.
 #[test]
