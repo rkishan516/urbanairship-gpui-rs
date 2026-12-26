@@ -11,7 +11,7 @@ use airship_layout::scene::{SceneEvent, SceneState};
 use airship_ui::{BarPress, Button, DrawnText};
 use gpui::{
     App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled, Task, Window, canvas, px,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled, Window, canvas, px,
 };
 
 use super::page_drag::{HOLD, PageDrag, Pointer, RESISTANCE, Sides, Track};
