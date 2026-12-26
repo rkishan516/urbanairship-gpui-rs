@@ -566,8 +566,8 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
   lacks, is switched off, and comes back after the shorter one turned back, its page is viewed and runs
   its `automated_actions` here. Web 2.25.2 views it without them.
 - Where several pagers of one identifier are completed and a turn comes to their last page or leaves
-  it, the `page_history` of a page view names also the pages that were viewed in the same moment. In all
-  other turns it names those before it, as on web.
+  it, the `page_history` of a page view names also the pages that were viewed in the same moment, and its
+  `viewed_count` counts them. In all other turns both go by those before it, as on web.
 - Where a pager lies on a page of another one of its identifier, a turn that leaves that page takes the
   inner one away, and only the outer one reports a view. Web 2.25.2 reports the next page of the inner
   one too. It can also go on with the `automated_actions` of a pager whose page the user has left.

@@ -629,3 +629,29 @@ fn views_of_one_moment_name_each_other_when_the_turn_comes_to_the_end_or_leaves_
         }
     }
 }
+
+#[test]
+fn views_of_one_moment_count_each_other_when_the_turn_comes_to_the_end_or_leaves_it() {
+    let tours = |count| {
+        let [a, b] = ["A", "B"].map(|it| tour("one", it, pages("P", count)));
+        column(vec![a, b])
+    };
+    for (count, turns) in [
+        (
+            3,
+            "next 1 2, next 2 2, back 4 4, back 3 4, next 5 6, next 4 4",
+        ),
+        (2, "next 2 2, back 4 4, next 4 4, back 6 6"),
+    ] {
+        let mut stage = opened(tours(count));
+        for turn in turns.split(", ") {
+            views(&mut stage);
+            let (direction, expected) = turn.split_once(' ').unwrap();
+            stage.tap(&format!("{direction} A"));
+            let reports = stage.take_reports().into_iter();
+            let views = reports.filter(|it| it[0] == "in_app_page_view");
+            let times: Vec<_> = views.map(|it| it[1]["viewed_count"].to_string()).collect();
+            assert_eq!(times.join(" "), expected, "{count} pages, {turn}");
+        }
+    }
+}

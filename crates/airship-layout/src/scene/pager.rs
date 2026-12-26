@@ -866,13 +866,14 @@ impl SceneState {
     }
 
     /// The page views that waited for all else. After a turn to the last page or away from it each
-    /// has the history as it is by now, with the pages that came along with it. That is what the Web
-    /// SDK 2.25.2 was seen to do with 2 to 5 pages.
+    /// has the history and the count as they are by now, with the pages that came along with it. That
+    /// is what the Web SDK 2.25.2 was seen to do with 2 to 7 pages.
     pub(super) fn report_completing_views(&mut self) {
         for (state, mut view, origin) in std::mem::take(&mut self.completing_views) {
             let state = &self.pager_states[state];
             if state.has_changed_end {
                 view.page_history = state.history(self.clock);
+                view.viewed_count = state.view_counts[&view.page_identifier];
             }
             self.report(Report::PageViewed(view), &origin);
         }
