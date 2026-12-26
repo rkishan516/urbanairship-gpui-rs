@@ -15,6 +15,55 @@ use crate::pagers::{shown, turner};
 use crate::sample::*;
 use crate::support::{Host, Scene, layout};
 
+/// A grid of one column with a header of its own, both 100 wide.
+fn grid(header: Value, item: Value) -> Value {
+    let cell = |view| sized(json!("100%"), json!(30), view);
+    json!({
+        "type": "grid_layout", "identifier": "cards", "config": {
+            "columns": { "type": "fixed", "count": 1 }, "item_spacing": 0, "line_spacing": 0,
+        },
+        "header": cell(header), "items": [cell(item)],
+    })
+}
+
+/// In Edge the first focus passes over a grid, and tab does not.
+#[gpui::test]
+fn a_scene_does_not_open_on_a_control_in_a_grid(cx: &mut TestAppContext) {
+    let go = |name| button(name, json!({}));
+    let words = || label("words");
+    let grid_only = || grid(go("header"), go("item"));
+    let in_a_column = grid(words(), column(vec![go("item")]));
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": grid_only() });
+    for (case, view, first, second) in [
+        (
+            "above a button",
+            column(vec![grid_only(), go("below")]),
+            "below label",
+            "header label",
+        ),
+        (
+            "below a button",
+            column(vec![go("above"), grid_only()]),
+            "above label",
+            "header label",
+        ),
+        (
+            "a deeper control",
+            column(vec![in_a_column, go("below")]),
+            "below label",
+            "item label",
+        ),
+        ("alone", grid_only(), "scene", "header label"),
+        ("in a scroll_layout", scroll, "", "header label"),
+    ] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, layout(&dialog(view)));
+        assert_eq!(scene.stop(), first, "{case}");
+        scene.press("tab");
+        assert_eq!(scene.stop(), second, "tab, {case}");
+    }
+}
+
 /// A page with its words above `below`.
 fn page_with(name: &str, below: Vec<Value>) -> Value {
     let mut views = vec![label(&format!("{name} text"))];

@@ -8,6 +8,7 @@
 mod bidi;
 mod button;
 mod color;
+mod covers;
 mod focus;
 mod focus_ring;
 mod font_features;
@@ -35,7 +36,10 @@ pub use button::Button;
 pub use color::{Scheme, parse_hex, parse_hex_alpha};
 pub use focus::FocusScope;
 #[doc(hidden)]
-pub use focus::{focus_first, is_focus_before_scope, keeps_focus, pressing_key, shows_focus_ring};
+pub use focus::{
+    focus_first, is_focus_before_scope, keeps_focus, not_focused_first, pressing_key,
+    shows_focus_ring,
+};
 pub use focus_ring::FocusRing;
 #[doc(hidden)]
 pub use focus_ring::{RingLayer, focus_ring_layer};

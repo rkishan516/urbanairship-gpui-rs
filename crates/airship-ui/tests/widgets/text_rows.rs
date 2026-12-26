@@ -1,8 +1,8 @@
 //! Rows of text in Times New Roman of 28 px, against where Edge 159 breaks and draws the same
 //! text with `white-space: pre-wrap` and `overflow-wrap: break-word`, as the Web SDK shows it.
 
-use airship_ui::DrawnText;
-use gpui::{TestAppContext, point, px};
+use airship_ui::{DrawnText, RichText, SpanStyle, TextSpan};
+use gpui::{IntoElement, ParentElement, Styled, TestAppContext, TextAlign, div, point, px};
 
 use crate::{
     kerning::directwrite,
@@ -180,4 +180,64 @@ fn a_lone_carriage_return_takes_no_room() {
         }
     }
     cx.quit();
+}
+
+/// The characters in the row of a text of 100 px that shows one row, and where the first of them
+/// starts.
+fn only_row(
+    cx: &mut TestAppContext,
+    text: &'static str,
+    align: TextAlign,
+    is_rtl: bool,
+) -> (String, i32) {
+    let drawn = DrawnText::default();
+    let shown = drawn.clone();
+    crate::stage(
+        cx,
+        move |_, _| (text, align, is_rtl, shown),
+        |(text, align, is_rtl, shown), _, _| {
+            let text = RichText::new("text", [TextSpan::new(*text, SpanStyle::default())])
+                .right_to_left(*is_rtl)
+                .max_lines(1)
+                .track_text(shown);
+            let area = div().font_family("Times New Roman").text_size(px(16.));
+            let area = area.w(px(100.)).text_align(*align).child(text);
+            area.into_any_element()
+        },
+    );
+    let under = |x: i32| drawn.place_at(point(px(x as f32 + 0.5), px(5.)))?.under;
+    let mut found: Vec<_> = (-50..150).filter_map(|x| Some((x, under(x)?))).collect();
+    let left = found.first().expect("a letter").0;
+    found.dedup_by_key(|it| it.1);
+    let letters = found
+        .iter()
+        .filter_map(|(_, at)| text[*at..].chars().next());
+    (letters.collect(), left)
+}
+
+/// Edge cuts the third word and starts with the first one, whatever the alignment is.
+#[test]
+fn a_text_with_room_for_one_row_does_not_wrap() {
+    let mut cx = directwrite();
+    for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+        let row = only_row(&mut cx, "many small tickets", align, false);
+        assert_eq!(row, ("many small t".into(), 0), "{align:?}");
+        // From right to left the ellipsis takes the place of the letters on the left.
+        let (letters, left) = only_row(&mut cx, "many small tickets", align, true);
+        assert!(letters.ends_with(" tickets"), "{letters}, {align:?}");
+        assert!((12..=20).contains(&left), "{left}, {align:?}");
+    }
+}
+
+/// Edge aligns the words and lets the ellipsis stand beside them.
+#[test]
+fn an_ellipsis_does_not_move_the_words_of_its_row() {
+    let mut cx = directwrite();
+    for is_rtl in [false, true] {
+        for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+            let whole = only_row(&mut cx, "first", align, is_rtl);
+            let cut = only_row(&mut cx, "first\nsecond", align, is_rtl);
+            assert_eq!(cut, whole, "{align:?} {is_rtl}");
+        }
+    }
 }

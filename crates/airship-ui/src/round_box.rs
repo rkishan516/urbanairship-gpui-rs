@@ -3,11 +3,9 @@
 //! A corner of GPUI's own boxes takes at most half of the short side. In CSS one corner can take
 //! all of a side that its neighbours leave free.
 
-use std::cell::LazyCell;
-
 use gpui::{
-    Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, Hsla, Path,
-    PathBuilder, Pixels, Point, Size, Window, point, px, quad,
+    Background, BorderStyle, Bounds, BoxShadow, Corners, Edges, Hsla, Path, PathBuilder, Pixels,
+    Point, Size, Window, point, px, quad,
 };
 
 /// How round the corners of a box are if `radii` do not fit: all of them shrink by one factor.
@@ -61,79 +59,67 @@ pub fn paint_box(
     }
 }
 
-/// Paints the shadows below a box. Those inside its edge are left out.
-pub(crate) fn paint_shadows(
+/// The corners with which GPUI draws `shadow` by itself, if it can. A sharp one that shows only
+/// around a round box is better as a path, whose edge along the box is smooth. None at all is drawn
+/// by nobody: [`paint_shadow_layers`] finds nothing to paint then.
+pub(crate) fn radii_in_gpui(
+    shadow: &BoxShadow,
     bounds: Bounds<Pixels>,
     radii: Corners<Pixels>,
-    shadows: &[BoxShadow],
-    window: &mut Window,
-) {
-    for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
-        let (shape, round) = shape_of(shadow, bounds, radii);
-        if suits_quad(round, shape.size) {
-            window.paint_drop_shadows(bounds, round, std::slice::from_ref(shadow));
-            continue;
-        }
-        for (shape, round, color) in layers_of(shadow, shape, round, window.scale_factor()) {
-            if let Some(path) = area(shape, round) {
-                window.paint_path(path, color);
-            }
-        }
-    }
+    shows_around: bool,
+) -> Option<Corners<Pixels>> {
+    let is_sharp = shadow.blur_radius <= px(0.);
+    let (shape, round) = shape_of(shadow, bounds, radii)?;
+    let is_path = shows_around && is_sharp && radii != Corners::default();
+    (suits_quad(round, shape.size) && !is_path).then_some(round)
 }
 
-/// Paints the shadows below a box through which they would show, so only what is around the box.
-///
-/// A path leaves the box out by itself. It is for the shadows that GPUI cannot make, and for the
-/// sharp ones of a round box, whose edge along the box is then smooth. A blurred one of GPUI's own
-/// is painted once for each of the parts `beside` the box.
-pub(crate) fn paint_shadows_around(
+/// Paints `shadow` as paths, for what GPUI cannot make. The box can leave them out by itself, if it
+/// shows only around that, and so can what is outside of `outlines`: that costs no path more.
+pub(crate) fn paint_shadow_layers(
+    shadow: &BoxShadow,
     bounds: Bounds<Pixels>,
     radii: Corners<Pixels>,
-    shadows: &[BoxShadow],
-    beside: impl FnOnce() -> Vec<Bounds<Pixels>>,
+    shows_around: bool,
+    outlines: impl Iterator<Item = (Bounds<Pixels>, Corners<Pixels>)>,
     window: &mut Window,
 ) {
     let scale = window.scale_factor();
-    let is_round = radii != Corners::default();
-    let (whole, _) = on_pixels(bounds, Edges::default(), scale);
-    let beside = LazyCell::new(beside);
-    let hole = LazyCell::new(|| corner_points(whole, fit_radii(radii, whole.size), scale));
-    for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
-        let (shape, round) = shape_of(shadow, bounds, radii);
-        let is_sharp = shadow.blur_radius <= px(0.);
-        if suits_quad(round, shape.size) && !(is_sharp && is_round) {
-            // One place in the order for all of the parts, which do not touch each other.
-            window.paint_layer(|window| {
-                for part in beside.iter() {
-                    // GPUI rounds the edges of a mask outwards, also the last digits of a whole
-                    // pixel.
-                    let bounds = part.inset(px(0.01));
-                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                        window.paint_drop_shadows(whole, round, std::slice::from_ref(shadow));
-                    });
-                }
-            });
+    let mask = window.content_mask().bounds;
+    let Some((shape, round)) = shape_of(shadow, bounds, radii) else {
+        return;
+    };
+    let hole = shows_around.then(|| corner_points(bounds, fit_radii(radii, bounds.size), scale));
+    let outlines: Vec<_> = outlines
+        .map(|(bounds, radii)| {
+            let (bounds, _) = on_pixels(bounds, Edges::default(), scale);
+            corner_points(bounds, radii, scale)
+        })
+        .collect();
+    for (shape, round, color) in layers_of(shadow, shape, round, scale) {
+        if shape.intersect(&mask).is_empty() {
             continue;
         }
-        let (shape, round) = shape_of(shadow, whole, radii);
-        for (shape, round, color) in layers_of(shadow, shape, round, scale) {
-            if let Some(path) = area_without(&corner_points(shape, round, scale), &hole) {
-                window.paint_path(path, color);
-            }
+        let whole = corner_points(shape, round, scale);
+        let area = outlines.iter().fold(whole, |area, it| common(area, it));
+        if area.len() > 2
+            && let Some(path) = area_without(&area, hole.as_deref())
+        {
+            window.paint_path(path, color);
         }
     }
 }
 
-/// Where a shadow of a box is, and how round.
+/// Where a shadow of a box is, and how round. One whose spread takes all of a side is not there, also
+/// not its blur.
 fn shape_of(
     shadow: &BoxShadow,
     bounds: Bounds<Pixels>,
     radii: Corners<Pixels>,
-) -> (Bounds<Pixels>, Corners<Pixels>) {
+) -> Option<(Bounds<Pixels>, Corners<Pixels>)> {
     let shape = (bounds + shadow.offset).dilate(shadow.spread_radius);
     let round = radii.map(|radius| spread(*radius, shadow.spread_radius));
-    (shape, fit_radii(round, shape.size))
+    (!shape.is_empty()).then(|| (shape, fit_radii(round, shape.size)))
 }
 
 /// The areas over each other that look like `shadow`, which has this `shape`.
@@ -280,9 +266,13 @@ fn area(bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> Option<Path> {
 
 /// The part of the area in `outline` that is not in `hole`. Both go clockwise around a shape
 /// without dents.
-fn area_without(outline: &[Point<Pixels>], hole: &[Point<Pixels>]) -> Option<Path> {
+fn area_without(outline: &[Point<Pixels>], hole: Option<&[Point<Pixels>]>) -> Option<Path> {
     let mut path = PathBuilder::fill();
-    for part in parts_without(outline, hole) {
+    let parts = match hole {
+        Some(hole) => parts_without(outline, hole),
+        None => vec![outline.to_vec()],
+    };
+    for part in parts {
         path.add_polygon(&part, true);
     }
     path.build().ok()
@@ -311,12 +301,51 @@ fn corner_points(bounds: Bounds<Pixels>, radii: Corners<Pixels>, scale: f32) -> 
             points.push(center + point(radius * angle.cos(), radius * angle.sin()));
         }
     }
-    // Where two arcs meet, there would be a line that is too short to have a direction.
+    without_short_lines(points)
+}
+
+/// Where two arcs meet, there would be a line that is too short to have a direction.
+fn without_short_lines(mut points: Vec<Point<Pixels>>) -> Vec<Point<Pixels>> {
     points.dedup_by(|it, before| (*it - *before).magnitude() < 0.01);
     while points.len() > 1 && (points[0] - points[points.len() - 1]).magnitude() < 0.01 {
         points.pop();
     }
     points
+}
+
+/// The outline of what is in both shapes. They go clockwise and have no dents, and so does this one.
+fn common(mut outline: Vec<Point<Pixels>>, shape: &[Point<Pixels>]) -> Vec<Point<Pixels>> {
+    for (side, &start) in shape.iter().enumerate() {
+        let depth = depth_beside(start, shape[(side + 1) % shape.len()]);
+        let depths: Vec<_> = outline.iter().map(|it| depth(*it)).collect();
+        if depths.iter().all(|depth| *depth >= 0.) {
+            continue;
+        }
+        let mut kept = Vec::with_capacity(outline.len() + 1);
+        for (at, &from) in outline.iter().enumerate() {
+            let next = (at + 1) % outline.len();
+            let (first, last) = (depths[at], depths[next]);
+            if first >= 0. {
+                kept.push(from);
+            }
+            if (first >= 0.) != (last >= 0.) {
+                kept.push(from + (outline[next] - from) * (first / (first - last)));
+            }
+        }
+        outline = kept;
+    }
+    without_short_lines(outline)
+}
+
+/// How far a point is on the inner side of the line from `start` to `end`, a side of a shape that
+/// goes clockwise.
+fn depth_beside(start: Point<Pixels>, end: Point<Pixels>) -> impl Fn(Point<Pixels>) -> f32 {
+    let along = (end - start).map(f32::from);
+    let length = along.x.hypot(along.y);
+    move |it| {
+        let it = (it - start).map(f32::from);
+        (along.x * it.y - along.y * it.x) / length
+    }
 }
 
 /// The outlines of what is in `outline` and not in `hole`: a few areas next to the hole, or all of
@@ -390,13 +419,8 @@ fn inside(shape: &[Point<Pixels>], from: Point<Pixels>, to: Point<Pixels>) -> Op
     let mut enters: Option<(f32, usize)> = None;
     let mut leaves: Option<(f32, usize)> = None;
     for (side, &start) in shape.iter().enumerate() {
-        let along = (shape[(side + 1) % shape.len()] - start).map(f32::from);
-        let length = along.x.hypot(along.y);
-        let depth = |it: Point<Pixels>| {
-            let it = (it - start).map(f32::from);
-            (along.x * it.y - along.y * it.x) / length + NEAR
-        };
-        let (first, last) = (depth(from), depth(to));
+        let depth = depth_beside(start, shape[(side + 1) % shape.len()]);
+        let (first, last) = (depth(from) + NEAR, depth(to) + NEAR);
         let share = first / (first - last);
         match (first >= 0., last >= 0.) {
             (true, true) => {}
@@ -678,6 +702,36 @@ mod tests {
     }
 
     #[test]
+    fn what_two_shapes_have_in_common_is_one_shape() {
+        let shape = |left: f32, top: f32, width: f32, height: f32, radius: f32| {
+            let bounds = Bounds::new(point(px(left), px(top)), size(px(width), px(height)));
+            corner_points(bounds, Corners::all(px(radius)), 1.)
+        };
+        let area = |outline: &[Point<Pixels>]| -> f32 {
+            let next = |at: usize| outline[(at + 1) % outline.len()].map(f32::from);
+            let lines = outline.iter().enumerate();
+            let twice =
+                lines.map(|(at, it)| it.x.as_f32() * next(at).y - it.y.as_f32() * next(at).x);
+            twice.sum::<f32>() / 2.
+        };
+        let panel = shape(100., 100., 200., 100., 40.);
+        let whole = area(&panel);
+        for (name, other, expected) in [
+            ("all of it", shape(90., 90., 220., 120., 0.), whole),
+            ("the same", panel.clone(), whole),
+            ("its left half", shape(0., 0., 200., 300., 0.), whole / 2.),
+            ("well inside", shape(140., 140., 20., 20., 0.), 400.),
+            ("outside of an arc", shape(100., 100., 8., 8., 0.), 0.),
+            ("far away", shape(400., 100., 20., 20., 0.), 0.),
+        ] {
+            let both = common(other.clone(), &panel);
+            assert!((area(&both) - expected).abs() < 1., "{name}: {both:?}");
+            let turned = common(panel.clone(), &other);
+            assert!((area(&turned) - expected).abs() < 1., "{name}: {turned:?}");
+        }
+    }
+
+    #[test]
     fn a_shadow_is_rounder_by_its_spread() {
         let cases = [
             (0., 8., 0.),
@@ -689,6 +743,30 @@ mod tests {
         ];
         for (radius, by, expected) in cases {
             assert_eq!(spread(px(radius), px(by)), px(expected), "{radius} by {by}");
+        }
+    }
+
+    #[test]
+    fn a_shadow_ends_where_its_spread_takes_half_of_a_side() {
+        let is_shown = |width: f32, height: f32, by: f32, blur: f32| {
+            let bounds = Bounds::new(point(px(10.), px(10.)), size(px(width), px(height)));
+            let shadow = BoxShadow {
+                color: gpui::black(),
+                offset: point(px(30.), px(4.)),
+                blur_radius: px(blur),
+                spread_radius: px(by),
+                inset: false,
+            };
+            shape_of(&shadow, bounds, Corners::all(px(8.))).is_some()
+        };
+        for blur in [0., 8.] {
+            for (width, height) in [(60., 30.), (30., 60.)] {
+                assert!(is_shown(width, height, 0., blur));
+                assert!(is_shown(width, height, -14., blur));
+                assert!(!is_shown(width, height, -15., blur));
+                assert!(!is_shown(width, height, -20., blur));
+                assert!(!is_shown(width, height, -40., blur), "all of both sides");
+            }
         }
     }
 

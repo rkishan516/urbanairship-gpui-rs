@@ -52,10 +52,19 @@ impl Area {
 type Paint = Box<dyn FnOnce(Area, &mut Window)>;
 
 /// A canvas over the whole element around it.
-pub(super) struct ExactCanvas(Option<Paint>);
+pub(super) struct ExactCanvas {
+    prepaint: Option<Paint>,
+    paint: Option<Paint>,
+}
 
-pub(super) fn exact_canvas(paint: impl FnOnce(Area, &mut Window) + 'static) -> ExactCanvas {
-    ExactCanvas(Some(Box::new(paint)))
+pub(super) fn exact_canvas(
+    prepaint: impl FnOnce(Area, &mut Window) + 'static,
+    paint: impl FnOnce(Area, &mut Window) + 'static,
+) -> ExactCanvas {
+    ExactCanvas {
+        prepaint: Some(Box::new(prepaint)),
+        paint: Some(Box::new(paint)),
+    }
 }
 
 pub(super) struct Requested {
@@ -117,10 +126,14 @@ impl Element for ExactCanvas {
         _: &mut App,
     ) -> Area {
         let origin = requested.anchor.origin(painted, window);
-        Area {
+        let area = Area {
             exact: Bounds::new(origin, requested.size.get()),
             painted,
+        };
+        if let Some(prepaint) = self.prepaint.take() {
+            prepaint(area, window);
         }
+        area
     }
 
     fn paint(
@@ -133,7 +146,7 @@ impl Element for ExactCanvas {
         window: &mut Window,
         _: &mut App,
     ) {
-        if let Some(paint) = self.0.take() {
+        if let Some(paint) = self.paint.take() {
             paint(*area, window);
         }
     }
@@ -244,7 +257,7 @@ mod tests {
         let seen = Rc::new(Cell::new(None));
         let told = seen.clone();
         let logo = div().relative().w(relative(0.7)).h(px(20.)).flex_none();
-        let logo = logo.child(exact_canvas(move |area, _| told.set(Some(area))));
+        let logo = logo.child(exact_canvas(|_, _| {}, move |area, _| told.set(Some(area))));
         let (_, cx) = cx.add_window_view(|_, _| Empty);
         cx.draw(Point::default(), size(px(414.), px(50.)), |_, _| {
             div().w(px(414.)).flex().justify_center().child(logo)

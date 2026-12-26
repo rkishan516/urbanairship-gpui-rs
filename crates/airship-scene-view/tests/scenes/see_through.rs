@@ -152,12 +152,10 @@ fn an_opaque_border_lies_over_the_fill(cx: &mut TestAppContext) {
     assert_eq!(scene.boxes("panel", 0x0000FF), [[0., 0., 100., 60.]]);
 }
 
-/// The Web SDK shows the first two of these colours. It would show the first one in all the other
-/// cases too, where the parts of ours fade each for itself.
+/// Edge shows these colours.
 #[gpui::test]
-fn a_button_that_is_off_fades_as_one_picture_on_a_plain_view(cx: &mut TestAppContext) {
+fn a_button_that_is_off_fades_as_one_picture(cx: &mut TestAppContext) {
     const TOGETHER: u32 = 0xFF8B56;
-    const APART: u32 = 0xFF9271;
     let yellow = || empty("#FFE08A");
     let blue = |width: &str| {
         let blue = sized(json!(width), json!("100%"), empty("#0000FF"));
@@ -170,9 +168,13 @@ fn a_button_that_is_off_fades_as_one_picture_on_a_plain_view(cx: &mut TestAppCon
         ("a view", vec![yellow()], TOGETHER),
         ("a faint view", vec![blue("100%"), see_through], 0xB0457A),
         ("a layout", vec![blue("100%"), yellow()], TOGETHER),
-        ("words", vec![yellow(), label("words")], APART),
-        ("a view and half of one", vec![yellow(), blue("50%")], APART),
-        ("round corners", vec![round], APART),
+        ("words", vec![yellow(), label("words")], TOGETHER),
+        (
+            "a view and half of one",
+            vec![yellow(), blue("50%")],
+            TOGETHER,
+        ),
+        ("round corners", vec![round], TOGETHER),
     ] {
         let red = sized(json!(20), json!(20), empty("#FF0000"));
         let end = json!({ "position": { "horizontal": "end", "vertical": "center" } });
@@ -186,6 +188,38 @@ fn a_button_that_is_off_fades_as_one_picture_on_a_plain_view(cx: &mut TestAppCon
         let corner = scene.at("go").origin;
         let shown = scene.color_at(corner + point(px(90.), px(30.)));
         assert_eq!(format!("{shown:06X}"), format!("{expected:06X}"), "{case}");
+    }
+}
+
+/// In Edge a picture without see-through pixels hides the fill of its button, and both fade together
+/// over the words below. The picture covers the right part of the button here.
+#[gpui::test]
+fn a_picture_hides_the_fill_of_a_button_that_is_off(cx: &mut TestAppContext) {
+    let picture = json!({ "type": "media", "media_type": "image", "media_fit": "center_crop",
+        "url": "https://example.com/a.png" });
+    let end = json!({ "position": { "horizontal": "end", "vertical": "center" } });
+    let picture = merged(sized(json!(40), json!(40), picture), end);
+    for border in [
+        json!({}),
+        json!({ "stroke_width": 4, "stroke_color": hex("#FFFFFF"), "radius": 9 }),
+    ] {
+        let go = off(json!({
+            "type": "button_layout", "identifier": "go", "background_color": hex("#FFFFFF"),
+            "border": border,
+            "view": { "type": "container", "items": [picture.clone()] },
+        }));
+        let below = vec![empty("#FFE08A"), label("words"), go];
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&on_page(below)));
+        let corner = scene.at("go").origin;
+        let at = |x: f32, y: f32| corner + point(px(x), px(y));
+        assert!(scene.shows_picture_at(at(75., 30.)));
+        let shown = [at(20., 50.), at(75., 5.), at(75., 30.)].map(|at| scene.color_at(at));
+        assert_eq!(
+            shown.map(|it| format!("{it:06X}")),
+            ["FFECB6", "FFECB6", "FFE08A"],
+            "{border}"
+        );
     }
 }
 
@@ -241,5 +275,180 @@ fn a_shadow_shows_only_around_its_box(cx: &mut TestAppContext) {
         if case.contains("round") {
             assert_eq!(shows(95.5, 55.5), 1, "in the corner of {case}");
         }
+    }
+}
+
+/// In Edge the child ends at the round inside of the border, and the corner has the colour of the
+/// border alone.
+#[gpui::test]
+fn what_a_box_holds_does_not_show_under_its_faint_round_border(cx: &mut TestAppContext) {
+    for (border, radius, below_border, inside) in [
+        (faint("#FF0000"), 20, 0xFF8080, 0x0000FF),
+        (faint("#FF0000"), 0, 0x0000FF, 0x0000FF),
+        (hex("#FF0000"), 20, 0xFF0000, 0x0000FF),
+    ] {
+        let child = sized(json!("100%"), json!("100%"), empty("#0000FF"));
+        let center = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+        let holder = json!({ "type": "container", "items": [merged(child, center)] });
+        let case = format!("{border} with a radius of {radius}");
+        let mut cx = cx.clone();
+        let scene = over_each_other(vec![bordered(holder, border, radius)]);
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let corner = scene.at("panel").origin;
+        let mut color = |x: f32, y: f32| scene.color_at(corner + point(px(x), px(y)));
+        assert_eq!(color(9.5, 9.5), below_border, "the corner of {case}");
+        assert_eq!(color(90.5, 50.5), below_border, "the other one of {case}");
+        assert_eq!(color(14.5, 14.5), inside, "inside of {case}");
+        assert_eq!(color(50.5, 8.5), inside, "at the straight edge of {case}");
+    }
+}
+
+/// One such shadow is up to 24 paths over each other. A round box around it adds none, however many
+/// rows of pixels its corners take.
+#[gpui::test]
+fn a_round_box_around_a_soft_shadow_adds_no_paths(cx: &mut TestAppContext) {
+    let shadow = json!({ "shadow": { "selectors": [{ "shadow": { "box_shadow": {
+        "color": hex("#000000"), "radius": 2, "blur_radius": 8, "offset_x": 0, "offset_y": 3,
+    } } }] } });
+    let paths = |radius: i32, has_shadow: bool| {
+        let mut card = bordered(empty("#CCCCCC"), faint("#FF0000"), 0);
+        // GPUI draws no blur with corners that differ so much.
+        card["border"]["corner_radius"] =
+            json!({ "top_left": 4, "top_right": 4, "bottom_left": 4, "bottom_right": 40 });
+        if has_shadow {
+            card = merged(card, shadow.clone());
+        }
+        let mut scene = over_each_other(vec![card]);
+        scene["view"]["items"][0]["margin"] = json!({ "start": 8, "top": 8 });
+        scene["view"]["border"] = json!({ "radius": radius });
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let corner = scene.at("panel").origin;
+        let mut is_black = |x: f32, y: f32| {
+            let paths = scene.paths_at(corner + point(px(x), px(y)));
+            paths.contains(&0x000000)
+        };
+        assert_eq!(is_black(58., 71.), has_shadow, "below the box");
+        assert_eq!(
+            is_black(3., 10.),
+            has_shadow && radius == 0,
+            "outside of {radius}"
+        );
+        scene.paths()
+    };
+    let of_shadow = |radius| paths(radius, true) - paths(radius, false);
+    let alone = of_shadow(0);
+    assert!((15..=24).contains(&alone), "{alone}");
+    for radius in [24, 36, 50] {
+        assert!(of_shadow(radius) <= alone, "in corners of {radius}");
+    }
+}
+
+/// The outer box of the Web SDK keeps to the height that the layout states. The inner one, with the
+/// border, grows with its words. In Edge the fill of the first button is there twice only down to
+/// the stated height, and the upper box shows outside of the round border.
+#[gpui::test]
+fn a_label_button_that_grows_has_an_outer_box_of_the_stated_height(cx: &mut TestAppContext) {
+    let faint_fill = json!({ "background_color": faint("#0000FF") });
+    let clear = json!({ "default": { "type": "hex", "hex": "#FF0000", "alpha": 0.0 } });
+    for (height, colors) in [
+        // The left border and the inside, in the upper part and below it.
+        (json!("10%"), [0x8080FF, 0x4040FF, 0xFFFFFF, 0x8080FF]),
+        (json!(60), [0x8080FF, 0x4040FF, 0x8080FF, 0x4040FF]),
+    ] {
+        let mut go = bordered(button("go", faint_fill.clone()), clear.clone(), 0);
+        go["border"]["stroke_width"] = json!(4);
+        go["label"]["text_appearance"]["font_size"] = json!(24);
+        let mut scene = over_each_other(vec![go]);
+        scene["view"]["items"][0]["size"] = json!({ "width": "50%", "height": height });
+        scene["view"]["background_color"] = hex("#FFFFFF");
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let bounds = scene.at("go");
+        let mut color = |x: f32, y: f32| scene.color_at(bounds.origin + point(px(x), px(y)));
+        let shown = [
+            color(2., 7.),
+            color(90., 7.),
+            color(2., 15.),
+            color(90., 15.),
+        ];
+        assert_eq!(shown, colors, "{height}");
+    }
+}
+
+/// The outer box has the same radius, which its low height makes smaller. So the fill shows outside
+/// of the round corners of the border.
+#[gpui::test]
+fn the_low_outer_box_shows_beside_the_round_corners_of_a_label_button(cx: &mut TestAppContext) {
+    let fill = json!({ "background_color": faint("#0000FF") });
+    for (height, beside) in [(json!("10%"), 0x8080FF), (json!(60), 0xFFFFFF)] {
+        let mut go = bordered(button("go", fill.clone()), hex("#FF0000"), 20);
+        go["border"]["stroke_width"] = json!(4);
+        go["label"]["text_appearance"]["font_size"] = json!(24);
+        let mut scene = over_each_other(vec![go]);
+        scene["view"]["items"][0]["size"] = json!({ "width": "50%", "height": height });
+        scene["view"]["background_color"] = hex("#FFFFFF");
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let corner = scene.at("go").origin;
+        let mut color = |x: f32, y: f32| scene.color_at(corner + point(px(x), px(y)));
+        assert_eq!(color(2.5, 5.), beside, "{height}");
+        assert_eq!(color(0.5, 11.), 0xFFFFFF, "below the outer box, {height}");
+    }
+}
+
+/// Only the outer box is white then, so only the stated height of the button.
+#[gpui::test]
+fn a_label_button_that_is_off_is_white_down_to_its_stated_height(cx: &mut TestAppContext) {
+    let clear = json!({ "default": { "type": "hex", "hex": "#FF0000", "alpha": 0.0 } });
+    let fill = json!({ "background_color": faint("#0000FF") });
+    let mut go = off(bordered(button("go", fill), clear, 0));
+    go["border"]["stroke_width"] = json!(4);
+    go["label"]["text_appearance"]["font_size"] = json!(24);
+    let mut scene = over_each_other(vec![go]);
+    scene["view"]["items"][0]["size"] = json!({ "width": "50%", "height": "10%" });
+    scene["view"]["background_color"] = hex("#FF0000");
+    // It is off on the last page.
+    let last = page("last", json!({ "view": scene["view"].take() }));
+    scene["view"] = tour(json!({}), vec![last], vec![]);
+    let mut scene = Scene::settled(cx, layout(&scene));
+    let corner = scene.at("go").origin;
+    let mut color = |x: f32, y: f32| scene.color_at(corner + point(px(x), px(y)));
+    let shown = [
+        color(2., 7.),
+        color(90., 7.),
+        color(2., 15.),
+        color(90., 15.),
+    ];
+    assert_eq!(shown, [0xFF6161, 0xCF3061, 0xFF0000, 0xCF0030]);
+}
+
+/// The box is 60 high. Edge draws a shadow with a spread of -29 and none from -30 on, blurred or not.
+#[gpui::test]
+fn a_shadow_is_gone_once_its_spread_takes_half_of_a_side(cx: &mut TestAppContext) {
+    for (spread, blur, radius, expected) in [
+        (-29, 0, 0, 1),
+        (-29, 8, 0, 1),
+        (-30, 0, 0, 0),
+        (-30, 8, 0, 0),
+        (-30, 8, 20, 0),
+        (-34, 8, 0, 0),
+        (-60, 8, 20, 0),
+    ] {
+        let shadow = json!({ "shadow": { "selectors": [{ "shadow": { "box_shadow": {
+            "color": hex("#000000"), "radius": spread, "blur_radius": blur,
+            "offset_x": 0, "offset_y": 40,
+        } } }] } });
+        let view = bordered(empty("#CCCCCC"), hex("#CCCCCC"), radius);
+        let mut cx = cx.clone();
+        let scene = over_each_other(vec![merged(view, shadow)]);
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let at = scene.at("panel").origin + point(px(50.), px(70.));
+        let paths = scene.paths_at(at).into_iter();
+        let shown = scene.shadows_at(at) + paths.filter(|color| *color == 0x000000).count();
+        assert_eq!(
+            shown, expected,
+            "{spread} with a blur of {blur} and corners of {radius}"
+        );
     }
 }

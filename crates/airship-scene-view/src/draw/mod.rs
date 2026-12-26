@@ -35,7 +35,7 @@ use airship_layout::model::{
     Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind, View,
     ViewKind,
 };
-use airship_ui::{Button, DrawnText, FocusRing, Reach, RingLayer, round_clip};
+use airship_ui::{Button, DrawnText, FocusRing, Reach, RingLayer, not_focused_first, round_clip};
 use gpui::{
     AnyElement, Context, Corners, ElementId, Hsla, IntoElement, Pixels, Refineable, Role,
     SharedString, StyleRefinement, Toggled, Window, div, prelude::*,
@@ -409,6 +409,7 @@ impl SceneView {
         let mut element = div()
             .id(part_id(view.id, "view"))
             .debug_selector(|| selector)
+            .when(matches!(view.kind, ViewKind::Grid(_)), not_focused_first)
             .relative();
         element.style().refine(&frame.layout);
         let mut element = self.dress_frame(element, view, slot, is_bare);

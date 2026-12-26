@@ -24,6 +24,7 @@ pub use decode::{ImageError, LoadedImage};
 use exact::{Area, exact_canvas};
 pub use placed::PlacedImage;
 
+use crate::covers::Place;
 use crate::round_clip::RoundedRect;
 
 /// Fetches the bytes of an image. The entity polls the future on GPUI's
@@ -377,12 +378,28 @@ impl Render for RemoteImage {
         }
         let corners = style.corner_radii.clone();
         let (copies, frame, fit) = (picture.loaded.copies.clone(), picture.frame, self.fit);
-        root.child(exact_canvas(move |area, window| {
+        let places = move |area: Area, window: &Window| {
             let mut rounded = gpui::Style::default();
             rounded.corner_radii.refine(&corners);
             let radii = rounded.corner_radii.to_pixels(window.rem_size());
             let placed = area.pixels(fit.place(area.exact, natural), window.scale_factor());
-            let outline = RoundedRect::new(area.painted, radii);
+            (placed, RoundedRect::new(area.painted, radii))
+        };
+        let is_opaque = picture.loaded.is_opaque;
+        let prepaint = {
+            let places = places.clone();
+            move |area, window: &mut Window| {
+                let (placed, outline) = places(area, window);
+                if is_opaque
+                    && let Some(mut place) = Place::next()
+                    && let Some(shown) = outline.around(placed)
+                {
+                    place.hides(shown, window);
+                }
+            }
+        };
+        root.child(exact_canvas(prepaint, move |area, window| {
+            let (placed, outline) = places(area, window);
             copies.paint(frame, placed, outline, window);
         }))
     }

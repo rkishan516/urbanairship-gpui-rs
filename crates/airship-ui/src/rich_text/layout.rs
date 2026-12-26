@@ -250,18 +250,26 @@ impl Flow {
         let max_lines = fitting.into_iter().chain(max_lines).min();
         let max_lines = max_lines.unwrap_or(usize::MAX);
         let mut broken = Vec::new();
-        let mut start = 0;
-        for line in source.text.split_inclusive('\n') {
-            if broken.len() > max_lines {
-                break;
+        let truncated;
+        // The Web SDK does not wrap a text that has room for one row only.
+        if max_lines == 1 && !source.text.is_empty() && !source.text.contains('\n') {
+            let row = source.whole_row(window);
+            truncated = width.is_some_and(|width| row.width > width + TOLERANCE);
+            broken.push(row);
+        } else {
+            let mut start = 0;
+            for line in source.text.split_inclusive('\n') {
+                if broken.len() > max_lines {
+                    break;
+                }
+                // A browser has no place between `\r` and the end of its line.
+                let end = start + line.trim_end_matches(['\r', '\n']).len();
+                source.break_line(start..end, width, window, &mut broken);
+                start += line.len();
             }
-            // A browser has no place between `\r` and the end of its line.
-            let end = start + line.trim_end_matches(['\r', '\n']).len();
-            source.break_line(start..end, width, window, &mut broken);
-            start += line.len();
+            truncated = broken.len() > max_lines;
+            broken.truncate(max_lines);
         }
-        let truncated = broken.len() > max_lines;
-        broken.truncate(max_lines);
 
         let mut flow = Self {
             rows: Vec::with_capacity(broken.len()),
@@ -272,8 +280,9 @@ impl Flow {
         for (ix, row) in broken.into_iter().enumerate() {
             if truncated && ix == last {
                 let segments = source.shape(row.range.clone(), false, window);
+                let words = row.width;
                 flow.push(source, row, segments, Default::default(), window);
-                flow.truncate(source, width, window);
+                flow.truncate(source, words, width, window);
             } else {
                 let segments = source.shape(row.words.clone(), !row.ends_line, window);
                 let blanks = source.blanks_after(&row, width_of(&segments), window);
@@ -302,12 +311,13 @@ impl Flow {
         let (baseline, below) = rooms
             .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
             .unwrap_or_else(|| {
-                if first.raise == px(0.) {
-                    (px(0.), first.line_height)
+                let run = if first.raise == px(0.) {
+                    first
                 } else {
-                    let baseline = source.block.baseline(window);
-                    (baseline, source.block.line_height - baseline)
-                }
+                    &source.block
+                };
+                let baseline = run.baseline(window);
+                (baseline, run.line_height - baseline)
             });
         let height = baseline + below;
         let shaped = width_of(&segments);
@@ -327,22 +337,27 @@ impl Flow {
         self.size.width = self.size.width.max(shaped).max(row.width);
     }
 
-    /// Ends the last row with an ellipsis. Like in a browser, its height and its marks stay those
-    /// of the whole row.
-    fn truncate(&mut self, source: &Source, width: Option<Pixels>, window: &Window) {
+    /// Ends the last row, whose words are `words` wide, with an ellipsis. Like in a browser, its
+    /// height, its marks and its place across stay those of the whole words, so the ellipsis can
+    /// stand beside the text.
+    fn truncate(&mut self, source: &Source, words: Pixels, width: Option<Pixels>, window: &Window) {
         let Some(row) = self.rows.last_mut() else {
             return;
         };
         row.segments = source.truncated(std::mem::take(&mut row.segments), width, window);
-        let shown = width_of(&row.segments);
         if self.is_rtl {
-            let moved = shown - row.width;
+            // A row from right to left starts at the right end of its words.
+            let moved = words - row.width;
             row.marks
                 .iter_mut()
                 .for_each(|it| it.bounds.origin.x += moved);
+            let moved = words - width_of(&row.segments);
+            row.segments.iter_mut().for_each(|it| it.x += moved);
         }
-        row.width = shown;
-        self.size.width = self.size.width.max(shown);
+        row.width = words;
+        if let Some(width) = width {
+            self.size.width = width;
+        }
     }
 
     pub(super) fn align(&mut self, align: TextAlign, width: Pixels) {
@@ -1029,6 +1044,17 @@ impl Source {
             }
             longest
         })
+    }
+
+    /// The whole text in one row.
+    fn whole_row(&self, window: &Window) -> BrokenRow {
+        let words = self.trim_end(0..self.text.len());
+        BrokenRow {
+            width: self.width(words.clone(), window),
+            range: words.clone(),
+            words,
+            ends_line: true,
+        }
     }
 
     /// The last row of a line. As in a browser, the blanks at its end count if they fit.

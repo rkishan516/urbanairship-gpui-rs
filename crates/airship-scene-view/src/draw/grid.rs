@@ -263,7 +263,7 @@ impl SceneView {
         if part.is_some() {
             slot.height = Extent::Part(1.);
         }
-        let content = self.draw_in_place(&item.view, slot, item.margin, window, cx)?;
+        let content = self.draw_in_stack(&item.view, slot, item.margin, window, cx)?;
         let cell = StyleRefinement::default().flex().w_full();
         let mut cell = style::place(cell, item.position, self.is_rtl());
         if part.is_some() {

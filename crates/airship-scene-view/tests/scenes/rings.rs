@@ -387,7 +387,8 @@ fn the_ring_of_a_link_does_not_show_behind_the_end_of_its_row(cx: &mut TestAppCo
         scene.press("tab");
         let lines = scene.lines_in_sight(0x101010);
         let ends = lines.iter().map(|[_, _, right, _]| *right);
-        let end = ends.reduce(f32::max).expect("a ring");
+        // The screen of the tests has two pixels for each point.
+        let end = ends.reduce(f32::max).expect("a ring") * 2.;
         assert_eq!(end, end.round(), "{word}: {lines:?}");
     }
 }

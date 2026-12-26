@@ -12,7 +12,7 @@ use crate::focus::{
 };
 use crate::focus_ring::{FocusRing, RingLayer};
 use crate::layers::is_covered;
-use crate::round_clip::{Fade, Figure, Reach, round_clip};
+use crate::round_clip::{Fade, Figure, OuterBox, Reach, round_clip};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -46,6 +46,7 @@ pub struct Button {
     uncut: Option<Corners<Pixels>>,
     has_reach_of_shape: bool,
     fade: Option<Fade>,
+    outer: Option<OuterBox>,
 }
 
 impl Button {
@@ -70,6 +71,7 @@ impl Button {
             uncut: None,
             has_reach_of_shape: false,
             fade: None,
+            outer: None,
         }
     }
 
@@ -193,6 +195,14 @@ impl Button {
         self
     }
 
+    /// Paints a box with this `fill` below the button and its border. It has the corners of the
+    /// button and starts at its top, but keeps to this `height` where the button is higher.
+    #[doc(hidden)]
+    pub fn on_box(mut self, fill: Hsla, height: Option<Pixels>) -> Self {
+        self.outer = Some(OuterBox { fill, height });
+        self
+    }
+
     /// Where the button can be pressed, once it is painted.
     #[doc(hidden)]
     pub fn reach(&self) -> Reach {
@@ -252,6 +262,7 @@ impl RenderOnce for Button {
                 .uncut_content(self.uncut)
                 .reach_of_shape(self.has_reach_of_shape)
                 .fade(self.fade)
+                .on_box(self.outer)
                 .changes_fill(changes)
         };
         let mut base = self.base.children(shown).on_mouse_down(MouseButton::Left, {
