@@ -188,7 +188,7 @@ pub(crate) fn rows(
 }
 
 /// GPUI does this to a box, but not to a path.
-fn on_pixels(
+pub(crate) fn on_pixels(
     bounds: Bounds<Pixels>,
     border: Edges<Pixels>,
     scale: f32,

@@ -1,0 +1,121 @@
+//! Boxes through which something shows. The colours are the ones that the Web SDK shows.
+
+use gpui::{TestAppContext, point, px};
+use serde_json::{Value, json};
+
+use crate::sample::*;
+use crate::support::{Scene, layout};
+
+/// A panel of 200 by 100 with `views` over each other, each of 100 by 60 in the upper left corner.
+fn over_each_other(views: Vec<Value>) -> Value {
+    let start = json!({ "position": { "horizontal": "start", "vertical": "top" } });
+    let items = views.into_iter();
+    let items = items.map(|it| merged(sized(json!(100), json!(60), it), start.clone()));
+    let view = json!({ "type": "container", "items": items.collect::<Vec<_>>() });
+    let size = json!({ "size": { "width": 200, "height": 100 } });
+    modal(size, json!({}), view)
+}
+
+fn faint(value: &str) -> Value {
+    json!({ "default": { "type": "hex", "hex": value, "alpha": 0.5 } })
+}
+
+fn bordered(view: Value, color: Value, radius: i32) -> Value {
+    let border = json!({ "stroke_width": 8, "stroke_color": color, "radius": radius });
+    merged(view, json!({ "border": border }))
+}
+
+fn off(view: Value) -> Value {
+    merged(view, json!({ "enabled": ["pager_next"] }))
+}
+
+/// The same on the last page of a pager, where a button for the next one is off.
+fn on_page(views: Vec<Value>) -> Value {
+    let mut scene = over_each_other(views);
+    let last = page("last", json!({ "view": scene["view"].take() }));
+    scene["view"] = tour(json!({}), vec![last], vec![]);
+    scene
+}
+
+#[gpui::test]
+fn a_faint_border_lies_over_what_is_behind_the_box(cx: &mut TestAppContext) {
+    for radius in [0, 10] {
+        for view in [
+            empty("#0000FF"),
+            merged(
+                label("words"),
+                json!({ "background_color": hex("#0000FF") }),
+            ),
+            json!({ "type": "container", "items": [], "background_color": hex("#0000FF") }),
+            json!({ "type": "button_layout", "identifier": "go", "background_color": hex("#0000FF"),
+                "view": { "type": "empty_view" } }),
+        ] {
+            let case = format!("{} with a radius of {radius}", view["type"]);
+            let view = bordered(view, faint("#FF0000"), radius);
+            let mut cx = cx.clone();
+            let mut scene = Scene::settled(&mut cx, layout(&over_each_other(vec![view])));
+            let corner = scene.at("panel").origin;
+            let mut color = |x: f32, y: f32| scene.color_at(corner + point(px(x), px(y)));
+            assert_eq!(color(4., 30.), 0xFF8080, "the border of the {case}");
+            assert_eq!(color(7.5, 30.), 0xFF8080, "its last pixel, {case}");
+            assert_eq!(color(8.5, 30.), 0x0000FF, "the fill of the {case}");
+            assert_eq!(color(50., 51.5), 0x0000FF, "its last row, {case}");
+            assert_eq!(color(50., 52.5), 0xFF8080, "the lower border, {case}");
+        }
+    }
+}
+
+/// Its fill goes on below the border, as that of no other view.
+#[gpui::test]
+fn a_faint_border_of_a_label_button_lies_over_its_fill(cx: &mut TestAppContext) {
+    for (fill, border, expected) in [
+        (hex("#0000FF"), faint("#FF0000"), 0x800080),
+        (faint("#0000FF"), faint("#FF0000"), 0xBF4080),
+        (faint("#0000FF"), hex("#FF0000"), 0xFF0000),
+    ] {
+        let go = button("go", json!({ "background_color": fill }));
+        let view = bordered(go, border, 10);
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&over_each_other(vec![view])));
+        let at = scene.at("panel").origin + point(px(4.), px(30.));
+        assert_eq!(scene.color_at(at), expected);
+    }
+}
+
+/// GPUI's own boxes cannot be so round.
+#[gpui::test]
+fn a_faint_border_of_a_very_round_box_lies_over_what_is_behind(cx: &mut TestAppContext) {
+    let mut view = bordered(empty("#0000FF"), faint("#FF0000"), 0);
+    view["border"]["corner_radius"] =
+        json!({ "top_left": 50, "top_right": 0, "bottom_right": 0, "bottom_left": 0 });
+    let mut scene = Scene::settled(cx, layout(&over_each_other(vec![view])));
+    let corner = scene.at("panel").origin;
+    let mut colors = |x: f32, y: f32| scene.colors_at(corner + point(px(x), px(y)));
+    let mut seen = [(96., 30.), (50., 30.), (18., 18.)].map(|(x, y)| colors(x, y));
+    // The window behind the box is a box too.
+    for seen in &mut seen {
+        seen.retain(|it| [0xFF0000, 0x0000FF].contains(it));
+    }
+    assert_eq!(seen, [vec![0xFF0000], vec![0x0000FF], vec![0xFF0000]]);
+}
+
+/// So no line of what is behind shows between them, wherever the edge falls.
+#[gpui::test]
+fn an_opaque_border_lies_over_the_fill(cx: &mut TestAppContext) {
+    let view = bordered(empty("#0000FF"), hex("#FF0000"), 10);
+    let mut scene = Scene::settled(cx, layout(&over_each_other(vec![view])));
+    assert_eq!(scene.boxes("panel", 0x0000FF), [[0., 0., 100., 60.]]);
+}
+
+/// The button has the colour behind it from another view, so that it cannot fade as one picture.
+#[gpui::test]
+fn the_border_of_a_button_that_is_off_lies_over_what_is_behind(cx: &mut TestAppContext) {
+    let go = button("go", json!({ "background_color": hex("#336699") }));
+    let go = off(bordered(go, hex("#CC3333"), 0));
+    let scene = on_page(vec![empty("#FFE08A"), go]);
+    let mut scene = Scene::settled(cx, layout(&scene));
+    let corner = scene.at("go").origin;
+    let mut color = |x: f32, y: f32| scene.color_at(corner + point(px(x), px(y)));
+    assert_eq!(color(4., 30.), 0xEC9E69, "the border");
+    assert_eq!(color(12., 30.), 0xB1B290, "the fill");
+}

@@ -4,8 +4,10 @@ use std::sync::Arc;
 
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Reach, is_covered};
-use gpui::{AnyElement, ClickEvent, Context, StyleRefinement, Window, div, prelude::*, px, white};
+use airship_ui::{Reach, is_covered, round_clip};
+use gpui::{
+    AnyElement, ClickEvent, Context, Hsla, StyleRefinement, Window, div, prelude::*, px, white,
+};
 
 use super::label::WordsOf;
 use super::{Frame, Name, hugs, part_id};
@@ -76,16 +78,27 @@ impl SceneView {
         let ViewKind::Button(button) = &view.kind else {
             return self.dim_when_off(element, view.id);
         };
-        if self.state.is_enabled(view.id) {
-            return element;
-        }
         let own = self.fill(view);
+        let is_label = matches!(button.content, ButtonContent::Label { .. });
+        if self.state.is_enabled(view.id) {
+            return match own.filter(|_| is_label) {
+                Some(own) => fill_border(element, own),
+                None => element,
+            };
+        }
         let fill = match button.content {
             ButtonContent::Label { .. } => Some(own.map_or(white(), |own| white().blend(own))),
             ButtonContent::Image { .. } => Some(white()),
             ButtonContent::Stack { .. } | ButtonContent::Layout { .. } => own,
         };
-        let mut element = element.when_some(fill, |element, fill| element.bg(fill));
+        let mut element = element.when_some(fill, |element, fill| {
+            let element = element.bg(fill);
+            if is_label {
+                fill_border(element, fill)
+            } else {
+                element
+            }
+        });
         let Some(behind) = slot.behind else {
             return element.opacity(OFF);
         };
@@ -165,11 +178,28 @@ impl SceneView {
                     this.click(node, event, false, SceneEvent::Tapped(node), window, cx);
                 }
             });
-            area.id(part_id(node, "view"))
-                .on_click(tap)
-                .into_any_element()
+            round_clip(area.id(part_id(node, "view")).on_click(tap)).into_any_element()
         } else {
-            area.into_any_element()
+            round_clip(area).into_any_element()
         }];
     }
+}
+
+/// The Web SDK paints the fill of a label button below its border too, unlike that of any other
+/// view, and fades the two as one.
+fn fill_border(mut element: airship_ui::Button, fill: Hsla) -> airship_ui::Button {
+    if let Some(color) = &mut element.style().border_color {
+        *color = over(fill, *color);
+    }
+    element
+}
+
+/// The one colour that looks like `above` on `below`.
+fn over(below: Hsla, above: Hsla) -> Hsla {
+    let alpha = above.a + below.a * (1. - above.a);
+    if alpha <= 0. {
+        return above;
+    }
+    let share = above.a / alpha;
+    below.alpha(1.).blend(above.alpha(share)).alpha(alpha)
 }

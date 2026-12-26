@@ -291,6 +291,7 @@ Gradients and images that let the page through are not named.
 | Generic font names | on Windows the fonts that Edge takes (`sans-serif` is Arial, `monospace` Consolas). Those of macOS and Linux come from documents and are not measured |
 | Layers of `backgrounds` | They mix with their `blend_mode` as CSS defines the modes, and those that mix become one picture. An animated image among them shows its first frame. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
 | Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`, and a view that is not opaque shows its shadow through itself, where CSS and Android draw only what lies outside the view. |
+| Borders that let something through | The fill of a view ends at its border, so what lies behind the view shows through the border, as on the web. Only a `label_button` has its fill below the border too. |
 | Buttons that cannot be pressed | Over a plain colour the whole button fades as one picture, as on the web. Over an image, a gradient or another view each part of it fades for itself, so its words are fainter than on the web. |
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |

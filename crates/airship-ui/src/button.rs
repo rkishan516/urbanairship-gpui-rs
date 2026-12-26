@@ -192,6 +192,7 @@ impl RenderOnce for Button {
         let ring = is_marked.then_some(self.focus_ring);
         let shown = is_stop.then(|| shown_on_focus(&focus, window)).flatten();
         let reach = self.reach;
+        let changes = !self.disabled && (self.hover.is_some() || self.pressed.is_some());
         let clipped = |base| {
             round_clip(base)
                 .focus_ring(ring)
@@ -199,6 +200,7 @@ impl RenderOnce for Button {
                 .reach(reach.clone())
                 .uncut_content(self.uncut)
                 .veil(self.veil)
+                .changes_fill(changes)
         };
         let mut base = self.base.children(shown).on_mouse_down(MouseButton::Left, {
             let reach = reach.clone();

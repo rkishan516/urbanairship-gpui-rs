@@ -22,7 +22,7 @@ use gpui::{
 
 use crate::focus_ring::{FocusRing, strips_around};
 use crate::layers::listen_beyond;
-use crate::round_box::{fit_radii, paint_box, paint_shadows, rows, suits_quad};
+use crate::round_box::{fit_radii, on_pixels, paint_box, paint_shadows, rows, suits_quad};
 
 thread_local! {
     /// The outlines around what is painted now, the outermost first.
@@ -328,6 +328,7 @@ pub struct RoundClip<E> {
     /// The corners of what the element holds, if its own do not cut that.
     uncut: Option<Corners<Pixels>>,
     veil: Option<Hsla>,
+    changes_fill: bool,
 }
 
 /// The square that a toggle draws from the upper corner of its inside. Round corners of the toggle
@@ -408,6 +409,7 @@ pub fn round_clip<E: Element + Styled>(element: E) -> RoundClip<E> {
         reach: Reach::default(),
         uncut: None,
         veil: None,
+        changes_fill: false,
     }
 }
 
@@ -444,6 +446,13 @@ impl<E: Element + Styled> RoundClip<E> {
     /// Paints `color` over the element, its border and what it holds, but not over the ring.
     pub(crate) fn veil(mut self, color: Option<Hsla>) -> Self {
         self.veil = color;
+        self
+    }
+
+    /// The element gets another background from its state while it is painted. That one goes on
+    /// below a border through which it shows, and so does the first, which it replaces.
+    pub(crate) fn changes_fill(mut self, changes_fill: bool) -> Self {
+        self.changes_fill = changes_fill;
         self
     }
 
@@ -523,9 +532,11 @@ impl<E: Element + Styled> RoundClip<E> {
         window: &mut Window,
     ) -> Option<Border> {
         let bounds = own.bounds;
-        let mut outlines = outlines();
-        let cut = own.cut_by(&outlines)?;
+        let around = outlines();
+        let cut = own.cut_by(&around)?;
         self.paint_shadows_of(own, window);
+        self.fill_inside_faint_border(own, &around, window);
+        let mut outlines = around;
         if !cut.is_cut {
             if !is_below && suits_quad(own.radii, bounds.size) {
                 return None;
@@ -561,6 +572,35 @@ impl<E: Element + Styled> RoundClip<E> {
             widths,
             color: color.opacity(opacity),
         })
+    }
+
+    /// Paints the background here if it would show through the border, over which GPUI paints it
+    /// too. It then ends at the border, as in the Web SDK. Below an opaque border it goes on to
+    /// the edge, so that nothing shows between the two.
+    fn fill_inside_faint_border(
+        &mut self,
+        own: RoundedRect,
+        outlines: &[RoundedRect],
+        window: &mut Window,
+    ) {
+        if self.changes_fill {
+            return;
+        }
+        let style = self.element.style();
+        let widths = border_widths(style, window);
+        let opacity = style.opacity.unwrap_or(1.);
+        let is_faint = |color: Hsla| color.a * opacity < 1.;
+        if widths == Edges::default() || !style.border_color.is_some_and(is_faint) {
+            return;
+        }
+        let Some(Fill::Color(fill)) = style.background.take() else {
+            return;
+        };
+        let (bounds, widths) = on_pixels(own.bounds, widths, window.scale_factor());
+        let inside = RoundedRect::new(bounds, own.radii).inside(widths);
+        if let Some(cut) = inside.cut_by(outlines) {
+            paint_fill(inside, cut, outlines, fill.opacity(opacity), window);
+        }
     }
 
     /// The element would paint them over a background that is painted here, and would not make
