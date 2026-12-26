@@ -55,6 +55,8 @@ LINE_THICKNESS = 0.25
 LINE_COLOUR = 4
 # The strongest pixels of a word are this close to the colour that the tree gives it.
 COLOUR_REACH = 64
+# The same for an icon, whose strokes are wider than those of a small letter.
+ICON_COLOUR_REACH = 24
 # The other kinds of node that may have a border. Its lines lie this close to the edge.
 BORDERED_KINDS = ("checkbox", "radio", "toggle", "image", "container")
 BORDER_REACH = 8
@@ -273,7 +275,20 @@ def marks_of(trees, size):
     return clipped(made, size)
 
 
-def compare_drawings(drawings, reference, candidate, tolerance):
+def is_icon_missing(trees, place, found):
+    """Whether the trees give the icons of a place colours of which nothing stands out in either
+    picture. A hard edge of the picture under it is a contrast too, but no icon."""
+    colours = {
+        node["color"][:7] for tree in trees for node, other in shown(tree, ("icon",))
+        if (holds(place, other) or is_same_place(place, other))
+        and isinstance(node.get("color"), str) and node["color"][7:].lower() in ("", "ff")
+        and node.get("opacity") in (None, 1)
+    }
+    return bool(colours) and not any(
+        found.shows(tuple(bytes.fromhex(colour[1:])), ICON_COLOUR_REACH)[1] for colour in colours)
+
+
+def compare_drawings(trees, drawings, reference, candidate, tolerance):
     """The shape, the place and the colour of each icon in both pictures."""
     compared, on_picture, not_judged = [], [], []
     for node, place, box in drawings:
@@ -284,12 +299,14 @@ def compare_drawings(drawings, reference, candidate, tolerance):
             found = shapes.OnPicture((reference, candidate), box)
             apart_by, _outside = found.compare()
             measured = {**named, "contrast": found.contrast, "apart": round(apart_by, 3)}
-            is_seen = found.contrast >= shapes.LEAST_CONTRAST or apart_by > ICON_ON_PICTURE
+            is_seen = found.contrast >= shapes.LEAST_CONTRAST
             # A control without words may show nothing. An icon has to.
-            if is_seen or node["kind"] != "icon":
-                on_picture.append(measured)
-            else:
+            is_unknown = node["kind"] == "icon" and not is_seen or is_icon_missing(
+                trees, place, found)
+            if is_unknown and apart_by <= ICON_ON_PICTURE:
                 not_judged.append(measured)
+            else:
+                on_picture.append(measured)
             continue
         if one.ink is None and other.ink is None:
             continue
@@ -1273,7 +1290,7 @@ def main(argv=None):
         cut_texts(only_trees)
         places = drawings_of(only_trees, size)
         drawings = compare_drawings(
-            places + arrows_of(only_trees, size) + marks_of(only_trees, size),
+            only_trees, places + arrows_of(only_trees, size) + marks_of(only_trees, size),
             reference, candidate, tolerance)
         icons = icon_areas(drawings, reference, candidate, tolerance)
         text = text_areas(only_trees, icons, reference, candidate, tolerance)

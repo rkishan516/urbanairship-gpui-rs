@@ -640,6 +640,28 @@ class Pictures(unittest.TestCase):
 
                     self.assertEqual(said, code, err)
 
+    def test_an_icon_that_neither_picture_shows_beside_a_hard_edge_is_named(self):
+        ink = (60, 88, 112)
+        water = picture(*((step, 0, 1, SIZE[1], (20, 35 + step // 4, 60 + step // 4))
+                          for step in range(SIZE[0])), (72, 0, 48, SIZE[1], WHITE))
+        nodes = tree(("icon", 46, 26, 28, 28, True), ("button", 40, 20, 40, 40, True))
+        nodes["nodes"][1]["text"] = ""
+        nodes["nodes"][0]["color"] = "#3c5870ff"
+        for name, shown in (("an icon", {**nodes, "nodes": nodes["nodes"][:1]}),
+                            ("in a button", nodes)):
+            shown = self.save("tree.json", shown)
+            for what, shot, code in (
+                ("shown", self.on_photo(water, *self.CROSS, ink=ink), 0),
+                ("thin", self.on_photo(water, *self.CROSS, ink=ink, width=1), 0),
+                ("not there", water, 2),
+            ):
+                with self.subTest(name=name, what=what):
+                    said, _report, err = self.compare(
+                        shot, shot, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(said, code, err)
+                    self.assertEqual("nothing tells the icon of" in err, code == 2, err)
+
     def test_what_nothing_tells_from_its_picture_is_named_and_is_no_pass(self):
         shown = self.save("tree.json", tree(
             ("label", 30, 20, 40, 12, True), ("label", 30, 40, 40, 12, True),
