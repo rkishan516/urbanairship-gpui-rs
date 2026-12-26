@@ -1096,7 +1096,7 @@ class Pictures(unittest.TestCase):
                 start, end = round(start), round(end)
             return [round(fine * start)] * 2 + [round(fine * end) - 1] * 2
 
-        outline, width = around(side * scale + wider), thick * fine
+        outline, width = around(side * scale + wider), round(thick * fine)
         if kind == "radio":
             draw.ellipse(outline, WHITE, line, width)
             if chosen and mark:
@@ -1281,6 +1281,26 @@ class Pictures(unittest.TestCase):
                     "checkbox", side, self.small_control("checkbox", side, 0.7, False, chosen=False),
                     self.small_control("radio", side, 0.7, True, chosen=False))
                 self.assertEqual(code, 1, err)
+
+    def test_a_line_between_the_colours_beside_it_is_judged(self):
+        """A grey line around a white control on a dark page looks like the soft edge of one. A
+        thin one that lies between the pixels gives the same pixels as a lighter one can."""
+        for kind, side, scale, thick in itertools.product(
+                ("checkbox", "radio"), (16, 24, 30, 40), (0.6, 0.7, 0.75, 0.8, 0.9), (1.6, 2)):
+            def control(is_snapped, line=(99, 101, 107), thick=2):
+                return self.small_control(
+                    kind, side, scale, is_snapped, chosen=False, ground=STAGE, line=line,
+                    thick=thick)
+
+            for name, other, expected in (
+                    ("itself", control(True), 0),
+                    ("no line", control(True, line=WHITE), 1),
+                    ("a lighter line", control(True, line=(170, 171, 175)), 1)):
+                if name == "a lighter line" and thick < 2:
+                    continue
+                with self.subTest(kind=kind, side=side, scale=scale, thick=thick, name=name):
+                    code, err = self.compare_small(kind, side, control(False, thick=thick), other)
+                    self.assertEqual(code, expected, err)
 
     def test_a_round_outline_of_the_same_size_is_another_one(self):
         """Its line of two pixels hides the difference of the corners but for half a pixel."""

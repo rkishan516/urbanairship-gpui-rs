@@ -467,12 +467,16 @@ def compare_outlines(trees, reference, candidate, tolerance):
             continue
         inside_apart, whole_apart = drawn.apart_by()
         colours, thick, is_sure = zip(*drawn.lines())
-        if not any(colours):
-            colours, thick = drawn.edges(), (None, None)
+        if not any(colours) or None in colours and not all(is_sure):
+            hidden = drawn.hidden_lines()
+            if hidden:
+                (thick, colours), is_sure = zip(*hidden), (True, True)
+            elif not any(colours):
+                colours, thick = drawn.edges(), (None, None)
         line = {"is_sure": all(is_sure), "distance": None if None in colours else apart(*colours)}
         for side, colour, by in zip(("reference", "candidate"), colours, thick):
             line[side] = colour and {
-                "colour": hexadecimal(colour), "thickness": by and round(by, 2)}
+                "colour": hexadecimal(colour), "thickness": by if by is None else round(by, 2)}
         measured = {"kind": node["kind"], **dict(zip("xywh", place)), "box": list(box),
                     "line": line, **dict(zip(("wide", "high"), map(spans_of, *drawn.spans()))),
                     "inside_apart": round(inside_apart, 3),

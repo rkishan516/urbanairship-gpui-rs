@@ -2,6 +2,7 @@
 what lies inside it. compare.py uses it, because one program draws such an outline between the
 pixels and the other on whole ones, so its edges are no part of the mark in it."""
 
+import functools
 import itertools
 import math
 import operator
@@ -46,6 +47,9 @@ PART = 0.2
 # A line that is no further from its ground and its fill has no colour of its own.
 LEAST_LINE = 24
 LINE_ENDS = 0.1
+# A line up to three pixels thick is looked for in so many pixels, in steps of a tenth of a pixel.
+ACROSS = 6
+LINE_STEP = 0.05
 NARROW, WIDE = ImageFilter.MinFilter(3), ImageFilter.MaxFilter(3)
 
 
@@ -139,6 +143,57 @@ def thickness(shares):
     return found
 
 
+def rows_across(area, ground, body):
+    """One row for each side of an outline, in its middle, from a pixel outside of it inwards."""
+    left, top, right, bottom = body.getbbox()
+    x, y = (left + right) // 2, (top + bottom) // 2
+    middles = [(at, 0) for at in range(ACROSS)]
+    for pixels in (
+            [((left - 1 + at, y - 1), (left - 1 + at, y)) for at, _ in middles],
+            [((right - at, y - 1), (right - at, y)) for at, _ in middles],
+            [((x - 1, top - 1 + at), (x, top - 1 + at)) for at, _ in middles],
+            [((x - 1, bottom - at), (x, bottom - at)) for at, _ in middles]):
+        yield [
+            [statistics.mean(channel) for channel in zip(*(
+                area.getpixel(at) if 0 <= at[0] < area.width and 0 <= at[1] < area.height
+                else ground for at in pair))]
+            for pair in pixels]
+
+
+@functools.cache
+def lines_of_steps():
+    """Lines as the share of each pixel of a row that is ground, line and fill, by thickness."""
+    def share(at, start, end):
+        return max(min(at + 1, end) - max(at, start), 0)
+
+    return [(thick / 10, [(share(at, 0, edge / 10), share(at, edge / 10, (edge + thick) / 10),
+                           share(at, (edge + thick) / 10, ACROSS)) for at in range(ACROSS)])
+            for edge in range(21) for thick in range(0, 31)]
+
+
+def lines_that_explain(row, ground, fill):
+    """The thickness and the colour of each line that gives a row its colours."""
+    near = LINE_STEP * shapes.apart(ground, fill) + 2
+    found = []
+    for thick, shares in lines_of_steps():
+        rest = [[seen - of_ground * low - of_fill * high
+                 for seen, low, high in zip(pixel, ground, fill)]
+                for pixel, (of_ground, _, of_fill) in zip(row, shares)]
+        weight = sum(share * share for _, share, _ in shares)
+        line = [min(max(sum(share * it[channel] for it, (_, share, _) in zip(rest, shares))
+                        / weight, 0), 255) if weight else fill[channel] for channel in range(3)]
+        if all(abs(it - share * of_line) <= near
+               for pixel, (_, share, _) in zip(rest, shares) for it, of_line in zip(pixel, line)):
+            found.append((thick, tuple(map(round, line))))
+    return found
+
+
+def lines_apart(one, other):
+    """How far two lines are apart, as a multiple of what equal ones may be."""
+    colour = shapes.apart(one[1], other[1]) if one[0] and other[0] else 0
+    return max(abs(one[0] - other[0]) / LINE_PLAY, colour / LEAST_LINE)
+
+
 class Outlines:
     """The same control in two pictures, with an outline that both draw inside its rectangle."""
 
@@ -200,6 +255,23 @@ class Outlines:
             is_square = body.histogram()[255] >= SQUARE * (right - left) * (bottom - top)
             found.append(most if is_square and seen.count(most) >= EDGE_SHARE * len(seen) else None)
         return found
+
+    def hidden_lines(self):
+        """The lines of a colour between those of the ground and of the fill, which look like a soft
+        edge. Of all lines that explain the pixels of a side, the two most alike count, and of the
+        four sides the second worst. None without one fill that differs from the ground."""
+        pictures = []
+        for area, ground, body in zip(self.areas, self.grounds, self.bodies):
+            rows = list(rows_across(area, ground, body))
+            beyond = [tuple(map(round, pixel)) for row in rows for pixel in row[ACROSS // 2:]]
+            fill = max(set(beyond), key=lambda colour: (beyond.count(colour), colour))
+            if (2 * beyond.count(fill) < len(beyond)
+                    or shapes.apart(fill, ground) <= 2 * LEAST_LINE):
+                return None
+            pictures.append([lines_that_explain(row, ground, fill) for row in rows])
+        sides = [min((lines_apart(*it), it) for it in itertools.product(one, other))
+                 for one, other in zip(*pictures) if one and other]
+        return sorted(sides)[-2][1] if len(sides) == 4 else None
 
     def lines(self):
         """The line in each picture as `line_of` tells it. When the fill is not sure, the line may
