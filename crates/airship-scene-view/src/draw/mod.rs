@@ -584,11 +584,14 @@ pub(crate) fn ends_clicks(view: &View) -> bool {
     matches!(view.kind, ViewKind::TextInput(_)) || Under::of(view) == Under::Elsewhere
 }
 
-/// The same for a view that takes no input, where `under` is what the pointer is on. A button, a
-/// dropdown and a toggle layout leave the click to what they are in.
+/// The same for a view that takes no input, where `under` is what the pointer is on. A button and
+/// a toggle layout leave the click to what they are in.
 pub(crate) fn ends_clicks_when_off(view: &View, under: Under) -> bool {
     match view.kind {
-        ViewKind::Checkbox(_) | ViewKind::RadioInput(_) | ViewKind::Toggle(_) => true,
+        ViewKind::Checkbox(_)
+        | ViewKind::RadioInput(_)
+        | ViewKind::Toggle(_)
+        | ViewKind::Dropdown(_) => true,
         // Beside its numbers a score is no control.
         ViewKind::Score(_) => matches!(under, Under::Number(_)),
         _ => false,
