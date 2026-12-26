@@ -179,6 +179,8 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 
 - Copied labels are a line each. Fields, image buttons and layouts that work as a button or a toggle put
   an empty line in between. The text of a label button is left out.
+- A label has `white-space: pre-wrap`. A drag past the end of a row, or down to the next one, takes the blanks at
+  which the row wraps. Soft hyphens are copied too, whether they show or not.
 - A drag selects nothing if it starts on a button or a link. Off the pages of a pager, a link
   that is dragged 3 px does not open.
 - A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still
@@ -287,5 +289,6 @@ Gradients and images that let the page through are not named.
 | Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. |
 | Limits | a font has at most 500 px, an icon a scale of at most 100, and a score at most 500 numbers. The Web SDK draws all numbers of a score. |
 | Views of an unknown type | The place stays empty, as on the web. `can_display` refuses a scene of nothing else, for which the web opens an empty dialog. |
-| Views that cannot be read | They stop the scene if they show when it opens. One that is hidden then, or on a later page, leaves its place empty when it shows. The web takes the whole message away at that moment. |
+| Unknown words | A gesture, a way in (`transition.in`) or a label directive (`labels`) of an unknown `type` is left out, and so is a `visibility` whose predicate cannot be read. The web shows nothing of such a scene. An unknown icon name only leaves out its icon, as on the web. |
+| Views that cannot be read | They stop the scene if they show when it opens. One that is hidden then, or on a later page, takes the whole scene away when it would show, as on the web: at once, with `Dismissed` and without a report of the end. The web reports the tap or the page action that led there twice, here it comes once. |
 | Unnamed image buttons | have no name for assistive technology if the layout gives none |

@@ -52,6 +52,9 @@ pub(super) struct Pager {
     /// The current page has been reported and started. While a turn is open,
     /// this is about the page where it began.
     is_page_announced: bool,
+    /// The pager was switched off since then, so its page starts anew when it
+    /// is back.
+    is_put_away: bool,
     turn: Option<Turn>,
 }
 
@@ -106,6 +109,7 @@ impl Pager {
             view_counts: HashMap::new(),
             visits: Vec::new(),
             is_page_announced: false,
+            is_put_away: false,
             turn: None,
         }
     }
@@ -137,6 +141,7 @@ impl Pager {
         self.elapsed = Duration::ZERO;
         self.finished_actions.clear();
         self.is_page_announced = false;
+        self.is_put_away = false;
     }
 
     pub fn page(&self) -> Option<usize> {
@@ -309,6 +314,13 @@ impl Pager {
     }
 }
 
+fn is_step(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::PagerStep { .. } | Outcome::PagerJump { .. }
+    )
+}
+
 impl PagerItem {
     /// Seconds until the page ends by itself. `None` when it does not.
     pub fn duration(&self) -> Option<f64> {
@@ -345,9 +357,11 @@ impl SceneState {
                 self.pagers[index].position = position;
                 has_changed = true;
             }
-            // Completion counts from the first page view on.
+            // Completion counts from the first page view on, and names the page
+            // where a turn ends.
             let pager = &self.pagers[index];
-            if !outcomes.is_empty() && pager.is_page_announced && pager.turn.is_none() {
+            let is_at_rest = pager.is_page_announced && pager.turn.is_none();
+            if !outcomes.is_empty() && is_at_rest && !self.has_ahead(index, is_step) {
                 self.pagers[index].is_completed = true;
                 has_changed = true;
                 let origin = self.origin(self.pagers[index].node);
@@ -362,12 +376,21 @@ impl SceneState {
         has_changed
     }
 
-    /// Ends the turn of a pager unless more steps wait, and announces a page
-    /// that is new on screen.
+    /// Ends the turn of a pager once its commands have run, and announces a page
+    /// that is new on screen. A pager that is switched off does so when it is
+    /// back.
     pub(super) fn refresh_page(&mut self, index: usize) -> bool {
+        if !self.is_built(self.pagers[index].node) {
+            let is_at_rest = self.queue.is_empty();
+            let pager = &mut self.pagers[index];
+            pager.is_put_away |= is_at_rest && pager.is_page_announced;
+            return false;
+        }
         let mut has_met_end = false;
         if self.pagers[index].turn.is_some() {
-            if self.has_step_ahead(index) {
+            // A change of the state can switch the pager off.
+            let is_change = |it: &Outcome| matches!(it, Outcome::StateAction { .. });
+            if self.has_ahead(index, |it| is_step(it) || is_change(it)) {
                 return false;
             }
             let now = self.clock;
@@ -376,7 +399,7 @@ impl SceneState {
                 has_met_end = turn.has_met_end;
                 if turn.visited.last() != pager.visited.last() {
                     pager.end_visit(now);
-                } else if pager.is_page_announced {
+                } else if pager.is_page_announced && !pager.is_put_away {
                     let completion = pager.complete_at_end(has_met_end);
                     let origin = self.origin(self.pagers[index].node);
                     if let Some(completion) = completion {
@@ -386,6 +409,9 @@ impl SceneState {
                 }
             }
         }
+        if self.pagers[index].is_put_away {
+            self.pagers[index].end_visit(self.clock);
+        }
         let pager = &self.pagers[index];
         if pager.is_page_announced || !self.is_shown(pager.node) {
             return false;
@@ -394,17 +420,15 @@ impl SceneState {
         true
     }
 
-    fn has_step_ahead(&self, pager: usize) -> bool {
+    /// Whether such an outcome of something in this pager waits to be run.
+    fn has_ahead(&self, pager: usize, is_such: impl Fn(&Outcome) -> bool) -> bool {
         self.queue.iter().any(|it| {
-            let is_step = matches!(
-                it.step,
-                Step::Run(Outcome::PagerStep { .. } | Outcome::PagerJump { .. })
-            );
-            is_step && it.origin.scope.pager == Some(pager)
+            matches!(&it.step, Step::Run(outcome) if is_such(outcome))
+                && it.origin.scope.pager == Some(pager)
         })
     }
 
-    /// Reports the page that came on screen and starts it.
+    /// Reports the page that came on screen.
     fn announce_page(&mut self, index: usize, has_met_end: bool) {
         let now = self.clock;
         self.latest_pager = Some(index);
@@ -450,7 +474,21 @@ impl SceneState {
             }
             self.enqueue(&item.on_display, &origin);
         }
-        self.advance_pager(index, Duration::ZERO);
+    }
+
+    /// Starts the actions without a delay of the pages that are still there
+    /// once the scene is at rest. A page that was left at once runs none.
+    pub(super) fn start_pages(&mut self) {
+        for index in 0..self.pagers.len() {
+            self.advance_pager(index, Duration::ZERO);
+        }
+    }
+
+    /// Whether `start_pages` has something to start.
+    pub(super) fn has_page_to_start(&self) -> bool {
+        self.pagers
+            .iter()
+            .any(|it| self.is_running(it) && it.next_action() == Some(Duration::ZERO))
     }
 
     /// Reports the view of a page whose own actions have run.

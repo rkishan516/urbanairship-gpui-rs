@@ -436,3 +436,43 @@ fn from_right_to_left_a_row_that_scrolls_keeps_the_other_way(cx: &mut TestAppCon
     scene.wheel(middle, point(px(2000.), px(0.)));
     assert_eq!(drag(&mut scene, RIGHT), ["two text"]);
 }
+
+/// The Web SDK runs the holds from the inside out, also if one of them closes the scene.
+#[gpui::test(iterations = 24)]
+fn a_press_holds_every_pager_in_one_order(cx: &mut TestAppContext) {
+    let names = ["in", "mid", "out"];
+    let named = |name: &str, closes: bool| {
+        let actions = json!([{ "add_custom_event_action": { "event_name": name } }]);
+        let behaviors = if closes {
+            json!(["dismiss"])
+        } else {
+            json!([])
+        };
+        json!({ "gestures": [{
+            "type": "hold", "identifier": name, "release_behavior": {},
+            "press_behavior": { "actions": actions, "behaviors": behaviors },
+        }] })
+    };
+    for closing in [None, Some("in"), Some("out")] {
+        let mut cx = cx.clone();
+        let [inner, middle, outer] = names.map(|it| named(it, closing == Some(it)));
+        let view = around(middle, tour(inner, pages(&["in1", "in2"]), vec![]));
+        let mut scene = Scene::settled(&mut cx, measured(around(outer, view)));
+        scene.take_events();
+        let start = blank(&mut scene) + point(px(0.), px(100.));
+        let end = scene.pull(start, &[(0., 0., 600)]);
+        let ran: Vec<_> = scene
+            .take_events()
+            .into_iter()
+            .filter_map(|it| match it {
+                SceneViewEvent::RunActions { actions, .. } => {
+                    let name = &actions["add_custom_event_action"]["event_name"];
+                    Some(name.as_str().unwrap().to_owned())
+                }
+                _ => None,
+            })
+            .collect();
+        scene.release(end);
+        assert_eq!(ran, names, "{closing:?} closes");
+    }
+}

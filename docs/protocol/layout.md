@@ -20,7 +20,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 - `seed` fixes shuffled orders. Use something stable for one display of one user, such as the
   schedule id with the channel id.
 - `unsupported_views()` lists the views that this version cannot show. Refuse the message if
-  `stopping_views()` lists any. Leave the place of the others empty and show the rest, as web does. Empty
+  `stopping_views_in(environment, seed)` lists any. `stopping_views()` does not know the window, on which it
+  can depend what is hidden. Leave the place of the others empty and show the rest, as web does. Empty
   stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`, and
   a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
   label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an
@@ -29,7 +30,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   what is switched on and only the page that shows and the next. Three things stop the message all the
   same, as web looks through the whole scene for pictures first: an image without `url`, an `image_button`
   without a picture, an item without `view`. When the user gets to the view after all, web takes the whole
-  message away at once and sends no `in_app_resolution`. Here the place of the view stays empty.
+  message away at once and sends no `in_app_resolution`, not even if the same tap dismisses it. Ask
+  `SceneState::is_broken` after each event and do the same. The scene view does.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
@@ -115,6 +117,8 @@ The Web SDK places an embedded scene by these rules, measured in 2.25.2:
 
 - Size: `width` and `height` are points, `"50%"` or `"auto"`, with an optional `aspect_ratio` (width
   by height). Placements add `min_width`, `max_width`, `min_height`, `max_height`.
+  Web hands a text on to CSS, so `"10px"` is 10 points, while `"10"` has no unit and counts as `"auto"`.
+  So does each other text that is no length, and a length below 0. As a limit it sets none.
 - Position: `horizontal` is `start`, `center`, `end`; `vertical` is `top`, `center`, `bottom`.
 - Margin: `top`, `bottom`, `start`, `end`.
 - Colour: `{"default": {"type": "hex", "hex": "#112233", "alpha": 1}, "selectors": [{"dark_mode": true, "color": {..}}]}`,
@@ -228,6 +232,11 @@ A `state_controller` holds a JSON object. `visibility`, `view_overrides`, trigge
 { "invert_when_state_matches": { "key": "answer", "value": { "equals": "yes" } }, "default": false }
 ```
 
+Both members of `visibility` can be absent or null. Without `default` the view is hidden, and without
+`invert_when_state_matches` nothing flips it. Any other `default` counts as in JavaScript: `0` and `""` hide,
+and `1`, `"yes"` and even `"false"` show. A `visibility` whose predicate does not decode is dropped, and the
+view shows. Web shows nothing of such a scene.
+
 A predicate is `{"and": []}`, `{"or": []}`, `{"not": [one]}` or a matcher: `key`, `scope` (a path),
 `ignore_case`, `value`. A value matcher is one of `equals`, `at_least` with or without `at_most`,
 `is_present`, `version_matches` (alias `version`), `array_contains` with an optional `index`,
@@ -258,7 +267,9 @@ comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_
 fires, and after that it fires at the next change also if the state matched all along. What one tap sets
 and changes again does not count. A chain of triggers runs to its end. Triggers that set each other off
 in a circle never end on web. Here they stop once the scene is as it was before, so after one round, and any
-chain stops after 100 rounds of triggers for one event from outside.
+chain stops after 100 rounds of triggers for one event from outside. All that follows from one such event
+ends after 1000 outcomes and reports, also when a single button lists more. The page where the scene stops
+is still reported with that event.
 
 ## Outcomes
 
@@ -290,6 +301,19 @@ do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
 Until then the view itself takes no tap. What is inside it still does, as on the web and on Android.
+Outside every pager, also right beside one, `pager_next` and `pager_previous` never hold. Outside every
+form the other two always do. A name that is not listed here is passed over. All of this is as on web.
+
+Buttons go by it, and so do the tap handlers of every other view. An input does not: a text input,
+dropdown, toggle, checkbox, radio button, score or toggle layout with `enabled` can be used all the time
+and is not dimmed, until its form is submitted. Only its tap handlers wait. `enabled` on a form, or on
+the controller of checkboxes, radio buttons or a score, holds nothing back. This too is as on web.
+
+A click on a control inside something else that takes taps runs only the control, as on the web. A
+number of a score and a text field keep the click too, also without a tap of their own. A control that
+is off, a dropdown, a pager and its dots or bars, and a label or a stack leave it to what they are in,
+which runs after their own tap if they have one. A key and the action of a screen reader run only what
+has the focus.
 
 ## Pagers
 
@@ -303,7 +327,10 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 - The clock stops while paused, while held, and while media of the page loads. A page whose media is
   not there yet waits again when the user comes back to it.
 - Pages that arrive later, inside an async view, start from the first page and count as a new visit.
-- Gestures: `tap` with a `location`, `swipe` `up` or `down`, `hold` with press and release. Start and
+- Gestures: `tap` with a `location`, `swipe` `up` or `down`, `hold` with press and release. Without
+  `outcomes` (`press_outcomes`, `release_outcomes`) a gesture does what its `behavior` (`press_behavior`,
+  `release_behavior`) has under `behaviors` and `actions`. `button_click`, `state_actions` and `outcomes`
+  in there do nothing, as on web. A press holds nested pagers from the inside out. Start and
   end regions are the outer 30 percent; a corner belongs to the nearer edge. A swipe to the left goes
   to the next page. Right to left text mirrors both.
 - With `branching` on the controller, "next" is the first of the page's
@@ -315,7 +342,16 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 - Several page steps at once, in one list of outcomes, are one turn, as on web. Only the page they end
   on is viewed. The pages in between are not in the summary, and their actions do not run. Steps that
   end where they began view nothing. Coming to the last page on the way completes a pager without
-  `branching`. When the last step closes the scene, the page before it is not viewed either.
+  `branching`. One with `branching` is completed on the page where the turn ends. When the last step
+  closes the scene, the page before it is not viewed either.
+- A pager that the state switches off and on again (`visibility`, its own or of a view around it) starts
+  its page anew, as on web: it is viewed once more, `display_outcomes` and `automated_actions` run again
+  and the clock begins at 0. The time without the pager counts for the view before. A turn ends when the
+  pager shows: until then the new page is neither viewed nor does it complete the pager. When one list of
+  outcomes hides the pager first and then ends on the page where it began, Web 2.25.2 completes it at
+  once.
+- A page that is left at once by its own `display_outcomes` or by a trigger is viewed and those actions
+  run, but none of its `automated_actions`, also those without a delay. As on web.
 
 ### Triggers at open
 
@@ -356,7 +392,19 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   a new page, an edit in another form, or a value of the state that changes or expires. What leads to
   nothing does not count, such as another press of the same button, and neither do Escape, a press
   outside and a view that only dismisses. So a button that closes the scene within the second holds
-  the answers back, unless the exit takes longer than the second.
+  the answers back, unless the exit takes longer than the second. A verdict that would come just when
+  the exit ends (`transition.out.duration_milliseconds`) does not come.
+- What the clock of a page does holds up an `on_demand` form, as on web: beside a story that turns more
+  often than once a second it gets no verdict. It never holds up an `immediate` form, whose verdict
+  comes within the usual second and changes with its answers. Web 2.25.2 calls an `immediate` form beside
+  a page that turns by itself `valid` with the first edit, and leaves it so also when a required field is
+  emptied again.
+- A page action that still waits for its delay does not hold the answers back here. On Web 2.25.2 the
+  verdict of an `on_demand` form comes only after it, so that with an action after 5 s the answers go out
+  after more than 5 s, or not at all if the user closes the scene before that.
+- Forms whose second ends at the same moment go out in the order of the layout, whichever button was
+  pressed first, and a form inside another one before that one. The answers of such a form are then
+  part of those of the form around it. Web 2.25.2 loses them if both end at once.
 - With `immediate` an edit of a text makes the form `validating` too. Any other edit takes it back to
   `pending_validation`, and a button that was waiting does nothing more.
 - `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.

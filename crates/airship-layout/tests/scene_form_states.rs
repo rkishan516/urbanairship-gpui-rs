@@ -461,6 +461,37 @@ fn whatever_happens_restarts_the_second_of_an_immediate_form_too() {
     assert_eq!(form_status(&stage, "name"), FormStatus::Valid);
 }
 
+/// Beside a story that goes on for ever the second would never be over. The web
+/// lets the form be right at once then, and keeps it so when the user empties
+/// the field.
+#[test]
+fn a_page_that_turns_by_itself_does_not_hold_up_an_immediate_form() {
+    let turning = |identifier: &str| {
+        json!({ "identifier": identifier, "view": label(identifier, json!({})),
+            "automated_actions": [{ "identifier": "on", "delay": 0.4, "outcomes": [{
+                "type": "pager_step_navigation", "direction": "next", "boundary_behavior": "wrap",
+            }] }],
+        })
+    };
+    let story = json!({
+        "type": "pager_controller", "identifier": "story",
+        "view": { "type": "pager", "items": [turning("one"), turning("two")] },
+    });
+    let views = vec![form("immediate", vec![text("name", "text", true)]), story];
+    let mut stage = Stage::new(with_state(column(views)));
+    let mut verdict = |text: &str| {
+        stage.type_text("name", text);
+        let mut waited = 0;
+        while form_status(&stage, "name") == FormStatus::Validating && waited < 50 {
+            stage.wait(0.1);
+            waited += 1;
+        }
+        (form_status(&stage, "name"), waited)
+    };
+    assert_eq!(verdict("Ada"), (FormStatus::Valid, 10));
+    assert_eq!(verdict(""), (FormStatus::Invalid, 10));
+}
+
 /// The button is reported, which restarts the second, and the scene is gone
 /// before it is over. Other ways out leave the second alone.
 #[test]
@@ -509,6 +540,61 @@ fn a_button_that_closes_the_scene_holds_the_answers_back() {
             told,
             "{exit} s, by button: {by_button}"
         );
+    }
+}
+
+/// Played on Web SDK 2.25.2 with exits of 0.9 to 1.1 s.
+#[test]
+fn answers_that_are_due_when_the_exit_is_over_stay_here() {
+    for (exit, late, is_told) in [(1000, 0.0, false), (1000, 0.02, false), (1040, 0.0, true)] {
+        let bye = button("bye", json!({ "button_click": ["dismiss"] }));
+        let views = vec![text("name", "text", false), save(), bye];
+        let fade = json!({ "out": { "type": "fade", "duration_milliseconds": exit } });
+        let mut stage = Stage::with_transition(fade, form("on_demand", views));
+        stage.send(SceneEvent::Displayed);
+        stage.lingers = true;
+        stage.tap("save");
+        stage.wait(0.4);
+        stage.tap("bye");
+        stage.take();
+        // Clocks tell that the time is over a little after it is.
+        stage.wait(f64::from(exit) / 1000. + late);
+        assert_eq!(stage.scene.next_deadline(), None);
+        stage.send(SceneEvent::Gone);
+        let has_told = stage
+            .take_report_types()
+            .contains(&"in_app_form_result".into());
+        assert_eq!(has_told, is_told, "{exit} ms, {late} s late");
+    }
+}
+
+/// In the order of the layout, whichever was pressed first, and one inside
+/// another before that one.
+#[test]
+fn forms_that_are_due_together_are_handed_in_as_the_layout_has_them() {
+    let named = |name: &str, more: Vec<Value>| {
+        let mut views = vec![text(name, "text", false)];
+        views.extend(more);
+        let send = json!({ "button_click": ["form_submit"] });
+        views.push(button(&format!("send {name}"), send));
+        with(form("on_demand", views), json!({ "identifier": name }))
+    };
+    let order = ["a", "b in", "b", "c"];
+    for pressed in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]] {
+        let views = vec![
+            named("a", vec![]),
+            named("b", vec![named("b in", vec![])]),
+            named("c", vec![]),
+        ];
+        let mut stage = Stage::new(column(views));
+        for index in pressed {
+            stage.wait(0.1);
+            stage.tap(&format!("send {}", order[index]));
+        }
+        stage.wait(1.0);
+        let told = told(&mut stage).into_iter().map(|it| it.0);
+        let sent: Vec<_> = told.filter(|it| it != "in_app_form_result").collect();
+        assert_eq!(sent, order.map(|it| format!("send {it}")), "{pressed:?}");
     }
 }
 
@@ -689,6 +775,97 @@ fn a_view_that_waits_for_the_form_does_not_hold_back_what_is_inside_it() {
 
         stage.type_text("name", "Ada");
         assert_eq!(tapped(&mut stage), [true; 3]);
+    }
+}
+
+/// The Web SDK switches off buttons and views with a tap handler, no inputs.
+#[test]
+fn an_input_does_not_go_by_its_enabled_list() {
+    for behavior in ["pager_next", "pager_previous", "form_validation"] {
+        let waiting = |view: Value| with(view, json!({ "enabled": [behavior] }));
+        let around = |controller: Value, option: Value| {
+            waiting(with(
+                controller,
+                json!({ "view": column(vec![waiting(option)]) }),
+            ))
+        };
+        let mut stage = Stage::new(form(
+            "immediate",
+            vec![
+                text("name", "text", true),
+                waiting(toggle("toggle", false)),
+                waiting(toggle_layout("layout", false)),
+                around(choices("choices", false, &[]), checkbox("fish")),
+                around(choice("choice", false, &[]), radio("red")),
+                waiting(score("score")),
+                waiting(dropdown("dropdown", false)),
+                waiting(text("text", "text", false)),
+                waiting(button("held", json!({}))),
+            ],
+        ));
+        for input in [
+            "toggle", "layout", "fish", "red", "score", "dropdown", "text",
+        ] {
+            assert!(stage.is_enabled(input), "{input} with {behavior}");
+        }
+        assert!(!stage.is_enabled("held"), "a button with {behavior}");
+
+        for input in ["toggle", "layout", "fish", "red"] {
+            stage.tap(input);
+        }
+        choose_score(&mut stage, "score", 7);
+        choose_option(&mut stage, "dropdown", 1);
+        stage.type_text("text", "Hi");
+        let given = answers(&stage, "name");
+        for (input, value) in [
+            ("toggle", json!(true)),
+            ("layout", json!(true)),
+            ("choices", json!(["fish"])),
+            ("choice", json!("red")),
+            ("score", json!(7)),
+            ("dropdown", json!("l")),
+            ("text", json!("Hi")),
+        ] {
+            assert_eq!(given[input]["value"], value, "{input} with {behavior}");
+        }
+    }
+}
+
+/// So the tap changes the answer and does nothing else.
+#[test]
+fn the_tap_handler_of_an_input_goes_by_its_enabled_list() {
+    for (behavior, runs) in [("form_submission", true), ("pager_next", false)] {
+        let handled = |key: &str, view: Value| {
+            let action = json!({ "type": "set", "key": key, "value": true });
+            let more = json!({
+                "enabled": [behavior],
+                "event_handlers": [{ "type": "tap", "state_actions": [action] }],
+            });
+            with(view, more)
+        };
+        let mut stage = Stage::new(with_state(form(
+            "on_demand",
+            vec![
+                handled("news tapped", toggle("news", false)),
+                with(
+                    choices("foods", false, &[]),
+                    json!({ "view": handled("fish tapped", checkbox("fish")) }),
+                ),
+                handled("note tapped", text("note", "text", false)),
+            ],
+        )));
+        for input in ["news", "fish", "note"] {
+            stage.tap(input);
+        }
+        let given = answers(&stage, "news");
+        assert_eq!(given["news"]["value"], json!(true));
+        assert_eq!(given["foods"]["value"], json!(["fish"]));
+        for key in ["news tapped", "fish tapped", "note tapped"] {
+            let has_run = stage.state("news")[key] == json!(true);
+            assert_eq!(has_run, runs, "{key} with {behavior}");
+        }
+        assert_eq!(stage.scene.is_tappable(stage.id("note")), runs);
+        assert!(stage.scene.is_tappable(stage.id("news")));
     }
 }
 

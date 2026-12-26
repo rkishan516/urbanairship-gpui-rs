@@ -204,9 +204,9 @@ impl SceneView {
             .opacity(1.)
             .focus_ring(FocusRing::Auto)
             .on_press(cx.listener(Self::take_press))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let event = SceneEvent::ScoreSelected { input: node, score };
-                this.apply(event, window, cx);
+            .on_click(cx.listener(move |this, event, window, cx| {
+                let selected = SceneEvent::ScoreSelected { input: node, score };
+                this.click(node, event, true, selected, window, cx);
             }))
     }
 

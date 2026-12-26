@@ -162,6 +162,12 @@ fn styled_words_keep_their_order_in_rows_that_wrap() {
     let [first, second] = ["שלום עולם", "טוב"].map(from_the_left);
     for is_rtl in [false, true] {
         let shown = shown(&mut cx, spans.clone(), is_rtl, 115., 2);
+        // The blank at which the row wraps is beside the end of its words.
+        let first = if is_rtl {
+            format!(" {first}")
+        } else {
+            format!("{first} ")
+        };
         assert_eq!(shown, format!("{first}/{second}"), "{is_rtl}");
     }
     cx.quit();

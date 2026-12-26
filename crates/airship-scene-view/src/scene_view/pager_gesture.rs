@@ -11,7 +11,7 @@ use airship_layout::scene::{SceneEvent, SceneState};
 use airship_ui::{BarPress, Button, DrawnText};
 use gpui::{
     App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled, Task, Window, canvas, px,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled, Window, canvas, px,
 };
 
 use super::page_drag::{HOLD, PageDrag, Pointer, RESISTANCE, Sides, Track};
@@ -127,12 +127,16 @@ enum Hold {
     /// It does not, or not any more.
     No,
     /// It will if it goes on. The pager has a gesture for that.
-    Waits { _until: Task<()> },
+    Waits,
     /// The scene knows of it.
     Runs { has_paused: bool },
 }
 
 impl PagerPress {
+    fn waits_for_hold(&self) -> bool {
+        matches!(self.hold, Hold::Waits)
+    }
+
     /// A tap on the page, if the press was one and came up on nothing but the page.
     fn tap(&self, under: Under, position: Point<Pixels>, now: Instant) -> Option<SceneEvent> {
         if under != Under::Page || !self.drag.is_tap(pointer(position, self.area, now)) {
@@ -238,16 +242,16 @@ impl SceneView {
         let now = cx.background_executor().now();
         let area = self.pagers.entry(node).or_default().area.get();
         let (width, height) = (area.size.width.into(), area.size.height.into());
-        let mut hold = Hold::No;
-        if self.can_be_held(node) {
-            let _until = Self::after(HOLD, cx, move |this, cx| {
-                Self::in_window(this, cx, |this, window, cx| {
-                    this.start_hold(node, window, cx)
-                })
-                .ok();
-            });
-            hold = Hold::Waits { _until };
-        }
+        let hold = if self.can_be_held(node) {
+            if !self.pager_presses.iter().any(PagerPress::waits_for_hold) {
+                self.hold_due = Some(Self::after(HOLD, cx, |this, cx| {
+                    Self::in_window(this, cx, Self::start_holds).ok();
+                }));
+            }
+            Hold::Waits
+        } else {
+            Hold::No
+        };
         let sides = self.free_sides(node);
         self.pager_presses.push(PagerPress {
             pager: node,
@@ -302,18 +306,30 @@ impl SceneView {
         self.state.can_swipe(node) || !pager.gestures.is_empty()
     }
 
-    fn start_hold(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
-        let was_paused = self.is_paused(node);
-        if let Some(press) = self.press_on(node) {
-            press.hold = Hold::Runs { has_paused: false };
-            let event = SceneEvent::PagerHeld {
-                pager: node,
-                is_pressed: true,
-            };
-            self.apply(event, window, cx);
-            let is_paused = self.is_paused(node);
-            // The press is over if the hold has closed the scene.
-            if let Some(press) = self.press_on(node) {
+    fn start_holds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut held = Vec::new();
+        for press in &mut self.pager_presses {
+            if press.waits_for_hold() {
+                press.hold = Hold::Runs { has_paused: false };
+                held.push(press.pager);
+            }
+        }
+        let is_paused = |this: &Self| {
+            held.iter()
+                .map(|it| this.is_paused(*it))
+                .collect::<Vec<_>>()
+        };
+        let before = is_paused(self);
+        let events = held.iter().map(|&pager| SceneEvent::PagerHeld {
+            pager,
+            is_pressed: true,
+        });
+        self.apply_together(events.collect(), window, cx);
+        let after = is_paused(self);
+        for (pager, (was_paused, is_paused)) in held.into_iter().zip(before.into_iter().zip(after))
+        {
+            // The press is over if a hold has closed the scene.
+            if let Some(press) = self.press_on(pager) {
                 press.hold = Hold::Runs {
                     has_paused: is_paused && !was_paused,
                 };
@@ -365,7 +381,8 @@ impl SceneView {
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                     let release = |this: &mut Self, cx: &mut Context<Self>| {
-                        this.front = None;
+                        this.pressed = this.front.take().map(|(node, _)| node);
+                        this.is_click_kept = false;
                         this.release_pagers(event.position, window, cx);
                     };
                     scene.update(cx, release).ok();
@@ -386,7 +403,7 @@ impl SceneView {
             let Some(mut offset) = press.drag.follow(at, rest) else {
                 continue;
             };
-            if matches!(press.hold, Hold::Waits { .. }) {
+            if press.waits_for_hold() {
                 press.hold = Hold::No;
             }
             if !self.has_page_beside(node, offset) {

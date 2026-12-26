@@ -4,6 +4,7 @@ use icu_segmenter::{
     LineSegmenter, LineSegmenterBorrowed,
     options::{LineBreakOptions, LineBreakStrictness},
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Finds the places by the Unicode line breaking rules, with a dictionary for the languages of
 /// South East Asia that have no blanks between their words.
@@ -12,6 +13,12 @@ static SEGMENTER: LazyLock<LineSegmenterBorrowed<'static>> = LazyLock::new(|| {
     options.strictness = Some(LineBreakStrictness::Normal);
     LineSegmenter::new_dictionary(options)
 });
+
+/// `text` without the blanks that take no room at the end of a row. A no-break space and the blanks
+/// of a fixed width, such as an em space, do take room in a browser.
+pub(crate) fn without_hanging_blanks(text: &str) -> &str {
+    text.trim_end_matches([' ', '\t', '\u{3000}', '\r', '\u{c}'])
+}
 
 /// The offsets inside `line` where a new row may start in Chromium. That has rules of its own
 /// between two ASCII characters and beside blanks, and a newer version of the Unicode rules.
@@ -38,7 +45,7 @@ pub(crate) fn break_points(line: &str) -> Vec<usize> {
         } else {
             by_unicode.peek() == Some(&at) || breaks_in_newer_rules(before, last, next, &line[at..])
         };
-        if is_break {
+        if is_break && (last.is_whitespace() || !is_dependent_mark(next)) {
             found.push(at);
         }
         before = Some(last);
@@ -99,6 +106,26 @@ fn breaks_in_newer_rules(before: Option<char>, last: char, next: char, rest: &st
 fn breaks_between(last: char, next: char) -> bool {
     let both = String::from_iter([last, next]);
     SEGMENTER.segment_str(&both).any(|at| at == last.len_utf8())
+}
+
+/// Whether a character belongs to the one before it. The dictionary finds words between such a mark
+/// and its letter, where the Unicode rules have no break.
+fn is_dependent_mark(it: char) -> bool {
+    if it < '\u{300}' || is_wide(it) {
+        return false;
+    }
+    // The marks that take room of their own and are characters of their own in UAX 29.
+    let is_apart = matches!(
+        it,
+        '\u{102b}' | '\u{102c}' | '\u{1038}' | '\u{1062}'..='\u{1064}'
+            | '\u{1067}'..='\u{106d}' | '\u{1083}' | '\u{1087}'..='\u{108c}' | '\u{108f}'
+            | '\u{109a}'..='\u{109c}' | '\u{1a61}' | '\u{1a63}' | '\u{1a64}' | '\u{aa7b}'
+            | '\u{aa7d}' | '\u{11720}' | '\u{11721}'
+    );
+    let mut bytes = [b'a'; 5];
+    let end = 1 + it.encode_utf8(&mut bytes[1..]).len();
+    let with_letter = std::str::from_utf8(&bytes[..end]).unwrap_or_default();
+    is_apart || with_letter.graphemes(true).nth(1).is_none()
 }
 
 /// The signs beside a number, such as those of a currency.
@@ -170,6 +197,12 @@ mod tests {
             "ร้าน|เปิด|ทุก|วัน |Shop",
             "ខ្ញុំ|ស្រឡាញ់|ភាសាខ្មែរ",
             "ကျွန်တော်|မြန်မာ|စကား",
+            "လျှော့|စျေး|ရှိ",
+            "စျေး|ကောင်း",
+            "ပစ္စည်း|များ",
+            "သွား|မယ်",
+            "漢\u{1038}|漢\u{301}|漢",
+            "a |\u{301}b |\u{1038}b",
             "ສະບາຍດີ|ຕອນເຊົ້າ",
             "😀|“😀”|😀 |👍🏽|👍🏽",
         ] {

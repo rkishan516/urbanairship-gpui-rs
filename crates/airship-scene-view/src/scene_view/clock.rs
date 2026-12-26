@@ -70,7 +70,7 @@ impl SceneView {
         self.follow_state(effects, window, cx);
     }
 
-    /// Applies what one release or its loss is to several pagers, the inner ones first.
+    /// Applies what one press, its release or its loss is to several pagers, the inner ones first.
     pub(super) fn apply_together(
         &mut self,
         events: Vec<SceneEvent>,

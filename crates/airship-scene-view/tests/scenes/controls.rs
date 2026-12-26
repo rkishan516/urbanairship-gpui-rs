@@ -971,3 +971,110 @@ fn letters_have_a_largest_size(cx: &mut TestAppContext) {
     let height = scene.at("Hi").size.height;
     assert!(height > px(400.) && height < px(3000.), "{height:?}");
 }
+
+/// A button in a corner, with a label that shows only when a key is set that nothing sets.
+fn with_hidden_label(width: Value, height: Value) -> airship_layout::model::AirshipLayout {
+    let hidden = visible_when(label("Hidden"), "never", json!(true));
+    let it = json!({ "type": "label_button", "identifier": "it", "label": hidden });
+    full(with_state(list("vertical", vec![sized(width, height, it)])))
+}
+
+/// The room around the label stays in the Web SDK, where the button is a box of 24 by 24 points.
+#[gpui::test]
+fn a_button_keeps_the_room_around_a_label_that_is_hidden(cx: &mut TestAppContext) {
+    let auto = || json!("auto");
+    for (width, height, expected) in [
+        (auto(), auto(), (24., 24.)),
+        (json!(200), auto(), (200., 24.)),
+        (auto(), json!(60), (24., 60.)),
+        (json!(200), json!(60), (200., 60.)),
+    ] {
+        let mut scene = Scene::settled(cx, with_hidden_label(width, height));
+        let expected = size(px(expected.0), px(expected.1));
+        assert_eq!(scene.at("it").size, expected);
+    }
+}
+
+/// `changes` to the label of a button, stated in the label or in an override that applies.
+fn with_label(
+    changes: &Value,
+    size: (Value, Value),
+    overrides: bool,
+) -> airship_layout::model::AirshipLayout {
+    let mut words = label("Hi");
+    if overrides {
+        let when = json!({ "key": "never", "value": { "is_present": false } });
+        for (key, value) in changes.as_object().expect("changes") {
+            words["view_overrides"][key] = json!([{ "when_state_matches": when, "value": value }]);
+        }
+    } else {
+        words = merged(words, changes.clone());
+    }
+    let it = json!({ "type": "label_button", "identifier": "it", "label": words });
+    full(with_state(list(
+        "vertical",
+        vec![sized(size.0, size.1, it)],
+    )))
+}
+
+/// The Web SDK colours the box of the words, 12 px inside a button that is as large as they are,
+/// and all of a button that has a size.
+#[gpui::test]
+fn the_label_of_a_button_has_its_own_background_and_border(cx: &mut TestAppContext) {
+    let auto = || (json!("auto"), json!("auto"));
+    let plain = Scene::settled(cx, with_label(&json!({}), auto(), false))
+        .at("it")
+        .size;
+    let (width, height) = (f32::from(plain.width), f32::from(plain.height));
+    let fill = json!({ "background_color": hex("#ffee00") });
+    let lined = merged(
+        fill.clone(),
+        json!({ "border": { "stroke_width": 3, "stroke_color": hex("#0000ff") } }),
+    );
+    for overrides in [false, true] {
+        let mut scene = Scene::settled(cx, with_label(&fill, auto(), overrides));
+        assert_eq!(scene.at("it").size, plain);
+        let words = [12., 12., width - 24., height - 24.];
+        assert_eq!(scene.boxes("it", 0xffee00), [words]);
+
+        let mut scene = Scene::settled(cx, with_label(&lined, auto(), overrides));
+        assert_eq!(scene.at("it").size, plain + size(px(6.), px(6.)));
+        let around = [12., 12., width - 18., height - 18.];
+        assert_eq!(scene.boxes("it", 0xffee00), [around]);
+        let corner = scene.at("it").origin + point(px(13.), px(13.));
+        assert_eq!(scene.color_at(corner), 0x0000ff);
+
+        let mut scene = Scene::settled(cx, with_label(&lined, (json!(200), json!(60)), overrides));
+        assert_eq!(scene.at("it").size, size(px(200.), px(60.)));
+        assert_eq!(scene.boxes("it", 0xffee00), [[0., 0., 200., 60.]]);
+        let corner = scene.at("it").origin + point(px(1.), px(1.));
+        assert_eq!(scene.color_at(corner), 0x0000ff);
+    }
+}
+
+#[gpui::test]
+fn an_override_changes_the_words_of_a_button(cx: &mut TestAppContext) {
+    let look = json!({ "font_size": 40, "color": hex("#000000"), "alignment": "center" });
+    let icon = json!({
+        "type": "floating", "space": 8,
+        "icon": { "type": "icon", "icon": "checkmark", "color": hex("#000000"), "scale": 1 },
+    });
+    for changes in [
+        json!({ "text": "Quite long words" }),
+        json!({ "text_appearance": look }),
+        json!({ "icon_start": icon }),
+    ] {
+        let sizes = [false, true].map(|overrides| {
+            let auto = (json!("auto"), json!("auto"));
+            Scene::settled(cx, with_label(&changes, auto, overrides))
+                .at("it")
+                .size
+        });
+        let auto = (json!("auto"), json!("auto"));
+        let plain = Scene::settled(cx, with_label(&json!({}), auto, false))
+            .at("it")
+            .size;
+        assert_eq!(sizes[0], sizes[1], "{changes}");
+        assert!(sizes[0].width > plain.width, "{changes}");
+    }
+}

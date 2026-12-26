@@ -6,11 +6,11 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
-use super::SceneState;
 use super::field::{Field, FieldStatus, Input};
 use super::outcome::{Origin, PendingTap};
 use super::protocol::{AttributeChange, ChannelRegistration, SceneEffect};
 use super::tree::Scope;
+use super::{Life, SceneState};
 use crate::model::{
     EnableBehavior, FormController, FormKind, NodeId, RegistrationOverrides, ValidationMode,
 };
@@ -186,9 +186,9 @@ impl SceneState {
                 scope.form.is_none_or(|it| self.allows_validated_views(it))
             }
             EnableBehavior::FormSubmission => scope.form.is_none_or(|it| !self.is_submitted(it)),
-            EnableBehavior::PagerNext => scope.pager.is_none_or(|it| self.pagers[it].has_next()),
+            EnableBehavior::PagerNext => scope.pager.is_some_and(|it| self.pagers[it].has_next()),
             EnableBehavior::PagerPrevious => {
-                scope.pager.is_none_or(|it| self.pagers[it].has_previous())
+                scope.pager.is_some_and(|it| self.pagers[it].has_previous())
             }
         })
     }
@@ -215,8 +215,7 @@ impl SceneState {
             self.fields[field].has_joined |= self.is_field_built(field);
         }
         let mut has_changed = false;
-        // Children come after their parents in the list.
-        for form in (0..self.forms.len()).rev() {
+        for form in self.forms_from_the_inside() {
             // What a child form handed in is part of its parent's answers, so
             // it stays when the user turns the page.
             if !self.forms[form].is_child || !self.is_submitted(form) {
@@ -235,6 +234,19 @@ impl SceneState {
             }
         }
         has_changed
+    }
+
+    /// The forms in the order of the layout, but each after those inside it.
+    fn forms_from_the_inside(&self) -> Vec<usize> {
+        fn add(forms: &[Form], parent: Option<usize>, order: &mut Vec<usize>) {
+            for (index, _) in forms.iter().enumerate().filter(|it| it.1.parent == parent) {
+                add(forms, Some(index), order);
+                order.push(index);
+            }
+        }
+        let mut order = Vec::with_capacity(self.forms.len());
+        add(&self.forms, None, &mut order);
+        order
     }
 
     /// Works out which fields count. One that joins a form after its
@@ -261,7 +273,8 @@ impl SceneState {
     }
 
     /// When the validation in progress ends. `None` while a field is still
-    /// being checked, and when there is no validation.
+    /// being checked, when there is no validation, and when the scene is gone
+    /// by then.
     pub(super) fn verdict_at(&self, form: usize) -> Option<Duration> {
         let it = &self.forms[form];
         if it.status != FormStatus::Validating {
@@ -274,23 +287,36 @@ impl SceneState {
             }
             settled_at = settled_at.max(field.settled_at);
         }
-        Some(match it.mode {
+        let at = match it.mode {
             ValidationMode::OnDemand => it.asked_at.max(settled_at).saturating_add(VALIDATION_TIME),
             ValidationMode::Immediate => {
                 it.asked_at.saturating_add(VALIDATION_TIME).max(settled_at)
             }
-        })
+        };
+        let is_in_time = match self.life {
+            Life::Leaving {
+                until: Some(until), ..
+            } => at < until,
+            _ => true,
+        };
+        is_in_time.then_some(at)
     }
 
     /// Lets the second of every validation in progress begin anew. On the web
     /// whatever happens in a scene does that: something is reported, an outcome
     /// runs, or the state changes. A verdict that is due already stays due.
+    ///
+    /// The clock of a page leaves an immediate form alone, which would otherwise
+    /// never be judged beside a story that turns faster than once a second.
     pub(super) fn restart_validations(&mut self) {
         // A late tick may come long after a field was judged.
         let settled_at = self.fields.iter().map(|it| it.settled_at);
         let just_settled = settled_at.filter(|at| *at > self.event_began_at).max();
         let now = just_settled.unwrap_or(self.clock);
         for form in 0..self.forms.len() {
+            if self.is_page_clock && self.forms[form].mode == ValidationMode::Immediate {
+                continue;
+            }
             if self.verdict_at(form).is_none_or(|at| at > now) {
                 self.forms[form].asked_at = now;
             }
