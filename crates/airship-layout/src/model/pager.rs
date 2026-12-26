@@ -42,6 +42,7 @@ pub struct DisableSwipe {
 pub struct PagerItem {
     /// Empty if the page has none. Anything but a text is written as JSON.
     pub identifier: String,
+    key: Option<PageKey>,
     /// Run every time the page is shown.
     pub on_display: Vec<Outcome>,
     pub automated_actions: Vec<AutomatedAction>,
@@ -52,10 +53,30 @@ pub struct PagerItem {
     pub view: Arc<View>,
 }
 
+/// An identifier with its type, by which the Web SDK tells pages apart. What JavaScript does not
+/// take as true names no page, and neither does an object or a list.
+#[derive(Debug, Clone, PartialEq)]
+enum PageKey {
+    Text(String),
+    Number(f64),
+    True,
+}
+
+impl PageKey {
+    fn new(identifier: &Value) -> Option<Self> {
+        match identifier {
+            Value::String(it) if !it.is_empty() => Some(Self::Text(it.clone())),
+            Value::Number(it) => it.as_f64().filter(|it| *it != 0.0).map(Self::Number),
+            Value::Bool(true) => Some(Self::True),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct PagerItemWire {
-    #[serde(default, deserialize_with = "text_of")]
-    identifier: String,
+    #[serde(default)]
+    identifier: Value,
     #[serde(default, deserialize_with = "lossy::optional_list")]
     display_outcomes: Option<Vec<Outcome>>,
     #[serde(default, deserialize_with = "lossy::list")]
@@ -71,14 +92,12 @@ struct PagerItemWire {
     view: Arc<View>,
 }
 
-fn text_of<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    Ok(
-        match lossy::with_whole_numbers(Value::deserialize(deserializer)?) {
-            Value::Null => String::new(),
-            Value::String(text) => text,
-            other => other.to_string(),
-        },
-    )
+fn text_of(identifier: Value) -> String {
+    match lossy::with_whole_numbers(identifier) {
+        Value::Null => String::new(),
+        Value::String(text) => text,
+        other => other.to_string(),
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -106,7 +125,8 @@ impl From<PagerItemWire> for PagerItem {
                 .collect()
         });
         Self {
-            identifier: wire.identifier,
+            key: PageKey::new(&wire.identifier),
+            identifier: text_of(wire.identifier),
             on_display,
             automated_actions: wire.automated_actions,
             accessibility_actions: wire.accessibility_actions,
@@ -117,10 +137,37 @@ impl From<PagerItemWire> for PagerItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "PageSelectorWire")]
 pub struct PageSelector {
-    #[serde(default)]
     pub when_state_matches: Option<Predicate>,
+    /// Written like [`PagerItem::identifier`]. Ask [`leads_to`](Self::leads_to) for the page.
     pub page_id: String,
+    key: Option<PageKey>,
+}
+
+#[derive(Deserialize)]
+struct PageSelectorWire {
+    #[serde(default)]
+    when_state_matches: Option<Predicate>,
+    #[serde(default)]
+    page_id: Value,
+}
+
+impl From<PageSelectorWire> for PageSelector {
+    fn from(wire: PageSelectorWire) -> Self {
+        Self {
+            when_state_matches: wire.when_state_matches,
+            key: PageKey::new(&wire.page_id),
+            page_id: text_of(wire.page_id),
+        }
+    }
+}
+
+impl PageSelector {
+    /// Whether `page` has the identifier that this one names, of the same type.
+    pub fn leads_to(&self, page: &PagerItem) -> bool {
+        self.key.is_some() && self.key == page.key
+    }
 }
 
 /// Runs by itself once its page has been shown for `delay` seconds.

@@ -825,3 +825,66 @@ fn a_length_without_measure_is_the_longest_one_of_edge() {
     }
     assert_ne!(of_length(33_554_427.).view, of_length(33_554_428.).view);
 }
+
+#[test]
+fn a_page_leads_to_the_one_with_the_same_identifier_of_the_same_type() {
+    let pager = |page_id: Option<Value>, identifier: Option<Value>| {
+        let mut selector = json!({});
+        if let Some(it) = page_id {
+            selector["page_id"] = it;
+        }
+        let first = json!({
+            "identifier": "first", "view": label("Page", json!({})),
+            "branching": { "next_page": { "selectors": [selector] } },
+        });
+        let mut second = json!({ "view": label("Page", json!({})) });
+        if let Some(it) = identifier {
+            second["identifier"] = it;
+        }
+        match read(json!({ "type": "pager", "items": [first, second] })) {
+            ViewKind::Pager(pager) => pager,
+            other => panic!("{other:?}"),
+        }
+    };
+    let leads = |page_id: Option<Value>, identifier: Option<Value>| {
+        let pager = pager(page_id, identifier);
+        pager.items[0].next_page[0].leads_to(&pager.items[1])
+    };
+    for same in [
+        json!("two"),
+        json!("undefined"),
+        json!(5),
+        json!(-1.5),
+        json!(true),
+        json!(9_007_199_254_740_992_u64),
+    ] {
+        assert!(leads(Some(same.clone()), Some(same.clone())), "{same}");
+    }
+    assert!(leads(Some(json!(3)), Some(json!(3.0))));
+    for (page_id, identifier) in [
+        (json!(5), json!("5")),
+        (json!("5"), json!(5)),
+        (json!("true"), json!(true)),
+        (json!("null"), json!(null)),
+        (json!("[1]"), json!([1])),
+    ] {
+        let found = leads(Some(page_id.clone()), Some(identifier.clone()));
+        assert!(!found, "{page_id} {identifier}");
+    }
+    // JavaScript takes none of these for a value, or never two of them for the same.
+    for never in [
+        json!(""),
+        json!(0),
+        json!(false),
+        json!(null),
+        json!([1]),
+        json!({}),
+    ] {
+        assert!(!leads(Some(never.clone()), Some(never.clone())), "{never}");
+    }
+    assert!(!leads(None, None));
+    assert_eq!(
+        pager(Some(json!(5)), None).items[0].next_page[0].page_id,
+        "5"
+    );
+}
