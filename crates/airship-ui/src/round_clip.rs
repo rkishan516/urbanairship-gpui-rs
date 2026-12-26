@@ -711,6 +711,19 @@ impl<E: Element + Styled> RoundClip<E> {
         })
     }
 
+    /// The outline of the inside if what is below the border shows through it.
+    fn inside_faint_border(&mut self, own: RoundedRect, window: &Window) -> Option<RoundedRect> {
+        let style = self.element.style();
+        let widths = border_widths(style, window);
+        let opacity = style.opacity.unwrap_or(1.);
+        let is_faint = |color: Hsla| color.a * opacity < 1.;
+        if widths == Edges::default() || !style.border_color.is_some_and(is_faint) {
+            return None;
+        }
+        let (bounds, widths) = on_pixels(own.bounds, widths, window.scale_factor());
+        Some(RoundedRect::new(bounds, own.radii).inside(widths))
+    }
+
     /// Paints the background here if it would show through the border, over which GPUI paints it
     /// too. It then ends at the border, as in the Web SDK. Below an opaque border it goes on to
     /// the edge, so that nothing shows between the two.
@@ -723,18 +736,14 @@ impl<E: Element + Styled> RoundClip<E> {
         if self.changes_fill {
             return;
         }
-        let style = self.element.style();
-        let widths = border_widths(style, window);
-        let opacity = style.opacity.unwrap_or(1.);
-        let is_faint = |color: Hsla| color.a * opacity < 1.;
-        if widths == Edges::default() || !style.border_color.is_some_and(is_faint) {
+        let Some(inside) = self.inside_faint_border(own, window) else {
             return;
-        }
+        };
+        let style = self.element.style();
+        let opacity = style.opacity.unwrap_or(1.);
         let Some(Fill::Color(fill)) = style.background.take() else {
             return;
         };
-        let (bounds, widths) = on_pixels(own.bounds, widths, window.scale_factor());
-        let inside = RoundedRect::new(bounds, own.radii).inside(widths);
         if let Some(cut) = inside.cut_by(outlines) {
             paint_fill(inside, cut, outlines, fill.opacity(opacity), window);
         }
@@ -1005,6 +1014,8 @@ impl<E: Element + Styled> Element for RoundClip<E> {
         if self.figure.is_some() {
             listen_beyond(self.reach.clone(), window);
         }
+        // An opaque border hides what lies below it, so that the seam between the two needs no cut.
+        let cutting = self.inside_faint_border(own, window).unwrap_or(own);
         let border = self.cut_to_outlines(own, content.is_some(), window);
         if let Some(RoundedRect { bounds: area, .. }) = content {
             if let Some(border) = border {
@@ -1018,7 +1029,7 @@ impl<E: Element + Styled> Element for RoundClip<E> {
                     .paint(id, inspector, bounds, layout, prepaint, window, cx);
             });
         } else {
-            let inside = (!own.is_square()).then(|| Inside::enter(own));
+            let inside = (!own.is_square()).then(|| Inside::enter(cutting));
             self.element
                 .paint(id, inspector, bounds, layout, prepaint, window, cx);
             drop(inside);

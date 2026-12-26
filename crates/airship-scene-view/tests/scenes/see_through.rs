@@ -243,3 +243,28 @@ fn a_shadow_shows_only_around_its_box(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// In Edge the child ends at the round inside of the border, and the corner has the colour of the
+/// border alone.
+#[gpui::test]
+fn what_a_box_holds_does_not_show_under_its_faint_round_border(cx: &mut TestAppContext) {
+    for (border, radius, below_border, inside) in [
+        (faint("#FF0000"), 20, 0xFF8080, 0x0000FF),
+        (faint("#FF0000"), 0, 0x0000FF, 0x0000FF),
+        (hex("#FF0000"), 20, 0xFF0000, 0x0000FF),
+    ] {
+        let child = sized(json!("100%"), json!("100%"), empty("#0000FF"));
+        let center = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+        let holder = json!({ "type": "container", "items": [merged(child, center)] });
+        let case = format!("{border} with a radius of {radius}");
+        let mut cx = cx.clone();
+        let scene = over_each_other(vec![bordered(holder, border, radius)]);
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let corner = scene.at("panel").origin;
+        let mut color = |x: f32, y: f32| scene.color_at(corner + point(px(x), px(y)));
+        assert_eq!(color(9.5, 9.5), below_border, "the corner of {case}");
+        assert_eq!(color(90.5, 50.5), below_border, "the other one of {case}");
+        assert_eq!(color(14.5, 14.5), inside, "inside of {case}");
+        assert_eq!(color(50.5, 8.5), inside, "at the straight edge of {case}");
+    }
+}
