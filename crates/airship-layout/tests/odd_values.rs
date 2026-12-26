@@ -88,6 +88,16 @@ fn a_colour_is_read_however_it_is_written() {
         // The second digit of a part may be none.
         ("#FFZ000", Rgba::BLACK),
         ("#FF0Z00", half_red),
+        ("1_2_3_", Rgba::opaque(1, 2, 3).with_opacity(0.5)),
+        ("0_0_0_", Rgba::BLACK.with_opacity(0.5)),
+        ("_1_2_3", Rgba::BLACK),
+        // It is `parseInt(part, 16)`, for which `0x` is a prefix without a number.
+        ("0x1234", Rgba::BLACK),
+        ("120x34", Rgba::BLACK),
+        ("12340X", Rgba::BLACK),
+        ("0xFF0000", Rgba::BLACK),
+        ("FF00000x", Rgba::BLACK),
+        ("0x1", Rgba::BLACK),
         // More than four parts have the opacity at the end.
         ("#FF000080FF", shine(0x80)),
         ("#FF00008012345678", shine(0x80)),
@@ -607,6 +617,8 @@ fn a_gradient_with_a_colour_that_cannot_be_read_is_not_drawn() {
     assert_eq!(stops(json!({ "default": { "hex": "#0000FF" } })), 1);
     assert_eq!(stops(json!({ "default": odd, "selectors": [green] })), 1);
     assert_eq!(stops(json!({ "default": odd })), 0);
+    assert_eq!(stops(json!({ "default": { "hex": "1_2_3_" } })), 1);
+    assert_eq!(stops(json!({ "default": { "hex": "0x1234" } })), 0);
 }
 
 #[test]

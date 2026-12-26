@@ -111,8 +111,12 @@ fn pairs_of_digits(text: &str) -> Vec<(char, char)> {
     pairs
 }
 
-/// The number before the first letter that is no digit.
+/// `parseInt(part, 16)` of JavaScript: the number before the first letter that is no digit. `0x` is
+/// a prefix there, which leaves no number.
 fn hex_part((first, second): (char, char)) -> Option<u8> {
+    if first == '0' && matches!(second, 'x' | 'X') {
+        return None;
+    }
     let first = first.to_digit(16)?;
     let number = second.to_digit(16).map_or(first, |it| first * 0x10 + it);
     u8::try_from(number).ok()
