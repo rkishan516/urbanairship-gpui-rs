@@ -387,3 +387,33 @@ fn a_box_of_parts_is_no_rest_of_a_row(cx: &mut TestAppContext) {
     let [red, _] = seen(cx, sized(json!("100%"), json!("auto"), column));
     assert_eq!((red[0][0], red[0][2]), (0., 292.));
 }
+
+/// The words are wider than the message, but the block alone says how wide the column is.
+#[gpui::test]
+fn a_part_of_a_column_adds_nothing_to_its_width(cx: &mut TestAppContext) {
+    let words = label("A much longer line of words that surely has to wrap in here");
+    let part = sized(json!("90%"), json!("auto"), filled("#0000FF", words));
+    let column = list(
+        "vertical",
+        vec![block(json!(100), json!(10), "#FF0000"), part],
+    );
+    let [red, blue] = seen(cx, auto(column));
+    assert_eq!((red[0][2], blue[0][2]), (100., 90.));
+}
+
+/// The word in the row has 17 and margins of 6, and that is half of the row.
+#[gpui::test]
+fn a_row_that_is_a_part_of_a_column_is_as_wide_as_its_words_need(cx: &mut TestAppContext) {
+    let margins = json!({ "margin": { "start": 3, "end": 3 } });
+    let word = merged(auto(label("Ok")), margins);
+    let rest = block(json!("50%"), json!(18), "#0000FF");
+    let row = filled("#FF0000", list("horizontal", vec![word, rest]));
+    let row = sized(json!("50%"), json!("auto"), row);
+    let column = list(
+        "vertical",
+        vec![block(json!(134), json!(10), "#00FF00"), row],
+    );
+    let [red, blue] = seen(cx, auto(column));
+    assert_near(&red, &[[43.9, 10., 46.2, 18.]]);
+    assert_near(&blue, &[[67., 10., 23.1, 18.]]);
+}

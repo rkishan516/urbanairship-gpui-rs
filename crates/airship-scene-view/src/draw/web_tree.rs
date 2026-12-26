@@ -271,7 +271,22 @@ impl WebTree {
         (top, window): (f32, f32),
         measure: &mut dyn Measure,
     ) -> Vec<Place> {
+        let is_part = |script: &&Script| matches!(script, Script::PartOfColumn { .. });
+        for script in self.scripts.iter().filter(is_part) {
+            script.start(&mut self.tree);
+        }
         let mut places = self.tree.solve(self.root, width, height, measure);
+        // The other scripts must not measure what is in a part before it has its width.
+        for _ in 0..PASSES {
+            let mut has_changed = false;
+            for script in self.scripts.iter().filter(is_part) {
+                has_changed |= script.run(&mut self.tree, &places, (top, window), measure);
+            }
+            if !has_changed {
+                break;
+            }
+            places = self.tree.solve(self.root, width, height, measure);
+        }
         for pass in 0..WINDOW_PASSES {
             let mut has_changed = false;
             for script in &self.scripts {
@@ -303,6 +318,16 @@ fn set(length: &mut Length, new: Length) -> bool {
 
 impl Script {
     /// Whether it changed something.
+    /// The web starts with wide parts and makes them narrower until the column rests. From
+    /// nothing, they come to the same width at once.
+    fn start(&self, tree: &mut Tree) {
+        if let Self::PartOfColumn { item, part, .. } = self
+            && *part < 1.
+        {
+            tree.layout_mut(*item).width = ZERO;
+        }
+    }
+
     fn run(
         &self,
         tree: &mut Tree,
