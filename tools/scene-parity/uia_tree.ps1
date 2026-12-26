@@ -4,7 +4,7 @@
 #   pwsh -NoProfile -File uia_tree.ps1 -ProcessId 1234 [-Anchor NAME] [-TimeoutMs 5000]
 #
 # The first line it prints says that it has started. Then it answers each line it is sent with
-# the tree of that moment on one line, until its input ends.
+# the tree of that moment on one line, until its input or that process ends.
 #
 # It only reads. It does not move the pointer, press keys or focus a window.
 param(
@@ -15,6 +15,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# A program that is killed cannot stop this script, which holds its output files open too. The
+# end of the input is seen only between two readings, so a thread of its own waits for the program.
+$guard = [PowerShell]::Create().AddScript({
+    param($id)
+    try { [System.Diagnostics.Process]::GetProcessById($id).WaitForExit() } catch { }
+    [System.Diagnostics.Process]::GetCurrentProcess().Kill()
+}).AddArgument($ProcessId)
+[void]$guard.BeginInvoke()
+
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
@@ -68,6 +78,8 @@ function Read-Node($element, [int]$depth) {
     if ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
         $node.selected = $pattern.Current.IsSelected
     }
+    # PowerShell gives null for a member of an element that is gone, and no error.
+    if ($null -eq $element.Current.ControlType) { throw "the element is gone" }
     $node
 }
 
@@ -83,15 +95,19 @@ function Read-Tree($root) {
         $element, $depth = $stack.Pop()
         try {
             $nodes.Add((Read-Node $element $depth))
-        } catch [System.Windows.Automation.ElementNotAvailableException] {
+        } catch {
             $script:unreadable++
             continue
         }
         $children = New-Object System.Collections.Generic.List[object]
-        $child = $walker.GetFirstChild($element)
-        while ($null -ne $child) {
-            $children.Add($child)
-            $child = $walker.GetNextSibling($child)
+        try {
+            $child = $walker.GetFirstChild($element)
+            while ($null -ne $child) {
+                $children.Add($child)
+                $child = $walker.GetNextSibling($child)
+            }
+        } catch {
+            $script:unreadable++
         }
         for ($i = $children.Count - 1; $i -ge 0; $i--) { $stack.Push(@($children[$i], ($depth + 1))) }
     }

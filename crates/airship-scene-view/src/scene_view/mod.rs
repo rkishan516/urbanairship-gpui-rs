@@ -21,8 +21,8 @@ use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, BackgroundExecutor, Context, FocusHandle, Focusable,
-    IntoElement, MouseDownEvent, Render, Subscription, Task, Window, div,
+    AnyElement, AnyWindowHandle, App, BackgroundExecutor, ClickEvent, Context, FocusHandle,
+    Focusable, IntoElement, MouseDownEvent, Render, Subscription, Task, Window, div,
 };
 
 use clock::Clock;
@@ -32,8 +32,10 @@ use pager_gesture::PagerPress;
 pub(crate) use pager_gesture::{Under, note_front, note_front_button, note_link};
 pub(crate) use selection::{BEHIND, BEHIND_OPACITY, PressOn, Texts};
 
-use crate::check::can_display;
-use crate::draw::{Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage};
+use crate::check::can_display_in;
+use crate::draw::{
+    Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage, ends_clicks,
+};
 use crate::event::SceneViewEvent;
 use crate::host_style::HostStyle;
 use crate::paint_order::PaintOrder;
@@ -104,9 +106,15 @@ pub struct SceneView {
     /// The view in front where the left button just went down or came up, and
     /// what it is to a pager. In a browser it is the target of the event.
     pub(crate) front: Option<(NodeId, Under)>,
+    /// The view in front where the press began that the last release ended.
+    pressed: Option<NodeId>,
+    /// Whether a view has kept the click that the last release was from all that it is in.
+    is_click_kept: bool,
     /// The press that is under way, for each pager that it is on. The inner one
     /// comes first.
     pager_presses: Vec<PagerPress>,
+    /// Starts the holds of the press that is under way.
+    hold_due: Option<Task<()>>,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollState>,
     pub(crate) composites: HashMap<(NodeId, usize), Composite>,
@@ -147,7 +155,7 @@ pub struct SceneView {
 
 impl SceneView {
     /// If the layout cannot be drawn, the view stays empty and says so with
-    /// [`SceneViewEvent::NotDisplayable`]. Ask [`can_display`] first to know
+    /// [`SceneViewEvent::NotDisplayable`]. Ask [`can_display_in`] first to know
     /// before a display is counted.
     pub fn new(
         layout: Arc<AirshipLayout>,
@@ -160,7 +168,8 @@ impl SceneView {
             options.environment.dark_mode = scheme == Scheme::Dark;
         }
         let mut phase = Phase::Waiting;
-        if let Err(reason) = can_display(&layout, &*services) {
+        let can_display = can_display_in(&layout, &options.environment, &options.seed, &*services);
+        if let Err(reason) = can_display {
             phase = Phase::Closed;
             Self::defer(window, cx, move |_, _, cx| {
                 cx.emit(SceneViewEvent::NotDisplayable(reason));
@@ -179,7 +188,10 @@ impl SceneView {
             banner: BannerMotion::default(),
             is_press_taken: false,
             front: None,
+            pressed: None,
+            is_click_kept: false,
             pager_presses: Vec::new(),
+            hold_due: None,
             scrolls: HashMap::new(),
             composites: HashMap::new(),
             images: HashMap::new(),
@@ -335,6 +347,40 @@ impl SceneView {
         self.is_press_taken = true;
     }
 
+    /// A click on `node` or on something in it, which hears of it first. With `keeps` it is over
+    /// for all around `node`.
+    pub(crate) fn click(
+        &mut self,
+        node: NodeId,
+        event: &ClickEvent,
+        keeps: bool,
+        effect: SceneEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(event, ClickEvent::Mouse(_)) {
+            if self.is_click_kept || self.is_kept_inside(node) {
+                return;
+            }
+            self.is_click_kept = keeps;
+        }
+        self.apply(effect, window, cx);
+    }
+
+    /// Whether the press and the release were both on the same view in `node` that keeps clicks
+    /// although it does nothing with them.
+    fn is_kept_inside(&self, node: NodeId) -> bool {
+        let keepers = |front: NodeId| {
+            let inside = self.state.with_parents(front);
+            let inside = inside.take_while(move |view| view.id != node);
+            inside.filter(|view| ends_clicks(view)).map(|view| view.id)
+        };
+        let (Some(pressed), Some((released, _))) = (self.pressed, self.front) else {
+            return false;
+        };
+        keepers(pressed).any(|keeper| keepers(released).any(|it| it == keeper))
+    }
+
     /// Applies the event after the next frame.
     pub(crate) fn apply_soon(&mut self, event: SceneEvent, cx: &mut Context<Self>) {
         self.later.push(event);
@@ -472,6 +518,8 @@ impl Render for SceneView {
         }
         if self.phase == Phase::Waiting {
             self.show(window, cx);
+        } else if self.is_shown() {
+            app_focus::come_back(&self.focus, window, cx);
         }
         self.draws_progress = false;
         self.draws_stop.set(false);

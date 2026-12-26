@@ -5,10 +5,14 @@
 
 mod support;
 
+use std::sync::Arc;
+
+use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{
     AirshipLayout, BackgroundFill, ButtonContent, ButtonImage, LayoutColor, MediaFit, Rgba,
     TextInputType, ToggleStyle, View, ViewKind,
 };
+use airship_layout::scene::SceneState;
 use serde_json::{Value, json};
 use support::form::checkbox;
 use support::stage::{black, button, column, label};
@@ -460,4 +464,92 @@ fn a_label_can_get_what_it_lacks_from_an_override() {
             }
         }
     }
+}
+
+/// What the Web SDK shows of a view with each of these, measured in 2.25.2.
+#[test]
+fn a_visibility_that_lacks_something_hides_or_shows_its_view() {
+    let unset = json!({ "key": "never", "value": { "is_present": false } });
+    let set = json!({ "key": "never", "value": { "is_present": true } });
+    for (visibility, shows) in [
+        (json!({}), false),
+        (json!({ "default": false }), false),
+        (json!({ "default": true }), true),
+        (json!({ "invert_when_state_matches": set }), false),
+        (json!({ "invert_when_state_matches": unset }), true),
+        (
+            json!({ "default": null, "invert_when_state_matches": set }),
+            false,
+        ),
+        (
+            json!({ "default": null, "invert_when_state_matches": unset }),
+            true,
+        ),
+        (
+            json!({ "default": false, "invert_when_state_matches": null }),
+            false,
+        ),
+        (
+            json!({ "default": 0, "invert_when_state_matches": set }),
+            false,
+        ),
+        (
+            json!({ "default": 1, "invert_when_state_matches": set }),
+            true,
+        ),
+        (
+            json!({ "default": "yes", "invert_when_state_matches": set }),
+            true,
+        ),
+        (
+            json!({ "default": "yes", "invert_when_state_matches": unset }),
+            false,
+        ),
+        (
+            json!({ "default": "false", "invert_when_state_matches": set }),
+            true,
+        ),
+    ] {
+        let layout = read(column(vec![
+            words(),
+            with(words(), "visibility", visibility.clone()),
+        ]));
+        let ViewKind::LinearLayout(rows) = &layout.view.kind else {
+            panic!()
+        };
+        let view = rows.items[1].view.id;
+        let scene = SceneState::new(Arc::new(layout), Environment::default(), "");
+        assert_eq!(scene.is_visible(view), shows, "{visibility}");
+    }
+}
+
+/// A window of 480 by 640 points in dark mode.
+#[test]
+fn the_window_decides_which_unreadable_views_stop_the_scene() {
+    let window = Environment {
+        dark_mode: true,
+        window: Extent {
+            width: 480.0,
+            height: 640.0,
+        },
+        ..Environment::default()
+    };
+    let judged = |scope: Value, key: &str, value: Value| {
+        let is_it = json!({ "scope": scope, "key": key, "value": { "equals": value } });
+        let visibility = json!({ "default": true, "invert_when_state_matches": is_it });
+        let broken = with(
+            without(words(), "text_appearance"),
+            "visibility",
+            visibility,
+        );
+        let layout = read(column(vec![words(), broken]));
+        !layout.stopping_views_in(&window, "").is_empty()
+    };
+    let of_window = json!(["$environment", "window"]);
+    assert!(!judged(of_window.clone(), "orientation", json!("portrait")));
+    assert!(judged(of_window.clone(), "orientation", json!("landscape")));
+    assert!(!judged(of_window.clone(), "size", json!("small")));
+    assert!(judged(of_window, "size", json!("medium")));
+    assert!(!judged(json!(["$environment"]), "dark_mode", json!(true)));
+    assert!(judged(json!(["$environment"]), "dark_mode", json!(false)));
 }

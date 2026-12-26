@@ -87,7 +87,9 @@ fn one_bad_view_leaves_its_neighbours() {
 #[test]
 fn every_view_type_decodes() {
     let binding = json!({ "shapes": [] });
-    let bindings = json!({ "selected": binding, "unselected": binding });
+    let mut look = binding.clone();
+    look["text_appearance"] = json!({});
+    let bindings = json!({ "selected": binding, "unselected": look });
     let inner = || label("x", json!({}));
     let icon = json!({ "type": "icon", "icon": "checkmark", "color": {
         "default": { "hex": "#000000" } }, "scale": 1 });
@@ -533,23 +535,52 @@ fn kinds(layout: &AirshipLayout) -> Vec<String> {
     found
 }
 
+/// The Web SDK hands a text on to CSS, which takes no length without a unit.
 #[test]
-fn a_size_is_a_number_that_can_be_drawn() {
-    for bad in ["nan", "NaN%", "inf", "-infinity", "inf%", "1e400", "1e39"] {
-        let read = serde_json::from_value::<Dimension>(json!(bad));
-        assert!(read.is_err(), "{bad}: {read:?}");
+fn a_size_reads_as_in_css() {
+    let points = Dimension::Points;
+    let percent = Dimension::Percent;
+    for (size, expected) in [
+        (json!(10), points(10.0)),
+        (json!(10.5), points(10.5)),
+        (json!(0), points(0.0)),
+        (json!("0"), points(0.0)),
+        (json!("10px"), points(10.0)),
+        (json!("80%"), percent(80.0)),
+        (json!(" 50% "), percent(50.0)),
+        (json!("+50%"), percent(50.0)),
+        (json!(".5%"), percent(0.5)),
+        (json!("1e2%"), percent(100.0)),
+        (json!("150%"), percent(150.0)),
+    ] {
+        let read = serde_json::from_value::<Dimension>(size.clone()).unwrap();
+        assert_eq!(read, expected, "{size}");
+    }
+    for size in [
+        json!("auto"),
+        json!(" auto"),
+        json!("AUTO"),
+        json!("10"),
+        json!("10.5"),
+        json!("-10"),
+        json!(-10),
+        json!(-0.5),
+        json!("-10%"),
+        json!("-10px"),
+        json!("50 %"),
+        json!("50.%"),
+        json!("50%%"),
+        json!("%"),
+        json!("NaN%"),
+        json!("inf"),
+        json!("inf%"),
+        json!("odd"),
+        json!(""),
+    ] {
+        let read = serde_json::from_value::<Dimension>(size.clone());
+        assert!(matches!(read, Ok(Dimension::Auto)), "{size} is {read:?}");
     }
     assert!(serde_json::from_value::<Dimension>(json!(1e39)).is_err());
-    for (text, size) in [
-        ("80%", Dimension::Percent(80.0)),
-        (" 12.5 ", Dimension::Points(12.5)),
-        ("auto", Dimension::Auto),
-    ] {
-        assert_eq!(
-            serde_json::from_value::<Dimension>(json!(text)).unwrap(),
-            size
-        );
-    }
 }
 
 #[test]

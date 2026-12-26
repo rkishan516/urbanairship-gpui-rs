@@ -3,6 +3,8 @@ use std::ops::Range;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::line_break::without_hanging_blanks;
+
 pub(super) const SOFT_HYPHEN: char = '\u{ad}';
 
 /// The order of the characters of a text on the screen, by the Unicode Bidirectional Algorithm.
@@ -43,6 +45,12 @@ impl Order {
         Self { is_rtl, levels }
     }
 
+    /// The level of the character at a byte, also where the end of a row draws it in another place.
+    pub(super) fn level_at(&self, at: usize) -> Level {
+        let level = self.levels.as_ref().and_then(|it| it.get(at));
+        level.copied().unwrap_or(base_of(self.is_rtl))
+    }
+
     /// The pieces of a part of a line, from left to right on the screen. `styles` are the places
     /// where a style starts, in order. No piece from right to left has more than one.
     pub(super) fn pieces(&self, text: &str, range: Range<usize>, styles: &[usize]) -> Vec<Piece> {
@@ -52,7 +60,7 @@ impl Order {
             return vec![Piece { range, kind, level }];
         };
         let base = base_of(self.is_rtl);
-        let words_end = range.start + text[range.clone()].trim_end().len();
+        let words_end = range.start + without_hanging_blanks(&text[range.clone()]).len();
         let mut runs: Vec<(Range<usize>, Level)> = Vec::new();
         for (ix, character) in text[range.clone()].char_indices() {
             let at = range.start + ix;
@@ -78,6 +86,23 @@ impl Order {
         }
         pieces
     }
+}
+
+/// The place in the text of the left or the right edge of a character.
+pub(super) fn edge_of(character: &Character, is_right: bool) -> usize {
+    if is_right == character.level.is_ltr() {
+        character.range.end
+    } else {
+        character.range.start
+    }
+}
+
+/// Whether the blank at which a row wraps is in one run with a character of the row. The ends of
+/// such a run are no change of direction to a browser.
+pub(super) fn continues(row: &[Character], character: &Character, blank: &Character) -> bool {
+    let is_same_run =
+        |it: &Character| it.range.start < character.range.start || it.level >= blank.level;
+    character.level == blank.level && row.iter().all(is_same_run)
 }
 
 /// Shows the soft hyphen with which a row ends at `end`.

@@ -34,6 +34,11 @@ TEXT_MARGIN = 2
 # of the box lie within this share of its smaller side.
 BOX_KINDS = ("button", "input", "dropdown")
 BOX_EDGE = 0.15
+# The arrow of a dropdown lies this close to its right end and to its middle, and this far from the
+# border.
+ARROW_ROOM = 28
+ARROW_REACH = 8
+ARROW_EDGE = 4
 # The letters of a text may lie this many pixels off, and this share of their ink elsewhere.
 LETTERS_OFF = 2
 LETTERS_ELSEWHERE = 0.15
@@ -50,6 +55,11 @@ PICTURE_DISTANCE = 32
 # detailed picture smaller mix its pixels in different ways.
 PICTURE_MEAN = 1
 PICTURE_SHARE = 0.02
+# A round corner of a large image is too little of it to show in the whole. So the triangles in each
+# corner with sides of so many pixels are judged on their own, by the same distance.
+CORNERS = ("top left", "top right", "bottom right", "bottom left")
+CORNER_SIDES = (12, 24, 48)
+CORNER_SHARE = 0.05
 # The smallest square of something else, outside all that is judged on its own, that is a mark. The
 # edge of a shape that lies a pixel off, and its corner with another curve, are thinner.
 MARK_SIDE = 5
@@ -192,13 +202,38 @@ def drawings_of(trees, size):
             x, y, w, h = place
             made.append((node, place, (x - TEXT_MARGIN, y - TEXT_MARGIN,
                                        x + w + TEXT_MARGIN, y + h + TEXT_MARGIN)))
-    clipped = (
+    return clipped(made, size)
+
+
+def clipped(made, size):
+    """The drawings as whole pixels of the pictures, without those that have none."""
+    boxes = (
         (node, place, (max(math.ceil(box[0]), 0), max(math.ceil(box[1]), 0),
                        min(math.floor(box[2]), size[0]), min(math.floor(box[3]), size[1])))
         for node, place, box in made
     )
-    return [(node, place, box) for node, place, box in clipped
+    return [(node, place, box) for node, place, box in boxes
             if box[0] < box[2] and box[1] < box[3]]
+
+
+def arrow_left(place):
+    x, _y, w, h = place
+    return x + w - min(ARROW_ROOM, w / 2, h)
+
+
+def arrows_of(trees, size):
+    """The places of the arrows of the dropdowns with words, as `drawings_of` gives them. The
+    arrow of a dropdown without words is part of what `drawings_of` finds in it."""
+    made = []
+    for node, place in without_twins(
+            found for tree in trees for found in text_nodes(tree) if found[0]["kind"] == "dropdown"):
+        x, y, w, h = place
+        reach = min(ARROW_REACH, h / 2 - ARROW_EDGE)
+        box = within_cut(node, (arrow_left(place), y + h / 2 - reach,
+                                x + w - ARROW_EDGE, y + h / 2 + reach))
+        if box:
+            made.append(({**node, "kind": "arrow"}, place, box))
+    return clipped(made, size)
 
 
 def compare_drawings(drawings, reference, candidate, tolerance):
@@ -237,6 +272,8 @@ def placed(node):
 def faults_of_drawings(drawings, max_ink_distance):
     for node in drawings["compared"]:
         name = f"the icon of {placed(node)}"
+        if node["kind"] == "arrow":
+            name = f'the arrow of {placed({**node, "kind": "dropdown"})}'
         if node["same_shape"] is None:
             side = "reference" if node["reference"] else "candidate"
             yield f"{name} is only in the {side}"
@@ -371,9 +408,30 @@ def out_of_reach(reference, candidate, size):
     return furthest
 
 
+def corners_apart(beyond, box, without_text):
+    """The corners of an image that show something else, such as a round one that is square in the
+    other picture."""
+    left, top, right, bottom = box
+    found = []
+    for named, across, down in zip(CORNERS, (1, -1, -1, 1), (1, 1, -1, -1)):
+        x, y = left if across > 0 else right - 1, top if down > 0 else bottom - 1
+        for side in CORNER_SIDES:
+            reach = min(side, (right - left) // 2, (bottom - top) // 2) - 1
+            if reach < 1:
+                continue
+            judged = Image.new("L", beyond.size, 0)
+            ImageDraw.Draw(judged).polygon(
+                [(x, y), (x + across * reach, y), (x, y + down * reach)], fill=255)
+            histogram = beyond.histogram(ImageChops.darker(judged, without_text))
+            if sum(histogram[PICTURE_DISTANCE + 1:]) > CORNER_SHARE * sum(histogram):
+                found.append(named)
+                break
+    return found
+
+
 def compare_pictures(trees, text, reference, candidate):
-    """How much of each picture and each small control is something else. The words over it do not
-    count."""
+    """How much of each picture and each small control is something else, and which corners of an
+    image are. The words over it do not count."""
     size = text.size
     smooth = ImageFilter.BoxBlur(PICTURE_MEAN)
     beyond = out_of_reach(reference, candidate, size)
@@ -394,6 +452,8 @@ def compare_pictures(trees, text, reference, candidate):
             found.append({
                 "kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h,
                 "pixels": pixels, "differing": differing, "share": round(differing / pixels, 6),
+                "corners": corners_apart(judged, box, without_text)
+                if node["kind"] == "image" else [],
             })
     return found
 
@@ -402,6 +462,9 @@ def faults_of_pictures(pictures):
     for node in pictures:
         if node["share"] > PICTURE_SHARE:
             yield f'{name_of(node)} shows something else in {node["share"]:.1%} of its pixels'
+        elif node["corners"]:
+            several = "s" if len(node["corners"]) > 1 else ""
+            yield f'{name_of(node)} has another {" and ".join(node["corners"])} corner{several}'
 
 
 def find_marks(trees, judged, reference, candidate):
@@ -694,7 +757,7 @@ def drawings_in(trees, named):
     place = [named[side] for side in "xywh"]
     x, y, w, h = place
     if named["kind"] == "dropdown":
-        yield max(x, x + w - h), y, x + w, y + h
+        yield arrow_left(place), y, x + w, y + h
     if named["kind"] in BOX_KINDS:
         for _icon, (left, top, wide, high) in (it for tree in trees for it in shown(tree, ("icon",))):
             if holds(place, (left, top, wide, high)):
@@ -702,8 +765,34 @@ def drawings_in(trees, named):
                        left + wide + TEXT_MARGIN, top + high + TEXT_MARGIN)
 
 
+def has_to_show(trees, named, size, grounds, tolerance):
+    """Whether the words of a text have to be seen in the pictures: all of it lies in them,
+    nothing cuts it, and the words have another colour than what is under them."""
+    place = [named[side] for side in "xywh"]
+    if not all(0 <= start and start + length <= end
+               for start, length, end in zip(place, place[2:], size)):
+        return False
+    return any(
+        node["kind"] == named["kind"] and is_same_place(place, other) and "cut" not in node
+        and (node.get("text") or "").strip() and (node["kind"] != "button" or "color" in node)
+        and not any(is_unseen(node.get("color"), ground, tolerance) for ground in grounds)
+        for tree in trees for node, other in text_nodes(tree)
+    )
+
+
+def is_unseen(colour, ground, tolerance):
+    if not isinstance(colour, str):
+        return False
+    *ink, alpha = bytes.fromhex(colour[1:].ljust(8, "f"))
+    return apart(ink, ground) * alpha / 255 <= tolerance
+
+
 def faults_of_letters(texts):
     for node in texts:
+        if node["words_in"] == "neither":
+            yield f"the words of {name_of(node)} are in neither picture"
+        elif node["words_in"] in ("reference", "candidate"):
+            yield f'the words of {name_of(node)} are only in the {node["words_in"]}'
         apart_by = node["letters"]
         if apart_by and apart_by["off"] > LETTERS_OFF:
             yield f'the letters of {name_of(node)} lie {apart_by["off"]} pixels off'
@@ -736,7 +825,11 @@ def compare_ink(trees, reference, candidate, tolerance):
         if None in grounds:
             not_judged.append(named)
             continue
-        one, other = (ink_of(area, ground, tolerance, holes)
+        drawn = holes + [
+            tuple(round(side - box[at % 2]) for at, side in enumerate(sides))
+            for sides in drawings_in(trees, named)
+        ]
+        one, other = (ink_of(area, ground, tolerance, drawn)
                       for area, ground in zip(areas, grounds))
         if holes and not one and not other:
             not_judged.append(named)
@@ -746,14 +839,14 @@ def compare_ink(trees, reference, candidate, tolerance):
                 "reference": hexadecimal(grounds[0]), "candidate": hexadecimal(grounds[1]),
                 "distance": apart(*grounds),
             }
-        drawn = holes + [
-            tuple(round(side - box[at % 2]) for at, side in enumerate(sides))
-            for sides in drawings_in(trees, named)
-        ]
+        words_in = "both" if one and other else "reference" if one else "candidate" if other else None
+        if not words_in and has_to_show(trees, named, common, grounds, tolerance):
+            words_in = "neither"
         greys = [shapes.coverage(area, ground, drawn) for area, ground in zip(areas, grounds)]
         letters = shapes.letters_apart(greys, tolerance)
         texts.append({
             **named,
+            "words_in": words_in,
             "letters": letters,
             "words": letters and compare_words(areas, grounds, greys, box, tolerance, drawn),
             **compare_inks(one, other),
@@ -948,7 +1041,8 @@ def main(argv=None):
         only_trees = [tree for _name, tree in trees]
         cut_texts(only_trees)
         places = drawings_of(only_trees, size)
-        drawings = compare_drawings(places, reference, candidate, tolerance)
+        drawings = compare_drawings(places + arrows_of(only_trees, size), reference, candidate,
+                                    tolerance)
         icons = icon_areas(drawings, reference, candidate, tolerance)
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
@@ -1015,9 +1109,14 @@ def main(argv=None):
         above.extend(faults_of_letters(ink["texts"]))
     blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
              if picture.getcolors(maxcolors=1)]
+    moved = [name.split()[0] for name, tree in trees if tree.get("same_moment") is False]
     not_compared = None
     if blank:
         not_compared = f"nothing is drawn in the {' and '.join(blank)}, which has one flat colour"
+    elif moved:
+        not_compared = (
+            "the window changed between the picture and the tree of the " + " and the ".join(moved)
+        )
     elif options.max_ink_distance is not None and ink["not_judged"] and not ink["texts"]:
         not_compared = f"none of the {len(ink['not_judged'])} texts stands on a flat colour"
     verdict = (
@@ -1076,6 +1175,9 @@ def main(argv=None):
     left = len(drawings["not_judged"]) if drawings else 0
     if left:
         said += f'; {left} drawing{"s" if left > 1 else ""} not judged, no flat colour under it'
+    left = len(ink["not_judged"]) if ink else 0
+    if left:
+        said += f'; the letters of {left} text{"s" if left > 1 else ""} not judged'
     print(f"compare: {verdict}: {said}", file=sys.stderr)
     return 2 if not_compared else 1 if above else 0
 

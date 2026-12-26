@@ -82,3 +82,16 @@ test('ending everything ends servers, programs and pauses, and nothing starts af
   await pause;
   await assert.rejects(processes.run({ ...node(''), log, limitMs: 1000 }), { name: 'AbortError' });
 }));
+
+test('a server ends although the system cannot start the program that ends a tree', { skip: process.platform !== 'win32' }, inDirectory(async (processes, log) => {
+  const server = await processes.serve({ ...node(ANSWER), log });
+  const path = process.env.PATH;
+  process.env.PATH = '';
+  try {
+    server.stop();
+    await until(() => !alive(server.pid), 'the server to end');
+  } finally {
+    process.env.PATH = path;
+    if (alive(server.pid)) process.kill(server.pid);
+  }
+}));

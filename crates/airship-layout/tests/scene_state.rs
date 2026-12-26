@@ -429,6 +429,26 @@ fn a_chain_that_hardly_ever_ends_stops_after_a_hundred_rounds() {
     assert_eq!(stage.take_actions().len(), 0, "time does not wake it");
 }
 
+/// The host waits for all that follows from one tap, so that has one limit,
+/// however it is spread over triggers.
+#[test]
+fn one_tap_leads_to_a_thousand_steps_at_most() {
+    let count = |it: i32| {
+        let mut then = vec![action("counted"); 400];
+        then.push(set("step", it + 1));
+        when_state(key_equals("step", json!(it)), then.into())
+    };
+    let triggers = (0..20).map(count).collect();
+    let mut stage = with_triggers(setter("start", "step", json!(0)), triggers);
+    stage.tap("start");
+    let ran = stage.take_actions().len();
+    assert!((900..1000).contains(&ran), "{ran}");
+    stage.wait(1.0);
+    assert_eq!(stage.take_actions().len(), 0, "time does not wake it");
+    stage.tap("start");
+    assert!(!stage.take_actions().is_empty(), "the next tap counts anew");
+}
+
 #[test]
 fn a_trigger_fires_as_often_as_a_chain_comes_past_it() {
     let link = |it: i32| {
@@ -732,4 +752,28 @@ fn actions_say_whether_the_user_is_behind_them() {
         y: 0.5,
     });
     assert_eq!(causes(&mut stage), [Cause::User], "a gesture");
+}
+
+/// The Web SDK takes the scene away at that moment, measured in 2.25.2.
+#[test]
+fn a_scene_breaks_when_a_label_loses_the_text_or_the_look_it_was_given() {
+    for key in ["text", "text_appearance"] {
+        for is_lost in [false, true] {
+            let mut words = label("Words", json!({}));
+            let given =
+                json!({ "when_state_matches": key_equals("step", json!(1)), "value": words[key] });
+            words["view_overrides"] = json!({ key: [given] });
+            if is_lost {
+                words[key] = json!(null);
+            }
+            let set = |step: i64| setter(&format!("step {step}"), "step", json!(step));
+            let mut controller = with_state(column(vec![words, set(1), set(2)]));
+            controller["initial_state"] = json!({ "step": 1 });
+
+            let mut stage = Stage::new(controller);
+            assert!(!stage.scene.is_broken(), "{key}");
+            stage.tap("step 2");
+            assert_eq!(stage.scene.is_broken(), is_lost, "{key}");
+        }
+    }
 }

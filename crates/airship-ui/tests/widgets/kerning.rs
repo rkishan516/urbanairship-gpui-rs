@@ -102,6 +102,31 @@ fn pairs_of_letters_are_as_close_as_in_a_browser() {
     cx.quit();
 }
 
+/// How many characters of a text get room after them.
+#[test]
+fn letters_that_are_joined_get_no_room_between_them() {
+    let mut cx = directwrite();
+    for (text, wanted) in [
+        ("Hello", 5.),
+        ("שלום!", 5.),
+        ("سلام", 0.),
+        ("ab سلام, سلام cd", 7.),
+        ("ab (سلام) cd", 8.),
+        ("سلام 12 ab", 4.),
+    ] {
+        let mut width = |spacing| {
+            let text = Text {
+                spacing,
+                ..plain(text)
+            };
+            width(&mut cx, text)
+        };
+        let added = width(5.) - width(0.);
+        assert!((added - 5. * wanted).abs() < 0.6, "{text}: {added}");
+    }
+    cx.quit();
+}
+
 /// The rows of the prose in a box of this width.
 fn rows(cx: &mut TestAppContext, width: f32) -> Vec<&'static str> {
     let text = Text {

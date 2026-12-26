@@ -146,6 +146,19 @@ pub(super) fn enter(root: &FocusHandle, window: &Window, cx: &mut App) {
     });
 }
 
+/// The app draws the open scene with this `root`. If it did not do so for a while, the scene has
+/// given the focus back, and enters anew.
+pub(super) fn come_back(root: &FocusHandle, window: &Window, cx: &mut App) {
+    let window_id = window.window_handle().window_id();
+    let records = &mut cx.default_global::<Records>().0;
+    if let Some(record) = records.get_mut(&window_id)
+        && (record.scene(root)).is_some_and(|it| it.stage == Stage::Left)
+    {
+        record.last.take_if(|it| it == root);
+        enter(root, window, cx);
+    }
+}
+
 /// The scene with this `root` is about to take the focus from what has it.
 pub(super) fn take(root: &FocusHandle, window: &Window, cx: &mut App) {
     with_record(window, cx, |record, cx| {

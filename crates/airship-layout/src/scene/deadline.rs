@@ -53,6 +53,17 @@ impl SceneState {
         Some(since.saturating_add(seconds(banner.duration_seconds?)))
     }
 
+    /// How long the scene takes to go off the screen, if its layout says so.
+    pub(super) fn stated_exit(&self) -> Option<Duration> {
+        let transition = match &self.layout.presentation {
+            Presentation::Modal(it) => it.placements.resolve(&self.environment).transition,
+            Presentation::Banner(it) => it.placements.resolve(&self.environment).transition,
+            Presentation::Embedded(_) => return None,
+        };
+        let exit = transition?.exit?.duration_milliseconds?;
+        Some(Duration::from_millis(exit))
+    }
+
     /// Whether time passes on the current page.
     pub(super) fn is_running(&self, pager: &Pager) -> bool {
         pager.is_ready() && self.is_shown(pager.node)

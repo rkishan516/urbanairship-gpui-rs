@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
+use airship_layout::scene::SceneEvent;
 use airship_ui::round_clip;
 use gpui::{AnyElement, Context, StyleRefinement, Window, div, prelude::*, px, white};
 
 use super::label::WordsOf;
-use super::{Frame, Name, hugs};
+use super::{Frame, Name, hugs, part_id};
 use crate::scene_view::SceneView;
-use crate::style::Slot;
+use crate::style::{SQUARE, Slot};
 
 /// The room around the text of a button that is as large as its text.
 const PADDING: f32 = 12.;
@@ -126,6 +127,7 @@ impl SceneView {
             return;
         };
         if !self.state.is_visible(view.id) {
+            frame.layout = padded(frame.layout.clone());
             return;
         }
         let content = self.state.label(view.id, label);
@@ -134,8 +136,35 @@ impl SceneView {
         if content.appearance.alignment.is_none() {
             layout = layout.justify_center().text_center();
         }
-        frame.layout = padded(layout);
         frame.name = Name::Else(self.plain(view.id, &content, &text));
-        frame.children = self.draw_words(view.id, &content, &text, slot, WordsOf::Button, cx);
+        let words = self.draw_words(view.id, &content, &text, slot, WordsOf::Button, cx);
+        let has_tap = self.state.is_tappable(view.id);
+        if !has_tap && !self.has_look(view) {
+            frame.layout = padded(layout);
+            frame.children = words;
+            return;
+        }
+        // The look and the tap are those of the box of the words, inside the room around them.
+        let mut area = div().children(words);
+        area.style().refine(&layout);
+        let is_inset = hugs(slot.width) || hugs(slot.height);
+        let inside = if is_inset {
+            inside.with_corners(SQUARE)
+        } else {
+            inside
+        };
+        frame.layout = padded(frame.layout.clone());
+        let area = self.dress(area, view, inside);
+        frame.children = vec![if has_tap {
+            let node = view.id;
+            let tap = cx.listener(move |this, event, window, cx| {
+                this.click(node, event, false, SceneEvent::Tapped(node), window, cx);
+            });
+            area.id(part_id(node, "view"))
+                .on_click(tap)
+                .into_any_element()
+        } else {
+            area.into_any_element()
+        }];
     }
 }

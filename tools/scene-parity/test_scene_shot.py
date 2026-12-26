@@ -121,6 +121,26 @@ def modal_with_image(url):
     }
 
 
+def pages_that_turn(seconds):
+    """A layout with pages that differ only in their words and turn by themselves."""
+    white, black = ({"default": {"type": "hex", "hex": colour, "alpha": 1}}
+                    for colour in ("#FFFFFF", "#000000"))
+    pages = [{
+        "identifier": f"page-{index}",
+        "automated_actions": [{"identifier": f"turn-{index}", "delay": seconds,
+                               "behaviors": ["pager_next_or_first"]}],
+        "view": {"type": "label", "text": f"Harbour {index}", "text_appearance": {
+            "font_size": 16, "color": black, "alignment": "start", "font_families": ["Arial"]}},
+    } for index in range(60)]
+    placement = {"size": {"width": 300, "height": 200}, "background_color": white,
+                 "position": {"horizontal": "center", "vertical": "center"}}
+    return {
+        "version": 1, "presentation": {"type": "modal", "default_placement": placement},
+        "view": {"type": "pager_controller", "identifier": "pages",
+                 "view": {"type": "pager", "items": pages}},
+    }
+
+
 def layout(presentation, placement):
     """A layout with nothing in it."""
     return {
@@ -190,6 +210,35 @@ class SceneShot(unittest.TestCase):
         self.assertLess(steps[-1]["ms"], 20000,
                         "the scene goes on between the picture and the tree")
 
+    @unittest.skipUnless(sys.platform == "win32", "the script is for Windows")
+    def test_a_program_that_is_killed_leaves_no_script_behind(self):
+        script = (HERE / "uia_tree.ps1").read_text(encoding="utf-8")
+        *before, loop = script.rstrip().splitlines()
+        self.assertIn("ReadLine", loop)
+        hangs = self.out / "hangs.ps1"
+        hangs.write_text("\n".join([
+            *before, f"Set-Content '{self.out / 'pid'}.new' $PID",
+            f"Move-Item '{self.out / 'pid'}.new' '{self.out / 'pid'}'", "Start-Sleep -Seconds 600",
+        ]), encoding="utf-8")
+        process = start("--scene", MODAL, "--uia-helper", hangs, "--out", self.out / "run")
+        try:
+            deadline = time.monotonic() + 75
+            while not (self.out / "pid").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+        finally:
+            process.kill()
+            begun = time.monotonic()
+            # It returns when the last program that writes into the pipes has ended.
+            closes = threading.Thread(target=process.communicate, daemon=True)
+            closes.start()
+            closes.join(10)
+            is_left = closes.is_alive()
+            if is_left:
+                subprocess.run(["taskkill", "/F", "/PID", (self.out / "pid").read_text().strip()],
+                               capture_output=True)
+                closes.join(10)
+        self.assertFalse(is_left, f"still there after {time.monotonic() - begun:.0f} s")
+
     def test_a_picture_after_the_scene_has_gone_is_no_failure(self):
         flow = self.flow(
             {"op": "wait_for", "what": "scene", "required": True},
@@ -201,6 +250,26 @@ class SceneShot(unittest.TestCase):
         code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
 
         self.assertEqual(code, 0, err + json.dumps(self.result(self.out / "run")["steps"]))
+
+    def test_a_tree_of_a_later_moment_than_its_picture_says_so(self):
+        flow = self.flow(
+            {"op": "wait", "ms": 700},
+            *({"op": "shot", "name": f"page-{index}"} for index in range(4)),
+        )
+        for name, seconds, still in (("turns", 0.1, False), ("rests", 600, True)):
+            with self.subTest(name=name):
+                scene, out = self.out / f"{name}.json", self.out / name
+                scene.write_text(json.dumps(pages_that_turn(seconds)), encoding="utf-8")
+
+                code, _said, err = run("--scene", scene, "--flow", flow, "--out", out)
+
+                self.assertEqual(code, 0, err)
+                steps = [it for it in self.result(out)["steps"] if it["op"] == "shot"]
+                trees = [json.loads((out / f"tree-page-{index}.json").read_text(encoding="utf-8"))
+                         for index in range(4)]
+                self.assertEqual([it.get("same_moment") for it in trees], [still] * 4)
+                self.assertEqual(["window changed" in (it.get("note") or "") for it in steps],
+                                 [not still] * 4)
 
     def test_the_picture_waits_for_the_images_of_the_scene(self):
         red = io.BytesIO()

@@ -48,7 +48,7 @@ use context::PredicateContext;
 use field::Field;
 use form::Form;
 use opening::Opening;
-use outcome::{Origin, Work};
+use outcome::{Origin, Step, Work};
 use pager::Pager;
 use tree::{Node, Scope};
 use variables::Variables;
@@ -86,6 +86,8 @@ pub struct SceneState {
     clock: Duration,
     /// The clock before the event that is being handled.
     event_began_at: Duration,
+    /// The event is one in which the clock of a page ran an action.
+    is_page_clock: bool,
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
     life: Life,
@@ -98,6 +100,8 @@ pub struct SceneState {
     text_inference: Option<bool>,
 
     queue: VecDeque<Work>,
+    /// How much more work the event may lead to.
+    steps_left: usize,
     /// Views of pages that completed their pager. The web SDK reports them
     /// after everything else that happens right now.
     completing_views: Vec<(PageView, Origin)>,
@@ -111,6 +115,8 @@ enum Life {
     Leaving {
         resolution: Resolution,
         cause: Cause,
+        /// The end of the exit, if the layout says how long that takes.
+        until: Option<Duration>,
     },
     Over,
 }
@@ -126,8 +132,8 @@ struct Trigger {
     seen_revision: u64,
 }
 
-/// Work one event may cause before the triggers look again. A guard against
-/// outcomes that cause each other.
+/// Outcomes and reports that one event may lead to, while the host waits. A
+/// guard against outcomes that cause each other.
 const MAX_STEPS: usize = 1000;
 /// How often one event may set off triggers, while the host waits. A layout needs
 /// far fewer. A circle ends long before, see `refresh_triggers`.
@@ -158,6 +164,7 @@ impl SceneState {
             cause: Cause::Scene,
             clock: Duration::ZERO,
             event_began_at: Duration::ZERO,
+            is_page_clock: false,
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
             life: Life::Open,
@@ -167,6 +174,7 @@ impl SceneState {
             latest_form: None,
             text_inference: None,
             queue: VecDeque::new(),
+            steps_left: MAX_STEPS,
             completing_views: Vec::new(),
             effects: Vec::new(),
             layout,
@@ -189,6 +197,8 @@ impl SceneState {
     /// one closes the scene.
     pub fn apply_all(&mut self, events: impl IntoIterator<Item = SceneEvent>) -> Vec<SceneEffect> {
         let mut is_heard = false;
+        self.is_page_clock = false;
+        self.steps_left = MAX_STEPS;
         for event in events {
             let is_for_now = match &self.life {
                 Life::Open => true,
@@ -297,9 +307,11 @@ impl SceneState {
             variables.expire(now);
         }
         self.retry_async_views();
+        let waiting = self.queue.len();
         for pager in 0..self.pagers.len() {
             self.advance_pager(pager, elapsed);
         }
+        self.is_page_clock = self.queue.len() > waiting;
         if self.banner_timeout().is_some_and(|at| at <= now) {
             self.dismiss(Resolution::TimedOut, false);
         }
@@ -314,26 +326,47 @@ impl SceneState {
         let mut seen = HashSet::new();
         for _ in 0..MAX_ROUNDS {
             self.run_queue();
+            if !self.queue.is_empty() {
+                break;
+            }
             // What a tap sets and changes again at once is of no interest to
             // the triggers. What it leaves behind is, also if it closes the
             // scene.
             self.refresh_triggers(&mut seen);
             if self.queue.is_empty() {
+                self.start_pages();
+            }
+            if self.queue.is_empty() {
                 return;
             }
         }
-        self.queue.clear();
+        self.stop_short(&mut seen);
     }
 
     fn run_queue(&mut self) {
-        for _ in 0..MAX_STEPS {
+        while self.steps_left > 0 {
             let Some(work) = self.queue.pop_front() else {
                 return;
             };
+            self.steps_left -= 1;
             self.run(work);
             self.settle();
         }
-        self.queue.clear();
+    }
+
+    /// Drops the outcomes that one event led to beyond the limit. What was
+    /// waiting to be reported still is, and so is the page that the scene
+    /// stopped on. Nothing is left that time alone would wake.
+    fn stop_short(&mut self, seen: &mut HashSet<u64>) {
+        let is_outcome = |it: &Work| matches!(it.step, Step::Run(_));
+        self.queue.retain(|it| !is_outcome(it));
+        self.settle();
+        self.refresh_triggers(seen);
+        self.start_pages();
+        self.queue.retain(|it| !is_outcome(it));
+        for work in std::mem::take(&mut self.queue) {
+            self.run(work);
+        }
     }
 
     /// Brings everything that follows from something else up to date.
@@ -419,7 +452,7 @@ impl SceneState {
             has_changed |= self.refresh_page(pager);
         }
         // The pages around a form are reported before it.
-        if self.queue.is_empty() {
+        if self.queue.is_empty() && !self.has_page_to_start() {
             has_changed |= self.refresh_displayed_forms(None);
         }
         for view in 0..self.async_views.len() {
@@ -438,6 +471,9 @@ impl SceneState {
             self.life = Life::Leaving {
                 resolution,
                 cause: self.cause,
+                until: self
+                    .stated_exit()
+                    .map(|exit| self.clock.saturating_add(exit)),
             };
             self.effects.push(SceneEffect::Dismiss { cancel });
         }
@@ -446,7 +482,9 @@ impl SceneState {
     /// Reports the end of the scene. Nothing comes after it.
     fn end(&mut self) {
         let resolution = match std::mem::replace(&mut self.life, Life::Over) {
-            Life::Leaving { resolution, cause } => {
+            Life::Leaving {
+                resolution, cause, ..
+            } => {
                 self.cause = cause;
                 resolution
             }
@@ -501,11 +539,12 @@ impl SceneState {
         if !self.is_enabled(node) {
             return;
         }
+        let runs_handlers = self.runs_tap_handlers(node);
         let mut outcomes: Vec<_> = view
             .common
             .event_handlers
             .iter()
-            .filter(|it| it.event == EventKind::Tap)
+            .filter(|it| it.event == EventKind::Tap && runs_handlers)
             .flat_map(|it| it.outcomes.iter().cloned())
             .collect();
         if let ViewKind::Button(button) = &view.kind {

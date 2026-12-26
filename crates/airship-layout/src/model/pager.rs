@@ -125,9 +125,22 @@ pub struct AutomatedAction {
 
 /// The Web SDK reads neither of these keys of a button in an automated action.
 fn timed_outcomes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Outcomes, D::Error> {
+    outcomes_without(&["button_click", "state_actions"], deserializer)
+}
+
+/// Of the behavior of a gesture the Web SDK reads only `behaviors` and `actions`.
+fn gesture_outcomes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Outcomes, D::Error> {
+    let behavior = Value::deserialize(deserializer)?;
+    let unread = ["button_click", "state_actions", "outcomes"];
+    Ok(outcomes_without(&unread, behavior).unwrap_or_default())
+}
+
+fn outcomes_without<'de, D: Deserializer<'de>>(
+    unread: &[&str],
+    deserializer: D,
+) -> Result<Outcomes, D::Error> {
     let mut keys = Map::deserialize(deserializer)?;
-    keys.remove("button_click");
-    keys.remove("state_actions");
+    keys.retain(|key, _| !unread.contains(&key.as_str()));
     Outcomes::deserialize(Value::Object(keys)).map_err(D::Error::custom)
 }
 
@@ -213,24 +226,24 @@ impl<'de> Deserialize<'de> for Gesture {
                 location: TapLocation,
                 #[serde(default, deserialize_with = "lossy::optional_list")]
                 outcomes: Option<Vec<Outcome>>,
-                #[serde(default, deserialize_with = "lossy::field")]
+                #[serde(default, deserialize_with = "gesture_outcomes")]
                 behavior: Outcomes,
             },
             Swipe {
                 direction: SwipeDirection,
                 #[serde(default, deserialize_with = "lossy::optional_list")]
                 outcomes: Option<Vec<Outcome>>,
-                #[serde(default, deserialize_with = "lossy::field")]
+                #[serde(default, deserialize_with = "gesture_outcomes")]
                 behavior: Outcomes,
             },
             Hold {
                 #[serde(default, deserialize_with = "lossy::optional_list")]
                 press_outcomes: Option<Vec<Outcome>>,
-                #[serde(default, deserialize_with = "lossy::field")]
+                #[serde(default, deserialize_with = "gesture_outcomes")]
                 press_behavior: Outcomes,
                 #[serde(default, deserialize_with = "lossy::optional_list")]
                 release_outcomes: Option<Vec<Outcome>>,
-                #[serde(default, deserialize_with = "lossy::field")]
+                #[serde(default, deserialize_with = "gesture_outcomes")]
                 release_behavior: Outcomes,
             },
         }

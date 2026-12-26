@@ -69,7 +69,10 @@ pub fn empty(color: &str) -> Value {
 
 /// Two looks of a control that differ in their colour.
 pub fn bindings() -> Value {
-    let look = |color: &str| json!({ "shapes": [{ "type": "rectangle", "color": hex(color) }] });
+    let look = |color: &str| {
+        let shape = json!({ "type": "rectangle", "color": hex(color) });
+        json!({ "shapes": [shape], "text_appearance": {} })
+    };
     json!({ "selected": look("#003366"), "unselected": look("#DDDDDD") })
 }
 

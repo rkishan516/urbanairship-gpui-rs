@@ -22,6 +22,9 @@ COLOURS = ("color", "background")
 MEASURES = {"font_size": "font_size", "font_weight": None, "opacity": "opacity"}
 # What a node says, and what a field is called.
 WORDS = ("text", "name")
+# The kinds that a user fills in. A tree gives "" for one in which nothing is written, and null
+# when it cannot tell the words that are.
+FIELDS = ("dropdown", "input")
 # The look of an outline.
 RING = ("style", "width", "offset", "color")
 # Whether a control is on and whether the picture of an image is there.
@@ -35,6 +38,13 @@ SAME_PLACE = 0.5
 FILLED = {"label": 2, "image": 1}
 # The line that the Web SDK draws around a scroll area with the focus.
 SCROLL_RING = (0x00, 0x78, 0xd7, 0xff)
+# How much of the font size is blank above the letters of a row that is ROW times as high, and
+# below the letters without a tail. The files of these fonts give 0.160 or more, bold and italic
+# too, and those of others, such as Consolas, down to 0.04.
+BLANK, ROW = 0.16, 1.2
+MEASURED = ("arial", "courier new", "segoe ui", "tahoma", "times new roman", "verdana")
+WITHOUT_ACCENT = re.compile(r"[ -~]+")
+WITHOUT_TAIL = re.compile(r"[A-PR-Za-ehik-or-xz0-9 .:!?'\"*+=<>^~%&#-]+")
 
 
 class Refusal(Exception):
@@ -68,17 +78,37 @@ def colour(value):
 
 def corners(value):
     """How far each of the four corners reaches across and down. One number stands for all four
-    corners, and for both ways of one corner."""
+    corners, and for both ways of one corner. A corner that the tool could not read is None."""
     radii = value if isinstance(value, list) else [value] * 4
     reaches = [tuple(map(number, radius if isinstance(radius, list) else [radius] * 2))
                for radius in radii]
-    is_read = len(reaches) == 4 and all(len(it) == 2 and None not in it for it in reaches)
-    return reaches if is_read else None
+    reaches = [it if len(it) == 2 and None not in it else None for it in reaches]
+    return reaches if len(reaches) == 4 and any(reaches) else None
 
 
 def told_corners(reaches):
-    return [plain(across) if across == down else [plain(across), plain(down)]
-            for across, down in reaches]
+    return [it and (plain(it[0]) if it[0] == it[1] else list(map(plain, it))) for it in reaches]
+
+
+def corners_apart(reference, candidate, limit):
+    """The corners of two nodes that differ, those of the box behind a picture too, and whether a
+    tool could not read one of them."""
+    is_unread, found = False, None
+    members = ("radius", "radius_behind")
+    for one, other in ((one, other) for one in members for other in members):
+        if one not in reference or other not in candidate:
+            continue
+        ones, others = corners(reference[one]), corners(candidate[other])
+        if ones is None or others is None:
+            is_unread |= ones is not others
+            continue
+        pairs = [pair for pair in zip(ones, others) if None not in pair]
+        is_unread |= len(pairs) < 4
+        by = max((b - a for pair in pairs for a, b in zip(*pair)), key=abs, default=0)
+        if abs(by) > limit and (found is None or abs(by) > abs(found["by"])):
+            found = {"reference": told_corners(ones), "candidate": told_corners(others),
+                     "by": plain(round(by, 2))}
+    return found, is_unread
 
 
 def spelled(channels):
@@ -161,6 +191,24 @@ def reaches_of(ring):
     return ((number(ring.get("offset")) or 0) + (number(ring.get("width")) or 0),),
 
 
+def ring_corners(ring, owner, box):
+    """The corners that this outline has on its element when `box` is painted for it, or None when
+    the corners of the element are not known. A browser rounds its own ring on a square element
+    too, and follows the corners of the element with any other outline."""
+    reaches = corners(owner.get("radius")) if owner else None
+    if reaches is None:
+        return None
+    by, = reaches_of(ring)[0] if ring.get("style") != "auto" else (1,)
+    least = 3 if ring.get("style") == "auto" else 0
+    most = min(box[2:]) / 2
+
+    def follow(corner):
+        corner = max(corner, least)
+        return min(max(corner + by, 0), most) if corner else 0
+
+    return [it and list(map(follow, it)) for it in reaches]
+
+
 def rings_of(tree):
     """The outlines on show, or None when the tool that wrote the tree does not list them."""
     rings = tree.get("rings")
@@ -203,6 +251,11 @@ class Side:
                 return found
         return []
 
+    def owner_of(self, ring):
+        """The node that this tree lists for the element of its outline."""
+        path = ring.get("path")
+        return next((node for node in self.nodes if path and node.get("path") == path), None)
+
     def is_empty_box(self, at):
         node = self.nodes[at]
         return (self.kinds[at] == "container" and self.rects[at] is not None and is_on_show(node)
@@ -220,16 +273,19 @@ class Side:
             if (self.kinds[box] == "container" and colour(fill) is not None
                     and self.rects[box] is not None and is_on_show(self.nodes[box])
                     and is_near(self.rects[box], self.rects[at], FILLED[self.kinds[at]])):
-                shown[at] = {**self.nodes[at], "background": fill,
-                             "radius": self.nodes[box].get("radius")}
+                behind = self.nodes[box].get("radius")
+                shown[at] = {**self.nodes[at], "background": fill}
+                is_round_itself = self.kinds[at] == "image" and corners(self.nodes[at].get("radius"))
+                shown[at]["radius_behind" if is_round_itself else "radius"] = behind
                 free.remove(box)
                 return
 
 
 def pair_rings(reference, candidate, free_reference, free_candidate, room):
-    """The focus rings that the verdict leaves out, each with the trees that have it, and those
-    of each side that the other should have and does not. The boxes of a ring are no longer free."""
-    listed, lone = [], ([], [])
+    """The focus rings that the verdict leaves out, each with the trees that have it, those of
+    each side that the other should have and does not, and the pairs of an outline and the boxes
+    that paint it. The boxes of a ring are no longer free."""
+    listed, lone, painted = [], ([], []), []
     theirs = list(candidate.rings or [])
     for ring in reference.rings or []:
         twin = next((it for it in theirs if is_near(rect(it), rect(ring), room)
@@ -238,14 +294,28 @@ def pair_rings(reference, candidate, free_reference, free_candidate, room):
             theirs.remove(twin)
             listed.append({**ring, "in": "both"})
             continue
-        place_ring(ring, "reference", candidate, free_candidate, room, listed, lone[0])
+        boxes = place_ring(ring, "reference", candidate, free_candidate, room, listed, lone[0])
+        painted += [paired_ring(ring, reference, candidate, box) for box in boxes]
     for ring in theirs:
-        place_ring(ring, "candidate", reference, free_reference, room, listed, lone[1])
-    return listed, lone
+        boxes = place_ring(ring, "candidate", reference, free_reference, room, listed, lone[1])
+        painted += [paired_ring(ring, candidate, reference, box)[::-1] for box in boxes]
+    return listed, lone, painted
+
+
+def paired_ring(ring, side, other, box):
+    """The outline of one side as the box would have to be that the other side paints for it, and
+    that box."""
+    owner = side.owner_of(ring)
+    text = owner.get("text") if owner else None
+    outline = {"kind": "ring", "path": ring.get("path"), "text": text,
+               "radius": ring_corners(ring, owner, other.rects[box])}
+    drawn = other.nodes[box]
+    return outline, {"kind": "ring", "path": drawn.get("path"), "text": text,
+                     "radius": drawn.get("radius")}
 
 
 def place_ring(ring, side, other, free, room, listed, lone):
-    """Looks for the ring of one side among the boxes of the other."""
+    """Looks for the ring of one side among the boxes of the other. The answer is those boxes."""
     boxes = other.boxes_of_ring(ring, free, room)
     free[:] = [at for at in free if at not in boxes]
     if boxes:
@@ -254,12 +324,14 @@ def place_ring(ring, side, other, free, room, listed, lone):
         listed.append({**ring, "in": side})
     else:
         lone.append({**ring, "kind": "ring"})
+    return boxes
 
 
 def pair_up(reference, candidate, room):
     """Pairs of positions in the two sides, each with whether the pair keeps the order, the
     positions left over, the two sides' nodes with the background that a box gives them, the
-    focus rings that the verdict leaves out, and those that only one side has."""
+    focus rings that the verdict leaves out, those that only one side has, and the outlines with
+    the boxes that paint them."""
     pairs = in_order(reference, candidate)
     taken_reference = {a for a, _ in pairs}
     taken_candidate = {b for _, b in pairs}
@@ -303,7 +375,8 @@ def pair_up(reference, candidate, room):
         elif reference.is_filled(a):
             candidate.take_mark(b, free_candidate, shown_candidate)
 
-    rings, lone_rings = pair_rings(reference, candidate, free_reference, free_candidate, room)
+    rings, lone_rings, painted = pair_rings(reference, candidate, free_reference, free_candidate,
+                                            room)
 
     # A box without a text that lies elsewhere, so that the report tells how far it moved.
     far = sorted(
@@ -320,7 +393,7 @@ def pair_up(reference, candidate, room):
             free_candidate.remove(b)
 
     return (sorted(found), free_reference, free_candidate, shown_reference, shown_candidate,
-            rings, lone_rings)
+            rings, lone_rings, painted)
 
 
 def may_pair(reference, a, candidate, b):
@@ -397,18 +470,11 @@ def compare_pair(reference, candidate, tolerance):
     for member, named in MEASURES.items():
         measure(member, tolerance[named] if named else 0)
 
-    one, other = corners(reference.get("radius")), corners(candidate.get("radius"))
-    if one is None or other is None:
-        if one is not other:
-            unread.append("radius")
-    else:
-        by = max((b - a for pair in zip(one, other) for a, b in zip(*pair)), key=abs)
-        if abs(by) > tolerance["radius"]:
-            differences["radius"] = {
-                "reference": told_corners(one),
-                "candidate": told_corners(other),
-                "by": plain(round(by, 2)),
-            }
+    radius, is_unread = corners_apart(reference, candidate, tolerance["radius"])
+    if radius:
+        differences["radius"] = radius
+    elif is_unread:
+        unread.append("radius")
 
     for member in COLOURS:
         one, other = colour(reference.get(member)), colour(candidate.get(member))
@@ -445,10 +511,13 @@ def compare_pair(reference, candidate, tolerance):
         elif one != other:
             differences[member] = {"reference": one, "candidate": other}
 
+    is_field = reference.get("kind") in FIELDS and is_on_show(reference) and is_on_show(candidate)
     for member in WORDS:
         one, other = reference.get(member), candidate.get(member)
         if one is None or other is None:
-            if one is not other:
+            if member == "text" and is_field and "" in (one, other):
+                differences[member] = {"reference": one, "candidate": other}
+            elif one is not other:
                 unread.append(member)
         elif squash(one) != squash(other):
             differences[member] = {"reference": squash(one), "candidate": squash(other)}
@@ -458,6 +527,24 @@ def compare_pair(reference, candidate, tolerance):
 
 def is_on_show(node):
     return node.get("visible", True) is not False
+
+
+def is_blank_edge(node):
+    """Whether a parent leaves so little of this text that no letter is in it. The Web SDK tells
+    that a part of the row shows, and scene_shot whether a letter was painted."""
+    left, whole, text = node.get("shown"), rect(node), node.get("text")
+    left = rect(left) if isinstance(left, dict) else None
+    size = number(node.get("font_size"))
+    row = re.fullmatch(r"([0-9.]+)px", str(node.get("line_height")))
+    if (None in (left, whole, size, row) or not isinstance(text, str)
+            or first_family(node.get("font_family")) not in MEASURED):
+        return False
+    blank = BLANK * size + (float(row[1]) - ROW * size) / 2
+    top, bottom = left[1] - whole[1], whole[1] + whole[3] - left[1] - left[3]
+    return bool(
+        WITHOUT_ACCENT.fullmatch(text) and left[3] + top <= blank
+        or WITHOUT_TAIL.fullmatch(text) and left[3] + bottom <= blank
+    )
 
 
 def shows_the_scene(node):
@@ -478,7 +565,7 @@ def compare(reference_tree, candidate_tree, tolerance):
     reference = Side(reference_tree, candidate_tree)
     candidate = Side(candidate_tree, reference_tree)
     (pairs, free_reference, free_candidate, shown_reference, shown_candidate, rings,
-     lone_rings) = pair_up(reference, candidate, tolerance["position"])
+     lone_rings, painted) = pair_up(reference, candidate, tolerance["position"])
 
     differing, out_of_order, kinds_not_told, visible, not_compared = [], [], [], [], {}
     for a, b, keeps_order in pairs:
@@ -501,8 +588,22 @@ def compare(reference_tree, candidate_tree, tolerance):
                 {**named, "reference_kind": one["kind"], "candidate_kind": other["kind"]}
             )
         seen = [is_on_show(node) for node in (one, other)]
-        if seen[0] != seen[1]:
+        if seen[0] != seen[1] and not is_blank_edge(one if seen[0] else other):
             visible.append({**named, "reference": seen[0], "candidate": seen[1]})
+
+    of_rings = []
+    for one, other in painted:
+        apart, is_unread = corners_apart(one, other, tolerance["radius"])
+        if is_unread:
+            not_compared["radius"] = not_compared.get("radius", 0) + 1
+        said = {"kind": "ring", "text": squash(one["text"]) or None,
+                "reference_path": one["path"], "candidate_path": other["path"],
+                "differences": {"radius": apart}}
+        # The two lines of a ring say the same about its corners.
+        if apart and not any(it["text"] == said["text"] and it["differences"] == said["differences"]
+                             for it in of_rings):
+            of_rings.append(said)
+    differing += of_rings
 
     def lone(side, free, other_tree):
         left_out = other_tree.get("left_out")
@@ -542,6 +643,10 @@ def compare(reference_tree, candidate_tree, tolerance):
         name for name, side in (("reference", reference), ("candidate", candidate))
         if not any(map(shows_the_scene, side.nodes))
     ]
+    of_two_moments = [
+        name for name, tree in (("reference", reference_tree), ("candidate", candidate_tree))
+        if tree.get("same_moment") is False
+    ]
     return {
         "tolerance": tolerance,
         "viewport": {"reference": viewports[0], "candidate": viewports[1], "same": same_viewport},
@@ -549,8 +654,12 @@ def compare(reference_tree, candidate_tree, tolerance):
             "reference": len(reference.nodes), "candidate": len(candidate.nodes),
             "paired": len(pairs),
         },
-        "verdict": "not compared" if nothing_on_show else "same" if is_same else "different",
+        "verdict": (
+            "not compared" if nothing_on_show or of_two_moments
+            else "same" if is_same else "different"
+        ),
         "nothing_on_show": nothing_on_show,
+        "of_two_moments": of_two_moments,
         "differing": differing,
         "only_reference": only_reference,
         "only_candidate": only_candidate,
@@ -642,6 +751,13 @@ def main(argv=None):
         print(
             "treediff: not compared: no node is on show in the "
             + " and ".join(report["nothing_on_show"]),
+            file=sys.stderr,
+        )
+        return 2
+    if report["of_two_moments"]:
+        print(
+            "treediff: not compared: the window changed between the picture and the tree of the "
+            + " and the ".join(report["of_two_moments"]),
             file=sys.stderr,
         )
         return 2

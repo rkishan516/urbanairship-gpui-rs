@@ -126,6 +126,18 @@ impl Rect {
             && is_room(other.y + other.h - self.y - self.h)
     }
 
+    /// Whether it lies around `other`, with something between the two on every side.
+    fn is_around(self, other: Self) -> bool {
+        [
+            other.x - self.x,
+            other.y - self.y,
+            self.x + self.w - other.x - other.w,
+            self.y + self.h - other.y - other.h,
+        ]
+        .iter()
+        .all(|gap| *gap > 0.5)
+    }
+
     fn turned(self) -> Self {
         Self {
             x: self.y,
@@ -338,8 +350,48 @@ pub struct Glyph {
     pub color: Option<[u8; 4]>,
     /// Where it may paint.
     pub mask: Rect,
+    /// The corners of a picture. A letter has none.
+    pub radius: Corners,
     /// As in `PaintedQuad`.
     pub order: u32,
+}
+
+/// The radius that `picture` was painted with at each corner of its image, which lies at `rect`.
+/// `None` for a corner that the picture does not reach, and for one that is no rounder than what
+/// the round corner of a box around the image leaves of it.
+fn corners_of_image(rect: Rect, picture: &Glyph, boxes: &[PaintedQuad]) -> [Option<f64>; 4] {
+    let corner = |rect: Rect, at: usize| {
+        let is_right = matches!(at, 1 | 2);
+        let is_low = at >= 2;
+        (
+            rect.x + if is_right { rect.w } else { 0.0 },
+            rect.y + if is_low { rect.h } else { 0.0 },
+        )
+    };
+    let away = |one: Rect, other: Rect, at| {
+        let (one, other) = (corner(one, at), corner(other, at));
+        ((one.0 - other.0).abs(), (one.1 - other.1).abs())
+    };
+    std::array::from_fn(|at| {
+        let (across, down) = away(rect, picture.rect, at);
+        if across > 1.0 || down > 1.0 {
+            return None;
+        }
+        let radius = picture.radius[at];
+        let cut = boxes
+            .iter()
+            .filter(|it| {
+                it.rect
+                    .common(picture.rect)
+                    .is_some_and(|both| both.is_about(picture.rect))
+            })
+            .map(|it| {
+                let (across, down) = away(it.rect, picture.rect, at);
+                it.radius[at] - across.max(down)
+            })
+            .fold(0.0, f64::max);
+        (radius == 0.0 || radius > cut + 0.5).then(|| round(radius))
+    })
 }
 
 /// The colour that most of `glyphs` have, the first of equally many.
@@ -385,6 +437,53 @@ fn is_written(letter: &char) -> bool {
     !letter.is_whitespace()
 }
 
+/// Whether each letter of `line` is to the right of the one before it. Two lines taken for one
+/// have letters above each other.
+fn is_row(line: &[&Glyph]) -> bool {
+    line.windows(2)
+        .all(|pair| pair[0].rect.center().0 + 0.5 < pair[1].rect.center().0)
+}
+
+/// The baseline that more than half of the letters of a line stand on.
+fn baseline_of<'a>(line: impl Iterator<Item = (&'a Glyph, char)>, rows: &Rows) -> Option<f64> {
+    let mut counted: BTreeMap<i64, usize> = BTreeMap::new();
+    let mut all = 0;
+    for (glyph, letter) in line {
+        all += 1;
+        if let Some(below) = rows.below.get(&letter) {
+            let baseline = (glyph.rect.y + glyph.rect.h - below).round() as i64;
+            *counted.entry(baseline).or_default() += 1;
+        }
+    }
+    let (baseline, count) = counted.into_iter().max_by_key(|(_, count)| *count)?;
+    (count * 2 > all).then_some(baseline as f64)
+}
+
+/// The part of `rect` that the lines of a label take, measured from its painted letters. `rect`
+/// is the box the label fills, which may be higher. `None` when the lines cannot be told, and
+/// when the box is no higher than they are.
+fn place_of_lines(rect: Rect, text: &str, lines: &[Vec<&Glyph>], rows: &Rows) -> Option<Rect> {
+    let mut letters = text.chars().filter(is_written);
+    let written = letters.clone().count();
+    if written != lines.iter().flatten().count() || !lines.iter().all(|it| is_row(it)) {
+        return None;
+    }
+    let baselines: Vec<f64> = lines
+        .iter()
+        .map(|line| baseline_of(line.iter().copied().zip(letters.by_ref()), rows))
+        .collect::<Option<_>>()?;
+    let is_a_row_apart = |pair: &[f64]| (pair[1] - pair[0] - rows.height).abs() <= 1.0;
+    let (first, last) = (*baselines.first()?, *baselines.last()?);
+    let place = Rect {
+        y: round(first - rows.baseline),
+        h: round(last - first + rows.height),
+        ..rect
+    };
+    let is_higher = rect.h > place.h + 1.0;
+    let is_inside = place.y >= rect.y - 1.0 && place.y + place.h <= rect.y + rect.h + 1.0;
+    (is_higher && is_inside && baselines.windows(2).all(is_a_row_apart)).then_some(place)
+}
+
 /// The letters of `link`, a part of the label that `lines` hold. The rectangle of a link over
 /// several lines holds other words too, so its letters are found by their place in the text.
 /// `None` when the letters on show are not one for each of the text, as with a ligature.
@@ -401,15 +500,10 @@ fn letters_of_link<'a>(
     if let (Some(line), None) = (touched.next(), touched.next()) {
         return Some(line.iter().filter(inside).copied().collect());
     }
-    // Two lines taken for one have letters above each other.
-    let is_row = |line: &Vec<&Glyph>| {
-        line.windows(2)
-            .all(|pair| pair[0].rect.center().0 + 0.5 < pair[1].rect.center().0)
-    };
     let text: Vec<char> = text.chars().filter(is_written).collect();
     let link: Vec<char> = link.chars().filter(is_written).collect();
     let read: Vec<&Glyph> = lines.iter().flatten().copied().collect();
-    if link.is_empty() || read.len() != text.len() || !lines.iter().all(is_row) {
+    if link.is_empty() || read.len() != text.len() || !lines.iter().all(|it| is_row(it)) {
         return None;
     }
     let mut places = (0..=text.len().checked_sub(link.len())?)
@@ -430,6 +524,21 @@ pub struct TextStyle {
     pub font_family: Option<String>,
     pub font_size: Option<f64>,
     pub font_weight: Option<u32>,
+    pub is_italic: bool,
+    /// How high the file asks a row to be. `None` when a row is as high as the font wants it.
+    pub line_height: Option<f64>,
+    /// `None` when it is not known which font the text is written in.
+    pub rows: Option<Rows>,
+}
+
+/// What a text without a line height of its own is written with.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Rows {
+    pub height: f64,
+    /// How far below the top of a row the baseline is.
+    pub baseline: f64,
+    /// How far each letter reaches below the baseline.
+    pub below: BTreeMap<char, f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -442,6 +551,9 @@ pub struct Tree {
     pub written_as: BTreeMap<&'static str, Kind>,
     /// Kinds that the window can show without a node here.
     pub left_out: [&'static str; 3],
+    /// Whether the window looked the same before and after the nodes were read. If not, they may
+    /// be of a later moment than the picture.
+    pub same_moment: bool,
     pub nodes: Vec<Node>,
 }
 
@@ -477,7 +589,7 @@ pub struct Node {
     pub font_family: Option<String>,
     pub font_size: Option<f64>,
     pub font_weight: Option<u32>,
-    pub radius: Option<Corners>,
+    pub radius: Option<[Option<f64>; 4]>,
     pub opacity: Option<f64>,
     pub visible: bool,
     /// The part of a text that shows, when a parent cuts it.
@@ -776,6 +888,7 @@ impl Tree {
         glyphs: &[Glyph],
         styles: &[TextStyle],
         stage: [u8; 3],
+        same_moment: bool,
     ) -> Result<Self, String> {
         let located = locate(dump, viewport)?;
         let whole = Rect {
@@ -884,6 +997,14 @@ impl Tree {
             is_thumb[index] = are_scrollbar(quads[index - 1].rect, quads[index].rect);
         }
 
+        // The line of a focus ring may lie one pixel around its button. The border of a field does
+        // too, because the node of a field is what the border holds.
+        let is_box_of = |quad: &PaintedQuad, kind: Kind, rect: Rect| {
+            let is_line = quad.background.is_none() && quad.bordered;
+            let is_ring = kind == Kind::Button && is_line && quad.rect.is_around(rect);
+            quad.rect.is_about(rect) && !is_ring
+        };
+
         // The place in the order of painting, then the node.
         let mut placed: Vec<(usize, Node)> = Vec::new();
         let mut place = 0;
@@ -902,7 +1023,7 @@ impl Tree {
                 .filter(|_| !is_picture)
                 .and_then(|rect| {
                     (0..quads.len())
-                        .find(|&index| !taken[index] && quads[index].rect.is_about(rect))
+                        .find(|&index| !taken[index] && is_box_of(&quads[index], node.kind, rect))
                 })
                 .or_else(|| box_around(node, &taken));
             if let Some(quad) = quad {
@@ -914,10 +1035,6 @@ impl Tree {
                 Kind::Container
             } else {
                 node.kind
-            };
-            let rect = match quad {
-                Some(quad) if own_kind == Kind::Dropdown => Some(quad.rect),
-                _ => node.rect,
             };
             let kind = match (own_kind, quad) {
                 (Kind::Container, None) => continue,
@@ -933,18 +1050,31 @@ impl Tree {
                 style_taken[style] = true;
             }
             let style = style.map(|index| &styles[index]);
-            let name = node.is_name_known.then_some(&node.text);
-            let is_field = matches!(kind, Kind::Dropdown | Kind::Input);
-            let text = match kind {
-                Kind::Container | Kind::Shade => None,
-                _ if is_field => node.value.clone(),
-                _ => name.cloned(),
+            let lines_in = |rect: Rect| {
+                let rows = style?.rows.as_ref()?;
+                let lines = lines_of(glyphs.iter().filter(|it| rect.holds(it.rect)).collect());
+                place_of_lines(rect, &node.text, &lines, rows)
             };
+            let rect = match quad {
+                Some(quad) if kind == Kind::Dropdown => Some(quad.rect),
+                None if kind == Kind::Label => node.rect.map(|rect| lines_in(rect).unwrap_or(rect)),
+                _ => node.rect,
+            };
+            let name = node.is_name_known.then_some(&node.text);
             let is_in_viewport = node.rect.is_some_and(|rect| rect.overlaps(whole));
             let letters = || {
                 glyphs
                     .iter()
                     .filter(|glyph| node.rect.is_some_and(|rect| rect.holds(glyph.rect)))
+            };
+            let is_field = matches!(kind, Kind::Dropdown | Kind::Input);
+            let text = match kind {
+                Kind::Container | Kind::Shade => None,
+                _ if is_field && is_in_viewport && letters().next().is_none() => {
+                    Some(String::new())
+                }
+                _ if is_field => node.value.clone(),
+                _ => name.cloned(),
             };
             let must_have_letters = match kind {
                 Kind::Label => !node.text.is_empty(),
@@ -964,8 +1094,7 @@ impl Tree {
             };
             // Letters of what lies behind the cut part may be in the rectangle too. Theirs is the
             // wider mask, because a parent that cuts lies in what holds both.
-            let shown = node
-                .rect
+            let shown = rect
                 .filter(|_| matches!(kind, Kind::Label | Kind::Button))
                 .zip(
                     letters()
@@ -989,7 +1118,15 @@ impl Tree {
                     font_family: None,
                     font_size: None,
                     font_weight: None,
-                    radius: quad.map(|quad| quad.radius.map(round)),
+                    radius: match quad {
+                        Some(quad) => Some(quad.radius.map(|it| Some(round(it)))),
+                        None => node.rect.filter(|_| is_picture).and_then(|rect| {
+                            letters()
+                                .filter(|glyph| glyph.color.is_none())
+                                .max_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+                                .map(|picture| corners_of_image(rect, picture, quads))
+                        }),
+                    },
                     opacity: None,
                     visible: is_in_viewport && (!is_unwritten || quad.is_some()),
                     checked: node
@@ -1028,7 +1165,7 @@ impl Tree {
                     font_family: None,
                     font_size: None,
                     font_weight: None,
-                    radius: (!is_track).then(|| quad.radius.map(round)),
+                    radius: (!is_track).then(|| quad.radius.map(|it| Some(round(it)))),
                     opacity: None,
                     visible: quad.rect.overlaps(whole),
                     checked: None,
@@ -1046,14 +1183,18 @@ impl Tree {
                 nodes: "the accessibility tree of the window, read through UI Automation: kind, \
                         text and rectangle as measured. The label of a button is left out, and so \
                         is a node that only holds others and paints nothing. A dropdown is as \
-                        large as the box painted around it. The text of a dropdown or a text \
-                        input is what is in it, and its name stands apart. A scroll bar is one node, without \
-                        its colours. Path q<n> is the \
-                        n-th painted rectangle, which has no node in that tree",
+                        large as the box painted around it. A label that fills a higher box is \
+                        where its painted lines are, when the font of the scene file tells that. \
+                        The text of a dropdown or a text input is what is in it, \
+                        empty when no letter was painted there and null when letters were painted \
+                        that nothing names. Its name stands apart. A scroll bar is one node, \
+                        without its colours. Path q<n> is the n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
                                         node, as measured; null when it painted none there. \
                                         A rectangle at the place of an image is a node of \
-                                        its own. \
+                                        its own, and its radii are those its picture was \
+                                        painted with. One is null where the picture does not \
+                                        reach the corner or a box around it cuts the corner. \
                                         The four radii are those of the top left, top right, \
                                         bottom right and bottom left corner",
                 color: "the colour that most letters inside the rectangle were painted in, as \
@@ -1081,6 +1222,7 @@ impl Tree {
             },
             written_as: BTreeMap::from([("icon", Kind::Image)]),
             left_out: ["pager", "icon", "indicator"],
+            same_moment,
             nodes: placed.into_iter().map(|(_, node)| node).collect(),
         })
     }
@@ -1182,6 +1324,7 @@ mod tests {
             },
             color: Some(color),
             mask: quad([0., 0., 480., 640.], [0; 4], 0.).rect,
+            radius: [0.; 4],
             order: 0,
         }
     }
@@ -1196,7 +1339,7 @@ mod tests {
         glyphs: &[Glyph],
         styles: &[TextStyle],
     ) -> Value {
-        let tree = Tree::build(VIEWPORT, dump, quads, glyphs, styles, STAGE).unwrap();
+        let tree = Tree::build(VIEWPORT, dump, quads, glyphs, styles, STAGE, true).unwrap();
         serde_json::to_value(tree).unwrap()
     }
 
@@ -1376,6 +1519,7 @@ mod tests {
                 font_family: Some("Arial".into()),
                 font_size: Some(24.),
                 font_weight: Some(700),
+                ..TextStyle::default()
             },
             TextStyle {
                 text: "Dial Modem".into(),
@@ -1534,6 +1678,169 @@ mod tests {
         assert_eq!(by_path(&tree, "1")["color"], "#000000ff");
     }
 
+    /// Letters of 9 pixels on a baseline, of which only the p goes below it.
+    fn on_baselines(lines: &[(&str, f64)]) -> Vec<Glyph> {
+        let mut glyphs = Vec::new();
+        for (line, baseline) in lines {
+            for (column, letter) in line.chars().enumerate().filter(|(_, it)| *it != ' ') {
+                let mut glyph = glyph([70. + 10. * column as f64, baseline - 9.], BLACK);
+                glyph.rect.h = if letter == 'p' { 12. } else { 9. };
+                glyphs.push(glyph);
+            }
+        }
+        glyphs
+    }
+
+    fn in_rows(text: &str) -> TextStyle {
+        TextStyle {
+            text: text.into(),
+            rows: Some(Rows {
+                height: 19.2,
+                baseline: 15.,
+                below: [('n', 0.), ('o', 0.2), ('p', 3.2)].into(),
+            }),
+            ..TextStyle::default()
+        }
+    }
+
+    /// One node in a window whose corner is that of the screen.
+    fn alone(control: &str, name: &str, rect: [f64; 4]) -> UiaDump {
+        UiaDump {
+            ready: true,
+            unreadable: 0,
+            nodes: vec![
+                node(0, "Window", "", WHOLE),
+                node(1, "Group", ANCHOR, WHOLE),
+                node(1, control, name, rect),
+            ],
+        }
+    }
+
+    fn across_and_down(tree: &Value, path: &str) -> [f64; 4] {
+        ["x", "y", "w", "h"].map(|member| by_path(tree, path)[member].as_f64().unwrap())
+    }
+
+    #[test]
+    fn a_label_in_a_higher_box_is_where_its_lines_are() {
+        const BOX: [f64; 4] = [60., 169., 300., 60.];
+        for (text, lines, y, h) in [
+            ("no pon", vec![("no pon", 205.)], 190., 19.2),
+            ("no pon", vec![("no pon", 210.)], 195., 19.2),
+            (
+                "no pon on",
+                vec![("no pon", 195.), ("on", 214.)],
+                180.,
+                38.2,
+            ),
+        ] {
+            let glyphs = on_baselines(&lines);
+            let tree = build_with(&alone("Text", text, BOX), &[], &glyphs, &[in_rows(text)]);
+
+            let found = across_and_down(&tree, "1");
+            assert_eq!([found[0], found[2]], [60., 300.]);
+            assert!((found[1] - y).abs() < 0.01, "{lines:?}: {found:?}");
+            assert!((found[3] - h).abs() < 0.01, "{lines:?}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_label_keeps_its_box_when_its_lines_cannot_be_told() {
+        const BOX: [f64; 4] = [60., 169., 300., 60.];
+        let text = "no pon";
+        let one_line = on_baselines(&[(text, 205.)]);
+        let unknown_font = TextStyle {
+            rows: None,
+            ..in_rows(text)
+        };
+        let mut uneven = one_line.clone();
+        for (index, glyph) in uneven.iter_mut().enumerate() {
+            glyph.rect.y += index as f64;
+        }
+        for (what, glyphs, style) in [
+            ("the font is not known", &one_line, unknown_font),
+            (
+                "a letter is missing",
+                &one_line[1..].to_vec(),
+                in_rows(text),
+            ),
+            ("no letter is painted", &Vec::new(), in_rows(text)),
+            ("the letters stand on no line", &uneven, in_rows(text)),
+            (
+                "the lines are further apart than the rows of the font",
+                &on_baselines(&[("no", 190.), ("pon", 220.)]),
+                in_rows(text),
+            ),
+        ] {
+            let tree = build_with(&alone("Text", text, BOX), &[], glyphs, &[style]);
+            assert_eq!(across_and_down(&tree, "1"), BOX, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_label_as_high_as_its_lines_or_with_a_box_of_its_own_keeps_its_place() {
+        let text = "no pon";
+        let glyphs = on_baselines(&[(text, 205.)]);
+
+        // One pixel too high is a difference to tell, not a box around the lines.
+        const LOW: [f64; 4] = [60., 189., 300., 19.];
+        let tree = build_with(&alone("Text", text, LOW), &[], &glyphs, &[in_rows(text)]);
+        assert_eq!(across_and_down(&tree, "1"), LOW);
+
+        const BOX: [f64; 4] = [60., 169., 300., 60.];
+        let filled = quad(BOX, BLUE, 0.);
+        let dump = alone("Text", text, BOX);
+        let tree = build_with(&dump, &[filled], &glyphs, &[in_rows(text)]);
+        assert_eq!(across_and_down(&tree, "1"), BOX);
+    }
+
+    #[test]
+    fn a_ring_around_a_button_is_not_its_box() {
+        const BUTTON: [f64; 4] = [100., 200., 48., 48.];
+        let ring = |[x, y, w, h]: [f64; 4], beyond: f64| PaintedQuad {
+            background: None,
+            bordered: true,
+            ..quad(
+                [x - beyond, y - beyond, w + 2. * beyond, h + 2. * beyond],
+                [0; 4],
+                4.,
+            )
+        };
+        let dump = alone("Button", "Close", BUTTON);
+        let lines = [ring(BUTTON, 2.), ring(BUTTON, 1.)];
+
+        let tree = build(&dump, &lines, &[]);
+        assert_eq!(by_path(&tree, "1")["radius"], Value::Null);
+        assert_eq!(by_path(&tree, "q0")["kind"], "container");
+        assert_eq!(by_path(&tree, "q1")["kind"], "container");
+
+        // A button with a border has it at its edge, and a fill makes a box of any place.
+        let own = ring(BUTTON, 0.);
+        let filled = PaintedQuad {
+            background: Some(BLUE),
+            ..ring(BUTTON, 1.)
+        };
+        for its_box in [own, filled] {
+            let quads = [lines.to_vec(), vec![its_box]].concat();
+            let tree = build(&dump, &quads, &[]);
+            assert_eq!(by_path(&tree, "1")["radius"], json!([4., 4., 4., 4.]));
+            assert_eq!(by_path(&tree, "q1")["kind"], "container");
+        }
+    }
+
+    #[test]
+    fn a_border_around_a_field_is_its_box() {
+        // The node of a field lies inside of the border.
+        const FIELD: [f64; 4] = [45., 196., 390., 138.];
+        let border = PaintedQuad {
+            background: None,
+            bordered: true,
+            ..quad([44., 195., 392., 140.], [0; 4], 8.)
+        };
+        let tree = build(&alone("Edit", "Your words", FIELD), &[border], &[]);
+        assert_eq!(by_path(&tree, "1")["radius"], json!([8., 8., 8., 8.]));
+        assert_eq!(tree["nodes"].as_array().unwrap().len(), 1);
+    }
+
     #[test]
     fn a_text_without_a_painted_letter_does_not_pass_for_one_on_show() {
         let button = quad([63., 467., 354., 42.], [0, 128, 0, 255], 0.);
@@ -1640,6 +1947,7 @@ mod tests {
             rect: boxed([0; 4], 0).rect,
             color: None,
             mask: boxed([0; 4], 0).rect,
+            radius: [0.; 4],
             order: 2,
         };
         let quads = [boxed([255; 4], 2), boxed([0, 0, 0, 0x66], 3)];
@@ -1660,6 +1968,52 @@ mod tests {
                 json!(["2", "label", null]),
                 json!(["q1", "container", "#00000066"]),
             ]
+        );
+    }
+
+    #[test]
+    fn an_image_has_the_corners_its_picture_was_painted_with() {
+        let dump = dump_of([node(1, "Image", "A boat", [2504., 920., 400., 300.])]);
+        let radius_of = |rect: [f64; 4], radius: Corners, around: &[PaintedQuad]| {
+            let picture = Glyph {
+                rect: quad(rect, [0; 4], 0.).rect,
+                color: None,
+                radius,
+                ..glyph([0., 0.], [0; 4])
+            };
+            let small = Glyph {
+                color: None,
+                ..glyph([60., 125.], [0; 4])
+            };
+            let tree = build_with(&dump, around, &[small, picture], &[]);
+            by_path(&tree, "1")["radius"].clone()
+        };
+        const AT: [f64; 4] = [40., 100., 400., 300.];
+        let one_round = [12., 0., 0., 4.5];
+
+        assert_eq!(radius_of(AT, one_round, &[]), json!(one_round));
+        assert_eq!(radius_of(AT, [0.; 4], &[]), json!([0., 0., 0., 0.]));
+        assert_eq!(
+            radius_of([40., 150., 400., 250.], one_round, &[]),
+            json!([null, null, 0., 4.5]),
+            "the picture does not reach the upper corners"
+        );
+
+        let card = |radius| [quad([40., 100., 400., 500.], [255; 4], radius)];
+        assert_eq!(
+            radius_of(AT, [12., 12., 0., 0.], &card(12.)),
+            json!([null, null, 0., 0.]),
+            "the card cuts the picture"
+        );
+        assert_eq!(
+            radius_of(AT, [24., 0., 0., 0.], &card(12.)),
+            json!([24., 0., 0., 0.])
+        );
+        let framed = [quad([39., 99., 402., 302.], [255; 4], 16.)];
+        assert_eq!(
+            radius_of(AT, [15.; 4], &framed),
+            json!([null, null, null, null]),
+            "the card cuts the picture inside its line"
         );
     }
 
@@ -1747,8 +2101,8 @@ mod tests {
             nodes(&tree),
             [
                 json!(["container", null, 30.0, 190.0, 420.0, 200.0]),
-                json!(["dropdown", null, 39.0, 202.0, 402.0, 48.0]),
-                json!(["dropdown", null, 40.0, 306.0, 400.0, 28.0]),
+                json!(["dropdown", "", 39.0, 202.0, 402.0, 48.0]),
+                json!(["dropdown", "", 40.0, 306.0, 400.0, 28.0]),
             ]
         );
         let dropdown = by_path(&tree, "1");
@@ -1767,7 +2121,7 @@ mod tests {
             placeholder: Some("Any pier".into()),
             ..node
         };
-        let tree = build(
+        let tree = build_with(
             &dump_of([
                 holding("ComboBox", Some("North pier")),
                 holding("ComboBox", None),
@@ -1783,6 +2137,7 @@ mod tests {
                 waiting(holding("Edit", Some("South pier"))),
             ]),
             &[],
+            &[glyph([48., 220.], [0, 0, 0, 255])],
             &[],
         );
 
@@ -1814,6 +2169,46 @@ mod tests {
     }
 
     #[test]
+    fn a_dropdown_and_a_field_without_a_painted_letter_say_that_nothing_is_written() {
+        let holding = |control: &str, value: Option<&str>, y: f64| {
+            let mut node = node(1, control, "Harbour", [2504., 820. + y, 400., 28.]);
+            node.value = value.map(Into::into);
+            node
+        };
+        let texts = |glyphs: &[Glyph]| {
+            let tree = build_with(
+                &dump_of([
+                    holding("ComboBox", Some("North pier"), 212.),
+                    holding("ComboBox", None, 212.),
+                    holding("Edit", Some("South pier"), 212.),
+                    holding("Edit", Some("South pier"), 700.),
+                ]),
+                &[quad([39., 202., 402., 48.], [255; 4], 0.)],
+                glyphs,
+                &[],
+            );
+            nodes(&tree)
+                .iter()
+                .map(|node| node[1].clone())
+                .collect::<Vec<_>>()
+        };
+
+        let [north, south] = [json!("North pier"), json!("South pier")];
+        let black = [0, 0, 0, 255];
+        for elsewhere in [&[][..], &[glyph([48., 260.], black)]] {
+            assert_eq!(
+                texts(elsewhere),
+                [json!(""), json!(""), json!(""), south.clone()],
+                "below the viewport nothing is painted"
+            );
+        }
+        assert_eq!(
+            texts(&[glyph([48., 220.], black)]),
+            [north, json!(null), south.clone(), south]
+        );
+    }
+
+    #[test]
     fn a_dropdown_in_which_nothing_is_chosen_says_the_placeholder_of_the_scene_file() {
         let texts = |placeholders: &[&str]| {
             let empty = |name| node(1, "ComboBox", name, [2504., 1032., 400., 28.]);
@@ -1830,7 +2225,7 @@ mod tests {
                     .map(|it| it.to_string())
                     .collect::<Vec<_>>(),
             );
-            let tree = build(&dump, &[], &[]);
+            let tree = build_with(&dump, &[], &[glyph([48., 220.], [0, 0, 0, 255])], &[]);
             nodes(&tree)
                 .iter()
                 .map(|node| node[1].clone())
@@ -2089,12 +2484,12 @@ mod tests {
     fn without_the_anchor_there_is_no_tree() {
         let mut dump = modal();
         dump.nodes.remove(1);
-        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE).unwrap_err();
+        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE, true).unwrap_err();
         assert!(error.contains(ANCHOR), "{error}");
 
         let mut dump = modal();
         dump.ready = false;
-        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE).unwrap_err();
+        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE, true).unwrap_err();
         assert!(error.contains("not ready"), "{error}");
     }
 

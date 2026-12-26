@@ -285,6 +285,13 @@ impl SceneView {
         }
     }
 
+    /// Whether `view` has a border, background or shadow.
+    fn has_look(&self, view: &View) -> bool {
+        self.fill(view).is_some()
+            || self.line(view).is_some()
+            || self.state.shadow(view.id).is_some()
+    }
+
     /// Gives `element` the size, border, background and shadow of `view`.
     fn dress<E: Styled>(&self, element: E, view: &View, slot: Slot) -> E {
         self.with_look(slot.apply(element), view, self.corners(view, slot))
@@ -410,6 +417,8 @@ impl SceneView {
     /// A button that taps `view`. A press on it does not drag the banner behind it.
     fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
+        let is_control = is_control(view);
+        let keeps = is_control || ends_clicks(view) || matches!(view.kind, ViewKind::Score(_));
         let button = Button::new(part_id(node, "view"));
         note_front_button(button, node, Under::of(view), cx)
             .role(if role == Role::Group {
@@ -423,13 +432,13 @@ impl SceneView {
                 Button::stop_when_disabled,
             )
             .focus_ring(self.ring_of(view))
-            .on_press(cx.listener(if is_control(view) {
+            .on_press(cx.listener(if is_control {
                 Self::take_press
             } else {
                 Self::take_tap
             }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.apply(SceneEvent::Tapped(node), window, cx);
+            .on_click(cx.listener(move |this, event, window, cx| {
+                this.click(node, event, keeps, SceneEvent::Tapped(node), window, cx);
             }))
     }
 
@@ -552,6 +561,11 @@ pub(crate) fn is_control(view: &View) -> bool {
             | ViewKind::Toggle(_)
             | ViewKind::ToggleLayout(_)
     )
+}
+
+/// Whether a click on the view is none on what it is in, also if nothing comes of it.
+pub(crate) fn ends_clicks(view: &View) -> bool {
+    matches!(view.kind, ViewKind::TextInput(_))
 }
 
 /// Whether the keyboard can be on the view or on something in it. A link in a label says so itself.

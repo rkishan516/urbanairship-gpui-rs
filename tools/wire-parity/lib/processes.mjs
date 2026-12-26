@@ -5,6 +5,7 @@ import { closeSync, openSync, readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const SERVER_START_MS = 30000;
+const TREE_END_MS = 10000;
 
 export class Processes {
   #running = new Map();
@@ -88,7 +89,9 @@ export class Processes {
 function endTree(child) {
   if (child.pid === undefined) return;
   if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    const { status } = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: TREE_END_MS });
+    // A system short of memory cannot start another program. Without this the caller waits for ever.
+    if (status !== 0) child.kill();
     return;
   }
   try {

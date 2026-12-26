@@ -7,7 +7,7 @@
 //!
 //! ```ignore
 //! airship_scene_view::init(cx);
-//! can_display(&layout, &*services)?;
+//! can_display_in(&layout, &options.environment, &options.seed, &*services)?;
 //! let scene = cx.new(|cx| SceneView::new(layout, options, services, window, cx));
 //! cx.subscribe(&scene, |this, _, event: &SceneViewEvent, cx| { /* report, run, drop */ });
 //! div().child(content).child(scene)
@@ -28,7 +28,7 @@ mod services;
 mod style;
 
 pub use airship_ui::{HostPatch, HostShade};
-pub use check::{NotDisplayable, Obstacle, can_display};
+pub use check::{NotDisplayable, Obstacle, can_display, can_display_in};
 pub use event::SceneViewEvent;
 pub use host_style::HostStyle;
 pub use paint_order::HostPlace;
