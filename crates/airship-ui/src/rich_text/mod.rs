@@ -8,9 +8,9 @@ mod placement;
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Context, Div, ElementId, Entity, Hsla, InteractiveElement, IntoElement,
-    KeyboardButton, MouseButton, ParentElement, Pixels, Point, RenderOnce, Role, SharedString,
-    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, KeyboardButton, MouseButton, ParentElement, Pixels, Point, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window,
     accesskit::{Live, Rect},
     div, hsla,
     prelude::FluentBuilder,
@@ -32,7 +32,7 @@ pub(crate) use line_break::{break_points, without_hanging_blanks};
 /// How a [`TextSpan`] differs from the text style around the element.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpanStyle {
-    pub bold: bool,
+    pub weight: Option<FontWeight>,
     pub italic: bool,
     pub underline: bool,
     pub strikethrough: bool,

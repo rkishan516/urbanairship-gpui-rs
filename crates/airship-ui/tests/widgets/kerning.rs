@@ -2,8 +2,9 @@
 
 use airship_ui::{DrawnText, InputColors, RichText, SpanStyle, TextInput, TextSpan};
 use gpui::{
-    AppContext, Context, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
-    StyleRefinement, Styled, TestAppContext, TestDispatcher, Window, div, point, px, relative,
+    AppContext, Context, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Render, StyleRefinement, Styled, TestAppContext, TestDispatcher, Window, div, point, px,
+    relative,
 };
 
 const PAIRS: &str = "Ta Te VA To Ty AVATAR";
@@ -23,7 +24,7 @@ struct Text {
 impl Render for Text {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let style = SpanStyle {
-            bold: self.bold,
+            weight: self.bold.then_some(FontWeight::BOLD),
             ..Default::default()
         };
         let text = RichText::new("text", [TextSpan::new(self.text, style)])
@@ -292,7 +293,7 @@ fn the_stops_of_a_tab_are_those_of_its_block() {
     };
     let other_font = SpanStyle {
         font_family: Some("Arial".into()),
-        bold: true,
+        weight: Some(FontWeight::BOLD),
         ..Default::default()
     };
     for (block, style, wanted) in [

@@ -10,8 +10,8 @@ use airship_ui::{
 };
 use futures::FutureExt;
 use gpui::{
-    App, Bounds, Context, Div, Entity, Hsla, IntoElement, Render, StyleRefinement, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, size, text, white,
+    App, Bounds, Context, Div, Entity, FontWeight, Hsla, IntoElement, Render, StyleRefinement,
+    Window, WindowBounds, WindowOptions, div, prelude::*, px, size, text, white,
 };
 
 const PHOTO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120">
@@ -297,7 +297,7 @@ impl Gallery {
         link.style.color = Some(theme.accent);
         let spans = [
             span("Large ", |style| style.size = Some(px(24.))),
-            span("bold", |style| style.bold = true),
+            span("bold", |style| style.weight = Some(FontWeight::BOLD)),
             span(", ", |_| {}),
             span("italic", |style| style.italic = true),
             span(", ", |_| {}),

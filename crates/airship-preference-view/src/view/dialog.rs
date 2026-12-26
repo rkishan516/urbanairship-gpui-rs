@@ -4,9 +4,9 @@ use airship_layout::markdown;
 use airship_remote::preference_center::{Prompt, PromptButton};
 use airship_ui::{Button, Modal, RichText, SpanStyle, TextSpan};
 use gpui::{
-    AnyElement, Context, Div, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, Window, accesskit::Live, div,
-    prelude::FluentBuilder, px, text,
+    AnyElement, Context, Div, FocusHandle, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window, accesskit::Live,
+    div, prelude::FluentBuilder, px, text,
 };
 
 use super::{
@@ -215,7 +215,7 @@ impl PreferenceCenterView {
             TextSpan::new(
                 run.text,
                 SpanStyle {
-                    bold: run.style.bold,
+                    weight: run.style.bold.then_some(FontWeight::BOLD),
                     italic: run.style.italic,
                     strikethrough: run.style.strikethrough,
                     underline: link.is_some(),

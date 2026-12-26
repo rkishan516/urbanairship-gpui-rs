@@ -165,9 +165,10 @@ impl SceneView {
             .iter()
             .map(|run| self.span(run, content))
             .collect::<Vec<_>>();
-        let font = installed(&content.appearance.font_families, cx);
-        if font.is_some_and(|font| font.is_bold()) {
-            spans.iter_mut().for_each(|span| span.style.bold = false);
+        if let Some(font) = installed(&content.appearance.font_families, cx) {
+            for span in &mut spans {
+                span.style.weight = span.style.weight.filter(|weight| font.follows(*weight));
+            }
         }
         let has_link = spans.iter().any(|span| span.style.link.is_some());
         let mut words = RichText::new(part_id(node, "text"), spans)
@@ -284,7 +285,7 @@ impl SceneView {
     fn span(&self, run: &Run, content: &LabelContent<'_>) -> TextSpan {
         let markdown = &content.markdown.appearance;
         let mut span = SpanStyle {
-            bold: run.style.bold,
+            weight: run.style.bold.then(|| bolder(weight(content.appearance))),
             italic: run.style.italic,
             strikethrough: run.style.strikethrough,
             ..Default::default()
@@ -319,7 +320,12 @@ impl SceneView {
                 }
             }
             let has = |style| anchor.is_some_and(|it| it.styles.contains(&style));
-            span.bold |= has(TextStyle::Bold);
+            if has(TextStyle::Bold) {
+                span.weight = Some(match run.style.is_bold_in_link {
+                    true => bolder(FontWeight::BOLD),
+                    false => FontWeight::BOLD,
+                });
+            }
             span.italic |= has(TextStyle::Italic);
             span.underline = has(TextStyle::Underlined);
         }
@@ -493,6 +499,15 @@ fn weight(appearance: &TextAppearance) -> FontWeight {
     }
 }
 
+/// The weight of bold words in text of `weight`, as `bolder` in CSS.
+fn bolder(weight: FontWeight) -> FontWeight {
+    match weight.0 {
+        ..350. => FontWeight::NORMAL,
+        350. ..550. => FontWeight::BOLD,
+        _ => FontWeight::BLACK,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -518,6 +533,22 @@ mod tests {
         assert_eq!(weight_of(json!({ "font_weight": 2000 })), FontWeight(900.));
         assert_eq!(weight_of(json!({ "styles": ["bold"] })), FontWeight::BOLD);
         assert_eq!(weight_of(json!({})), FontWeight::NORMAL);
+    }
+
+    #[test]
+    fn bold_words_are_bolder_than_the_text_around_them() {
+        for (around, bold) in [
+            (100., 400.),
+            (349., 400.),
+            (350., 700.),
+            (400., 700.),
+            (549., 700.),
+            (550., 900.),
+            (700., 900.),
+            (900., 900.),
+        ] {
+            assert_eq!(bolder(FontWeight(around)), FontWeight(bold), "{around}");
+        }
     }
 
     fn label(markdown: Value) -> Label {

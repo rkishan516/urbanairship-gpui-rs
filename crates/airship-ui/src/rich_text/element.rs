@@ -7,10 +7,10 @@ use std::{
 
 use gpui::{
     AlignSelf, App, AvailableSpace, Bounds, ContentMask, CursorStyle, DispatchPhase, Display,
-    Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, LayoutId, Length, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, Position, ShapedLine, SharedString, Size, StrikethroughStyle,
-    Style, TextAlign, TextStyle, UnderlineStyle, Window, fill, point, px, relative, size,
+    Element, ElementId, Entity, FlexDirection, FontStyle, GlobalElementId, Hitbox, HitboxBehavior,
+    Hsla, InspectorElementId, LayoutId, Length, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Point, Position, ShapedLine, SharedString, Size, StrikethroughStyle, Style, TextAlign,
+    TextStyle, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
 use super::{
@@ -212,8 +212,8 @@ fn run(
     window: &Window,
 ) -> Run {
     let mut style = base.clone();
-    if span.bold {
-        style.font_weight = FontWeight::BOLD;
+    if let Some(weight) = span.weight {
+        style.font_weight = weight;
     }
     if span.italic {
         style.font_style = FontStyle::Italic;
@@ -807,7 +807,9 @@ fn paint_selected(
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Context, Empty, IntoElement, ParentElement, Render, Styled, TestAppContext, div};
+    use gpui::{
+        Context, Empty, FontWeight, IntoElement, ParentElement, Render, Styled, TestAppContext, div,
+    };
 
     use super::*;
     use crate::RichText;
@@ -829,7 +831,7 @@ mod tests {
     impl Render for Words {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let style = SpanStyle {
-                bold: self.bold,
+                weight: self.bold.then_some(FontWeight::BOLD),
                 ..Default::default()
             };
             let text = RichText::new("text", [TextSpan::new(self.text, style)])

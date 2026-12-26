@@ -158,10 +158,12 @@ fn links_carry_the_style_inside_and_around_them() {
             it.italic = italic;
         })
     };
+    let mut bold_inside = run("bold", true, false);
+    bold_inside.style.is_bold_in_link = true;
     assert_eq!(
         parse("[**bold** _it_ in link](https://www.airship.com)"),
         [
-            run("bold", true, false),
+            bold_inside,
             run(" ", false, false),
             run("it", false, true),
             run(" in link", false, false),
@@ -399,4 +401,21 @@ fn a_tab_at_the_start_of_a_line_is_four_spaces() {
     assert_eq!(parse("\t**x**"), [text("    "), bold("x")]);
     assert_eq!(parse("**a\n\tx**"), [bold("a\n    x")]);
     assert_eq!(plain("\tx"), [text("\tx")]);
+}
+
+#[test]
+fn text_knows_whether_it_is_bold_inside_of_its_link() {
+    let marks = |source| {
+        let runs = parse(source).into_iter();
+        let marks = runs.map(|run| (run.style.bold, run.style.is_bold_in_link));
+        marks.collect::<Vec<_>>()
+    };
+    assert_eq!(marks("[**a**](https://a.example)"), [(true, true)]);
+    assert_eq!(marks("**[a](https://a.example)**"), [(true, false)]);
+    assert_eq!(
+        marks("[a **b**](https://a.example)"),
+        [(false, false), (true, true)]
+    );
+    assert_eq!(marks("**https://a.example**"), [(true, false)]);
+    assert_eq!(marks("**a**"), [(true, false)]);
 }

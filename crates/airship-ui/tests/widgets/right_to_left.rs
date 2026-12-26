@@ -2,8 +2,8 @@
 
 use airship_ui::{DrawnText, RichText, SpanStyle, TextSpan};
 use gpui::{
-    Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window, div, point,
-    prelude::FluentBuilder, px, red, relative,
+    Context, FontWeight, IntoElement, ParentElement, Render, Styled, TestAppContext, Window, div,
+    point, prelude::FluentBuilder, px, red, relative,
 };
 
 use crate::kerning::directwrite;
@@ -67,7 +67,7 @@ pub fn plain() -> SpanStyle {
 
 fn bold() -> SpanStyle {
     SpanStyle {
-        bold: true,
+        weight: Some(FontWeight::BOLD),
         ..plain()
     }
 }

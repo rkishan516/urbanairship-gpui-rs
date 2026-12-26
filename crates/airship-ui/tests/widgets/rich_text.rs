@@ -1,7 +1,8 @@
 use airship_ui::{DrawnText, FocusRing, FocusScope, RichText, SpanStyle, TextSpan};
 use gpui::{
-    Div, Entity, InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement,
-    SharedString, Styled, TestAppContext, VisualTestContext, div, point, px, relative, rgb, size,
+    Div, Entity, FontWeight, InteractiveElement, IntoElement, Modifiers, MouseButton,
+    ParentElement, SharedString, Styled, TestAppContext, VisualTestContext, div, point, px,
+    relative, rgb, size,
 };
 
 use crate::{Stage, press, press_with, stage};
@@ -65,7 +66,7 @@ fn span(text: &str) -> TextSpan {
 
 fn link(text: &str, target: &str, bold: bool) -> TextSpan {
     let style = SpanStyle {
-        bold,
+        weight: bold.then_some(FontWeight::BOLD),
         link: Some(target.to_owned().into()),
         ..Default::default()
     };
@@ -334,7 +335,7 @@ fn close_rows_of_a_link_have_no_rings_of_their_own(cx: &mut TestAppContext) {
 
 fn marked(text: &str, bold: bool) -> TextSpan {
     let style = SpanStyle {
-        bold,
+        weight: bold.then_some(FontWeight::BOLD),
         highlight: Some(rgb(0xffd60a).into()),
         highlight_radius: px(4.),
         ..Default::default()

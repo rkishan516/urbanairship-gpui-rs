@@ -37,9 +37,9 @@ impl NamedFont {
     /// bold text a browser thickens the letters of a light or regular font. GPUI does not do that in
     /// a family with bold letters, so that text gets these, which are wider.
     pub fn on(self, style: StyleRefinement) -> StyleRefinement {
-        let asks_for_bold = style.text.font_weight >= Some(BOLD);
+        let asked = style.text.font_weight.unwrap_or_default();
         let weight = self.weight.map(FontWeight);
-        let weight = weight.filter(|_| self.is_bold() || !asks_for_bold);
+        let weight = weight.filter(|_| !self.follows(asked));
         let style = style.font_family(self.family);
         match weight {
             Some(weight) => style.font_weight(weight),
@@ -47,9 +47,11 @@ impl NamedFont {
         }
     }
 
-    /// Whether the name asks for letters that bold text leaves as they are.
-    pub fn is_bold(&self) -> bool {
-        self.weight.is_some_and(|weight| FontWeight(weight) >= BOLD)
+    /// Whether text of this weight gets it, and not the one that is part of the name.
+    pub fn follows(&self, weight: FontWeight) -> bool {
+        let is_light = |own: f32| FontWeight(own) < BOLD;
+        self.weight
+            .is_none_or(|own| is_light(own) && weight >= BOLD)
     }
 }
 

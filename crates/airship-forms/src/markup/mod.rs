@@ -10,7 +10,7 @@ mod entities;
 
 use airship_ui::{RichText, SpanStyle, TextSpan};
 use gpui::{
-    App, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    App, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     SharedString, Styled, TextAlign, Window, div, prelude::FluentBuilder, px, rgb,
 };
 
@@ -533,7 +533,9 @@ impl<'a> Reader<'a> {
         let mut style = SpanStyle::default();
         for frame in &self.stack {
             let look = &frame.look;
-            style.bold = look.bold.unwrap_or(style.bold);
+            if let Some(is_bold) = look.bold {
+                style.weight = is_bold.then_some(FontWeight::BOLD);
+            }
             style.italic = look.italic.unwrap_or(style.italic);
             style.underline |= look.underline;
             style.strikethrough |= look.strikethrough;
@@ -1181,7 +1183,7 @@ mod tests {
         let style = &span.style;
         let mut flags: Vec<String> = Vec::new();
         let marks = [
-            (style.bold, "b"),
+            (style.weight.is_some(), "b"),
             (style.italic, "i"),
             (style.underline, "u"),
             (style.strikethrough, "s"),

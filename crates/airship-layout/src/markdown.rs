@@ -22,6 +22,8 @@ pub struct RunStyle {
     pub highlight: bool,
     /// Where a tap goes. Draw the run with the label's anchor appearance.
     pub link: Option<String>,
+    /// Whether the text is bold because of markers inside of its link, and not only around it.
+    pub is_bold_in_link: bool,
     /// A name for the layout's palette. An unknown name keeps the label's own
     /// colour. Never set on a link.
     pub color: Option<String>,
@@ -40,6 +42,7 @@ impl Default for RunStyle {
             strikethrough: false,
             highlight: false,
             link: None,
+            is_bold_in_link: false,
             color: None,
             baseline_shift: 0.,
             size: 1.,
@@ -396,6 +399,7 @@ impl<'a> Parser<'a> {
                 self.take_group(opener, |style| {
                     if style.link.is_none() {
                         style.link.clone_from(&url);
+                        style.is_bold_in_link = style.bold && url.is_some();
                     }
                 });
                 self.at += 1 + length;
