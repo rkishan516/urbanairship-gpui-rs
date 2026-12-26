@@ -269,6 +269,7 @@ test('a label is listed with every word in it, its links as buttons and its mark
       ['1/0', 'button', 'Only a link', '#000000ff', null],
     ],
   );
+  assert.deepEqual(nodes.map((node) => node.marked), [undefined, 'marked', undefined, undefined, undefined]);
 });
 
 test('a link in a label is as high as its lines, and other boxes are as high as the browser says', () => {
@@ -300,11 +301,11 @@ test('a mark over two lines is a box on each of them', () => {
   });
   const { nodes } = treeOf([el('span', [0, 9, 300, 40], { inline: ['Our ', mark, ' and more'] })]);
   assert.deepEqual(
-    nodes.map((node) => [node.path, node.kind, node.x, node.y, node.w, node.h, node.background]),
+    nodes.map((node) => [node.path, node.kind, node.x, node.y, node.w, node.h, node.background, node.marked]),
     [
-      ['0', 'label', 0, 9, 300, 40, null],
-      ['0/0', 'container', 200, 10, 100, 17, '#ffff00ff'],
-      ['0/0:1', 'container', 0, 30, 60, 17, '#ffff00ff'],
+      ['0', 'label', 0, 9, 300, 40, null, undefined],
+      ['0/0', 'container', 200, 10, 100, 17, '#ffff00ff', 'marked words'],
+      ['0/0:1', 'container', 0, 30, 60, 17, '#ffff00ff', 'marked words'],
     ],
   );
 });

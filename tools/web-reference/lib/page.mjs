@@ -653,6 +653,7 @@ export function pageLibrary() {
         node.line_height = font.lineHeight;
       }
       const isMark = kind === 'container' && context.inLabel && FORMATS.has(el.tagName);
+      if (isMark) node.marked = squash(el.textContent);
       const lines = isMark ? [...el.getClientRects()].filter((line) => line.width > 0) : [];
       if (lines.length > 1) {
         const [dx, dy] = [rect.x - Math.min(...lines.map((line) => line.x)), rect.y - Math.min(...lines.map((line) => line.y))];

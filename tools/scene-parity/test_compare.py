@@ -494,6 +494,26 @@ class Pictures(unittest.TestCase):
         self.assertEqual((code, report["verdict"]), (2, "not compared"))
         self.assertIn('nothing tells the letters of label "Read the text" at 24,20', err)
 
+    def test_words_beside_a_mark_that_no_picture_shows_are_named(self):
+        both = [("container", 24, 20, 30, 14, True), ("container", 58, 20, 38, 14, True)]
+        for name, marks, told, code in (
+            ("words of the tree", both[:1], ["Read"], 2),
+            ("words of the tree, all marked", both, ["Read", "the text"], 0),
+            ("a mark without its words", both[:1], [None], 2),
+            ("marks without their words over all", both, [None, None], 0),
+        ):
+            nodes = tree(("label", 24, 20, 72, 14, True), *marks)
+            nodes["nodes"][0]["text"] = "Read the text"
+            for at, words in enumerate(told, 1):
+                nodes["nodes"][at].update(path=f"0/{at}", background="#ffff00ff", marked=words)
+            shown = self.save("tree.json", nodes)
+            shot = picture(*((x, y, w, h, self.YELLOW) for _kind, x, y, w, h, _shown in marks))
+            with self.subTest(name=name):
+                found, report, err = self.compare(
+                    shot, shot, "--reference-tree", shown, "--max-ink-distance", "32")
+                self.assertEqual(found, code, err)
+                self.assertEqual(len(report["ink"]["not_judged"]), 1 if code else 0)
+
     def test_a_text_that_only_one_picture_has_is_above_the_limit_of_the_ink(self):
         for kind in ("label", "button", "input", "dropdown"):
             with self.subTest(kind=kind):

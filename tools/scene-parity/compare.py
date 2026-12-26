@@ -940,15 +940,46 @@ def word_in(word, node):
 
 
 def has_words_beside_its_parts(trees, named):
-    """Whether a label has words that no link of it has. Those of a mark are not in the tree."""
+    """Whether a label has words that no link and no mark of it has."""
     label = [named[side] for side in "xywh"]
-    _links, marks = parts_of_label(trees, label)
+    links, marks = parts_of_label(trees, label)
     words = named["text"] or ""
+    are_marks_told = False
     for tree in trees:
-        for node, place in shown(tree, ("button",)):
-            if is_part(place, label) and node.get("text"):
-                words = words.replace(node["text"], "")
-    return not marks and any(letter.isalnum() for letter in words)
+        # A mark over several lines is a node for each, all with the words of the whole mark.
+        told = {}
+        for node, place in shown(tree, ("button", "container")):
+            if is_part(place, label):
+                if node["kind"] == "button" and node.get("text"):
+                    words = words.replace(node["text"], "", 1)
+                elif node.get("marked"):
+                    told[str(node.get("path")).split(":")[0]] = node["marked"]
+        if not are_marks_told:
+            for marked in told.values():
+                words = words.replace(marked, "", 1)
+            are_marks_told = bool(told)
+    if not any(letter.isalnum() for letter in words):
+        return False
+    return are_marks_told or not marks or has_room_beside(trees, label, links + marks)
+
+
+def has_room_beside(trees, label, parts):
+    """Whether the lines of a label reach beyond its parts. One program may give the whole box of
+    the label and the other its lines, so the smallest rectangle counts. Several lines always do,
+    because the last one is shorter."""
+    left, top, wide, high = min(
+        [label] + [place for tree in trees for _node, place in shown(tree, ("label",))
+                   if is_same_place(place, label)],
+        key=lambda place: place[2] * place[3])
+    line = min(h for _x, _y, _w, h in parts)
+    if high >= 2 * line:
+        return True
+    reached = left
+    for x, _y, w, _h in sorted(parts):
+        if x - reached > line / 2:
+            return True
+        reached = max(reached, x + w)
+    return left + wide - reached > line / 2
 
 
 def compare_on_picture(trees, named, pictures, box, holes):
