@@ -87,20 +87,9 @@ impl SceneState {
             _ => field = self.add_input(view, parent, scope),
         }
 
-        let triggers = 0..view.common.state_triggers.len();
-        let first_trigger = self.triggers.len();
         let precedes_pager = scope
             .pager
             .is_some_and(|it| self.pagers[it].pages.is_empty());
-        self.triggers.extend(triggers.clone().map(|index| Trigger {
-            node: view.id,
-            index,
-            precedes_pager,
-            controllers_before: 0,
-            has_fired: false,
-            seen_revision: 0,
-        }));
-
         let context = self.context_index(scope.for_predicates());
         self.nodes.insert(
             view.id,
@@ -123,9 +112,15 @@ impl SceneState {
         if matches!(view.kind, ViewKind::StateController(_)) {
             self.state_controllers.push(view.id);
         }
-        for trigger in &mut self.triggers[first_trigger..][triggers] {
-            trigger.controllers_before = self.state_controllers.len();
-        }
+        let triggers = 0..view.common.state_triggers.len();
+        self.triggers.extend(triggers.map(|index| Trigger {
+            node: view.id,
+            index,
+            precedes_pager,
+            controllers_before: self.state_controllers.len(),
+            has_fired: false,
+            seen_revision: 0,
+        }));
     }
 
     /// The view and everything around it, from the inside out.

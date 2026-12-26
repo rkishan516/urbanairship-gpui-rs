@@ -449,3 +449,130 @@ fn content_that_loads_late_joins_the_state() {
         assert_eq!(stage.state("outside")["k"], json!(sees));
     }
 }
+
+/// `view` with a trigger that sets `key` to `value` once `when` matches.
+fn once(mut view: Value, when: Value, key: &str, value: Value) -> Value {
+    view["state_triggers"] = json!([{
+        "identifier": key, "trigger_when_state_matches": when, "on_trigger": setting(key, value),
+    }]);
+    view
+}
+
+fn absent(key: &str) -> Value {
+    json!({ "key": key, "value": { "is_present": false } })
+}
+
+#[test]
+fn a_trigger_takes_nothing_from_a_controller_on_a_page() {
+    let watch = || once(blank(), absent("other"), "q", json!(1));
+    let first = || holding(k("A"), vec![]);
+    let hidden = || shown_when(column(vec![watch()]), key_equals("s", json!(1)));
+    for (name, views, q) in [
+        (
+            "after it on its page",
+            vec![pager("t", vec![column(vec![first(), watch()]), blank()])],
+            json!(1),
+        ),
+        (
+            "on the next page",
+            vec![pager("t", vec![first(), watch()])],
+            json!(1),
+        ),
+        (
+            "on a far page",
+            vec![pager("t", vec![first(), blank(), blank(), watch()])],
+            Value::Null,
+        ),
+        (
+            "in something hidden",
+            vec![pager("t", vec![first(), blank()]), hidden()],
+            Value::Null,
+        ),
+    ] {
+        let (stage, seen) = opened(views);
+        assert_eq!(seen, json!("A"), "{name}");
+        assert_eq!(stage.state("outside")["q"], q, "{name}");
+    }
+}
+
+#[test]
+fn a_trigger_waits_until_its_view_is_built() {
+    let watch = || once(blank(), absent("other"), "q", json!(1));
+    let pages = vec![blank(), blank(), blank(), watch()];
+    let (mut stage, _) = opened(vec![holding(k("A"), vec![pager("t", pages)])]);
+    stage.tap("t next");
+    assert_eq!(stage.state("outside")["q"], Value::Null);
+    stage.tap("t next");
+    assert_eq!(stage.state("outside")["q"], json!(1));
+
+    let parent = shown_when(column(vec![watch()]), key_equals("s", json!(1)));
+    let (mut stage, _) = opened(vec![
+        parent,
+        setter("show", "s", json!(1)),
+        setter("hide", "s", json!(0)),
+        setter("change", "q", json!(2)),
+    ]);
+    for (tap, q) in [
+        ("change", json!(2)),
+        ("show", json!(1)),
+        ("change", json!(2)),
+        ("hide", json!(2)),
+        // It is a new one now.
+        ("show", json!(1)),
+    ] {
+        stage.tap(tap);
+        assert_eq!(stage.state("outside")["q"], q, "{tap}");
+    }
+}
+
+/// The last one that sets the key wins.
+#[test]
+fn of_triggers_that_fire_together_the_one_inside_comes_first() {
+    let nested = |when: &dyn Fn() -> Value| {
+        let inner = once(blank(), when(), "q", json!("in"));
+        once(column(vec![inner]), when(), "q", json!("around"))
+    };
+    let on_a = || key_equals("k", json!("A"));
+    let (stage, _) = opened(vec![holding(k("A"), vec![nested(&on_a)])]);
+    assert_eq!(stage.state("outside")["q"], json!("around"));
+
+    let on_x = || key_equals("k", json!("X"));
+    let (mut stage, _) = opened(vec![nested(&on_x), setter("set", "k", json!("X"))]);
+    stage.tap("set");
+    assert_eq!(stage.state("outside")["q"], json!("around"));
+}
+
+#[test]
+fn a_trigger_on_a_page_looks_after_those_around_the_pager() {
+    let views = |when: &dyn Fn() -> Value| {
+        let on_page = once(blank(), when(), "q", json!("page"));
+        let around = once(blank(), when(), "q", json!("around"));
+        column(vec![pager("t", vec![on_page, blank()]), around])
+    };
+    let none = || absent("k");
+    let (stage, _) = opened(vec![views(&none)]);
+    assert_eq!(stage.state("outside")["q"], json!("page"));
+
+    let later = shown_when(views(&none), key_equals("s", json!(1)));
+    let (mut stage, _) = opened(vec![later, setter("show", "s", json!(1))]);
+    stage.tap("show");
+    assert_eq!(stage.state("outside")["q"], json!("page"));
+
+    // The values of a controller come to all of them at once.
+    let on_a = || key_equals("k", json!("A"));
+    let (stage, _) = opened(vec![holding(k("A"), vec![views(&on_a)])]);
+    assert_eq!(stage.state("outside")["q"], json!("around"));
+}
+
+#[test]
+fn setting_the_environment_begins_the_state_and_changes_nothing() {
+    let far = vec![blank(), blank(), blank(), holding(k("A"), vec![])];
+    let set = setter("set", "$environment", json!("mine"));
+    let (mut stage, _) = opened(vec![pager("t", far), set]);
+    let environment = stage.state("outside")["$environment"].clone();
+    for tap in ["set", "t next", "t next"] {
+        stage.tap(tap);
+    }
+    assert_eq!(stage.state("outside")["k"], Value::Null);
+    assert_eq!(stage.state("outside")["$environment"], environment);
+}

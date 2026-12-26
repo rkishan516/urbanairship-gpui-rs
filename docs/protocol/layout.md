@@ -38,6 +38,10 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   | `style` of a `checkbox`, `radio_input` or `toggle`; `items` of a `grid_layout`, and `columns` in its `config`; the `view` of its `header` or `footer` | once it builds what the view is in, even if the view is hidden |
   | the `view` of a layout or controller that has one; `items` of a `pager` or a stack; `text` or `text_appearance` of a `label`; `label` of a `label_button`; `text_appearance` of a `text_input` or `dropdown_input`; the `styles` in any of these looks, if they are null; `options` of a `dropdown_input`; `position` of an item of a `container`; `reporting_value` of a `radio_input`, a `radio_input_toggle_layout` or a `score_toggle_layout`; `type` or `toggle_colors` in the `style` of a `toggle`; `style` of a `score`; `source` or `style` of a `story_indicator`; `request` or `placeholder` of an `async_view_controller`; `shape` of a shape in a stack; `bindings` of a `pager_indicator` in a pager controller | once it builds the view |
 
+  Five pictures without a `url` differ here. A `url` of `""`, one that is missing in the `backgrounds` of a stack or
+  a pager, and one in an `image_url` item of a stack leave their place empty, where web shows nothing of the
+  scene. One as the `label` of a `label_button` stops the message, where web shows the button.
+
   The first row also holds for a wrong kind: `items` that is no list, an item or a `view` that is no object,
   an item of a stack that is null, and a `url` of an `image_button` that is no text. Web builds only what is
   switched on, and only the page that shows and the next. So a part of the last row does no harm while the
@@ -289,13 +293,17 @@ two messages share nothing. Measured in the Web SDK 2.25.2:
 - A controller inside another one comes first, then the order in the message counts. Those on the pages of a pager
   come after all that is around the pager.
 - A controller that is hidden, on a page that is not built yet or in content that has not loaded comes later. It
-  gives the state its values only if nothing has begun it by then. A `set` begins it too, also to null, but a
-  `clear` does not.
+  gives the state its values only if nothing has begun it by then. A `set` begins it too, also to null or of
+  `$environment`, which it cannot change, but a `clear` does not.
 - A controller that goes and comes back changes nothing. `clear` removes every value for the whole message, and
   no initial value returns. What forms and pagers hold stays.
 - The triggers that are built along with that first controller look at the state while it is still empty, and then
   again with its values. So a trigger that waits for a key to be absent fires at once. If it is inside the
   controller or before it, what it sets begins the state, and the `initial_state` is lost.
+- A trigger works only while its view is built: its own `visibility` does not count, but it waits while something
+  around it is hidden or its page is not built yet. When it is built again it can fire again.
+- Of triggers that fire together, one inside another comes first and then the order in the message counts. Where
+  they are built together, those on the pages of a pager come after all that is around the pager.
 
 ```json
 { "invert_when_state_matches": { "key": "answer", "value": { "equals": "yes" } }, "default": false }
