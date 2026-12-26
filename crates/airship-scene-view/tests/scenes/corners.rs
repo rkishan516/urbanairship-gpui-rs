@@ -423,11 +423,12 @@ fn picture_button() -> Value {
 #[gpui::test]
 fn a_button_a_toggle_and_a_stack_leave_what_they_hold_square(cx: &mut TestAppContext) {
     let toggle = json!({ "type": "toggle", "identifier": "go", "style": red_check() });
-    let check = merged(
-        json!({ "type": "checkbox", "reporting_value": "a", "style": red_check() }),
-        very_round(),
-    );
-    let check = json!({ "type": "checkbox_controller", "identifier": "all", "view": check });
+    let check = |look: Value| {
+        let input = json!({ "type": "checkbox", "reporting_value": "a", "style": red_check() });
+        let view = merged(input, look);
+        json!({ "type": "checkbox_controller", "identifier": "all", "view": view })
+    };
+    let straight = json!({ "border": { "stroke_width": 10, "stroke_color": hex(BLUE) } });
     let radio = merged(
         json!({ "type": "radio_input", "reporting_value": "a", "style": red_check() }),
         very_round(),
@@ -441,8 +442,9 @@ fn a_button_a_toggle_and_a_stack_leave_what_they_hold_square(cx: &mut TestAppCon
             true,
         ),
         ("a toggle", merged(toggle, very_round()), true),
-        ("a check box", check, true),
-        ("a radio button", radio, true),
+        ("a check box", check(very_round()), false),
+        ("a check box with a straight border", check(straight), true),
+        ("a radio button", radio, false),
         (
             "a container",
             merged(boxed(empty(RED)), very_round()),
@@ -499,7 +501,6 @@ fn a_press_counts_in_the_round_button_and_in_the_box_of_its_content(cx: &mut Tes
     }
 }
 
-/// Its square mark covers the round border all the same.
 #[gpui::test]
 fn a_press_on_a_check_box_or_radio_button_counts_in_its_round_shape(cx: &mut TestAppContext) {
     for kind in ["checkbox", "radio_input"] {

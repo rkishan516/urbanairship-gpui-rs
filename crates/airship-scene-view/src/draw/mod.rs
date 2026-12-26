@@ -256,11 +256,25 @@ impl SceneView {
         }
     }
 
+    /// Whether round corners of `view` cut what it holds. The Web SDK leaves the content of the
+    /// others square, over the round border.
+    fn cuts_content(&self, view: &View) -> bool {
+        match &view.kind {
+            ViewKind::Button(it) => matches!(it.content, ButtonContent::Label { .. }),
+            ViewKind::Toggle(_) | ViewKind::StackImageView(_) => false,
+            ViewKind::Checkbox(_) | ViewKind::RadioInput(_) => {
+                let border = self.state.border(view.id);
+                border.is_some_and(|it| it.corners() != SQUARE)
+            }
+            _ => true,
+        }
+    }
+
     /// The corners that the content of `view` has to keep clear of.
     fn inner_corners(&self, view: &View, slot: Slot) -> CornerRadius {
         let border = self.line(view);
         let width = border.and_then(|it| it.stroke_width).unwrap_or(0.);
-        let corners = match cuts_content(view) {
+        let corners = match self.cuts_content(view) {
             true => self.corners(view, slot),
             false if width > 0. => SQUARE,
             false => slot.corners,
@@ -270,7 +284,7 @@ impl SceneView {
 
     /// The corners of what `view` holds, if its own do not cut that.
     fn uncut_corners(&self, view: &View, slot: Slot) -> Option<Corners<Pixels>> {
-        if cuts_content(view) {
+        if self.cuts_content(view) {
             return None;
         }
         let inside = self.inside(view, slot);
@@ -583,19 +597,6 @@ impl SceneView {
 
 fn empty(slot: Slot) -> AnyElement {
     slot.apply(div()).into_any_element()
-}
-
-/// Whether round corners of `view` cut what it holds. The Web SDK leaves the content of these
-/// square, over the round border.
-fn cuts_content(view: &View) -> bool {
-    match &view.kind {
-        ViewKind::Button(it) => matches!(it.content, ButtonContent::Label { .. }),
-        ViewKind::Toggle(_)
-        | ViewKind::Checkbox(_)
-        | ViewKind::RadioInput(_)
-        | ViewKind::StackImageView(_) => false,
-        _ => true,
-    }
 }
 
 fn button_content(view: &View) -> Option<&ButtonContent> {
