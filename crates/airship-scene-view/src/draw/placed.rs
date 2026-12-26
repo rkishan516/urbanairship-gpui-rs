@@ -102,6 +102,9 @@ struct Plan {
     /// The room around what GPUI measures that the layout adds.
     paddings: HashMap<usize, Sides>,
     measured: RefCell<HashMap<NodeId, Rc<Measured>>>,
+    /// What GPUI said about the leaves in this frame.
+    wishes: RefCell<HashMap<usize, Wish>>,
+    heights: RefCell<HashMap<(usize, u32), f32>>,
     in_one_row: RefCell<HashSet<NodeId>>,
     places: RefCell<Vec<Place>>,
     /// Where the boxes are in the window.
@@ -122,6 +125,8 @@ impl Plan {
             leaves: std::mem::take(&mut web.leaves),
             web: RefCell::new(web),
             measured: RefCell::default(),
+            wishes: RefCell::default(),
+            heights: RefCell::default(),
             in_one_row: RefCell::default(),
             places: RefCell::default(),
             origins: RefCell::default(),
@@ -152,8 +157,6 @@ impl Plan {
             plan: self,
             window,
             cx,
-            wishes: HashMap::new(),
-            heights: HashMap::new(),
         }
     }
 
@@ -182,8 +185,6 @@ struct Gauge<'a> {
     plan: &'a Plan,
     window: &'a mut Window,
     cx: &'a mut App,
-    wishes: HashMap<usize, Wish>,
-    heights: HashMap<(usize, u32), f32>,
 }
 
 impl Gauge<'_> {
@@ -209,7 +210,7 @@ impl Gauge<'_> {
 
 impl Measure for Gauge<'_> {
     fn wish(&mut self, leaf: usize) -> Wish {
-        if let Some(known) = self.wishes.get(&leaf) {
+        if let Some(known) = self.plan.wishes.borrow().get(&leaf) {
             return *known;
         }
         if self
@@ -235,12 +236,13 @@ impl Measure for Gauge<'_> {
             _ => width(AvailableSpace::MinContent).min(most),
         };
         let wish = Wish { least, most };
-        self.wishes.insert(leaf, wish);
+        self.plan.wishes.borrow_mut().insert(leaf, wish);
         wish
     }
 
     fn height(&mut self, leaf: usize, width: f32) -> f32 {
-        if let Some(known) = self.heights.get(&(leaf, width.to_bits())) {
+        let key = (leaf, width.to_bits());
+        if let Some(known) = self.plan.heights.borrow().get(&key) {
             return *known;
         }
         if let Some(shape) = self.plan.leaves.get(&leaf).and_then(|it| it.drawing) {
@@ -249,8 +251,9 @@ impl Measure for Gauge<'_> {
         let padding = self.plan.paddings[&leaf];
         let room = AvailableSpace::Definite(px(width + padding.across()));
         let height = self.measure(leaf, room).height - padding.down();
-        self.heights.insert((leaf, width.to_bits()), height.max(0.));
-        height.max(0.)
+        let height = height.max(0.);
+        self.plan.heights.borrow_mut().insert(key, height);
+        height
     }
 }
 
