@@ -291,7 +291,7 @@ two messages share nothing. Measured in the Web SDK 2.25.2:
 - The state begins with the `initial_state` of the first controller that is built, as a whole. No other one adds
   to it. One without an `initial_state` counts too, and the state begins empty.
 - A controller inside another one comes first, then the order in the message counts. Those on the pages of a pager
-  come after all that is around the pager.
+  that is new come after all that is around the pager.
 - A controller that is hidden, on a page that is not built yet or in content that has not loaded comes later. It
   gives the state its values only if nothing has begun it by then. A `set` begins it too, also to null or of
   `$environment`, which it cannot change, but a `clear` does not.
@@ -299,11 +299,15 @@ two messages share nothing. Measured in the Web SDK 2.25.2:
   no initial value returns. What forms and pagers hold stays.
 - The triggers that are built along with that first controller look at the state while it is still empty, and then
   again with its values. So a trigger that waits for a key to be absent fires at once. If it is inside the
-  controller or before it, what it sets begins the state, and the `initial_state` is lost.
+  controller or before it, what it sets begins the state, and the `initial_state` is lost. If the controller is on
+  a page, triggers on the pages of a pager beside it or in it come too late to see the empty state.
 - A trigger works only while its view is built: its own `visibility` does not count, but it waits while something
   around it is hidden or its page is not built yet. When it is built again it can fire again.
-- Of triggers that fire together, one inside another comes first and then the order in the message counts. Where
-  they are built together, those on the pages of a pager come after all that is around the pager.
+- Of triggers that fire together, one inside another comes first and then the order in the message counts.
+- The pages of a pager that is new are built a step after what is around it, and those of a pager on them another
+  step later. A trigger there looks at what the earlier steps left behind. A page that a turn builds comes at once,
+  so its triggers fire together with the others. The values of the first controller reach all triggers built until
+  a step after it at the same time.
 
 ```json
 { "invert_when_state_matches": { "key": "answer", "value": { "equals": "yes" } }, "default": false }
@@ -743,8 +747,8 @@ layout. `auth` is `app`, `channel` or `contact`. Web waits 60 s, and tries again
 error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10 s, unless
 `retry` says otherwise. When the host cannot supply the credentials, answer
 `AsyncViewError::Client`, and also for an empty address, which stands for a `request` without a usable `url`.
-Here the content of a page is asked for when that page is shown. Web 2.25.2 asks for it at once, also on
-a page that nobody has reached yet.
+The content of a page is asked for as soon as the page is built, which is while the page before it still
+shows, as on web.
 Content of an unknown type leaves the place empty. Content with a view that cannot be read takes the
 scene away when that view would show, as on web.
 

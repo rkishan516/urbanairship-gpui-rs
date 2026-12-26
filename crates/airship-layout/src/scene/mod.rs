@@ -85,6 +85,9 @@ pub struct SceneState {
     grids: Vec<(NodeId, Option<f64>)>,
     /// In the order in which they fire together on the web: one inside another comes first.
     triggers: Vec<Trigger>,
+    /// How many steps after the triggers around all new pagers those look that see the values of a
+    /// controller first. Zero once they have looked. See `new_pagers_around`.
+    begins_at_step: usize,
     toggle_layouts: Vec<(NodeId, bool)>,
     /// One for each scope that has any views.
     contexts: Vec<PredicateContext>,
@@ -183,6 +186,7 @@ impl SceneState {
             async_views: Vec::new(),
             grids: Vec::new(),
             triggers: Vec::new(),
+            begins_at_step: 0,
             toggle_layouts: Vec::new(),
             contexts: Vec::new(),
             cause: Cause::Scene,
@@ -347,8 +351,9 @@ impl SceneState {
     /// The pages of a pager are built after what is around it.
     ///
     /// The triggers that are built along with that controller look at the state while it is still
-    /// empty. If one that comes before the controller sets something, the state begins with that,
-    /// and the controller adds nothing.
+    /// empty, but if it is on a page, those on the pages of a pager in there come too late for that.
+    /// If one that comes before the controller sets something, the state begins with that, and the
+    /// controller adds nothing.
     fn begin_state(&mut self) -> bool {
         if self.variables.has_begun() {
             return false;
@@ -356,29 +361,41 @@ impl SceneState {
         let controllers = self.state_controllers.iter().enumerate();
         let built = controllers.filter(|(_, it)| self.has_built(**it, false));
         let Some((place, first)) = built
-            .map(|(index, it)| ((self.pagers_around(*it), index), *it))
+            .map(|(index, it)| ((self.new_pagers_around(*it), index), *it))
             .min_by_key(|(place, _)| *place)
         else {
             return false;
         };
+        let depth = self.pagers_around(first);
         let first = self.nodes.get(&first).map(|it| it.view.clone());
         let Some(ViewKind::StateController(first)) = first.as_deref().map(|it| &it.kind) else {
             return false;
         };
-        let (before, after): (Vec<usize>, Vec<usize>) = (0..self.triggers.len())
+        let mut looking: Vec<(usize, usize)> = (0..self.triggers.len())
             .filter(|it| {
                 let it = &self.triggers[*it];
-                it.seen_revision == 0 && self.has_built(it.node, true) && self.is_set_off(it)
+                it.seen_revision == 0
+                    && self.has_built(it.node, true)
+                    && (depth == 0 || self.pagers_around(it.node) <= depth)
+                    && self.is_set_off(it)
             })
-            .partition(|it| {
-                let it = &self.triggers[*it];
-                (self.pagers_around(it.node), it.controllers_before) <= place
-            });
-        for index in before.iter().chain(&after) {
+            .map(|it| (self.new_pagers_around(self.triggers[it].node), it))
+            .collect();
+        looking.sort_by_key(|(step, _)| *step);
+        let comes_after =
+            |(step, it): &(usize, usize)| (*step, self.triggers[*it].controllers_before) > place;
+        let split = looking
+            .iter()
+            .position(comes_after)
+            .unwrap_or(looking.len());
+        let looking: Vec<usize> = looking.into_iter().map(|(_, it)| it).collect();
+        let (before, after) = looking.split_at(split);
+        self.begins_at_step = place.0 + 1;
+        for index in &looking {
             self.triggers[*index].has_fired = true;
         }
         let waiting = self.queue.len();
-        self.fire(&before);
+        self.fire(before);
         for work in self.queue.split_off(waiting) {
             match work.step {
                 Step::Run(Outcome::StateAction { action }) => {
@@ -390,12 +407,12 @@ impl SceneState {
         if !self.variables.has_begun() {
             self.variables.begin(&first.initial_state);
         }
-        self.fire(&after);
+        self.fire(after);
         self.begin_opening();
         true
     }
 
-    /// How many pagers are around the view. Those further in are built later.
+    /// How many pagers are around the view.
     fn pagers_around(&self, node: NodeId) -> usize {
         self.with_parents(node)
             .filter(|it| matches!(it.kind, ViewKind::Pager(_)))
@@ -417,6 +434,9 @@ impl SceneState {
                 break;
             }
             self.refresh_built_pages();
+            if self.load_async_views() {
+                self.settle();
+            }
             if self.begin_state() {
                 self.settle();
                 continue;
@@ -424,11 +444,11 @@ impl SceneState {
             // What a tap sets and changes again at once is of no interest to
             // the triggers. What it leaves behind is, also if it closes the
             // scene.
-            self.refresh_triggers(&mut seen);
-            if self.queue.is_empty() {
+            let has_more = self.refresh_triggers(&mut seen);
+            if !has_more && self.queue.is_empty() {
                 self.start_pages();
             }
-            if self.queue.is_empty() {
+            if !has_more && self.queue.is_empty() {
                 return;
             }
             self.pass_on_verdict(0);
@@ -502,10 +522,13 @@ impl SceneState {
     /// Triggers that set each other off never end on the web, where each firing
     /// is a task of its own. Here the host waits for them, so they stop when the
     /// scene comes to a situation that is in `seen`.
-    fn refresh_triggers(&mut self, seen: &mut HashSet<u64>) {
-        // A trigger that is new looks as soon as it is built, those on pages last. Values that the
-        // state began with as the scene opened come to all of them at once.
-        let has_begun_open = self.opening.is_some() && !self.is_first_look();
+    ///
+    /// Triggers on the pages of a new pager look a step later than those around it. Returns whether
+    /// there is such a step to come.
+    fn refresh_triggers(&mut self, seen: &mut HashSet<u64>) -> bool {
+        for _ in 0..std::mem::take(&mut self.begins_at_step) {
+            self.meet_pagers();
+        }
         let mut firing = Vec::new();
         for index in 0..self.triggers.len() {
             let trigger = &self.triggers[index];
@@ -523,23 +546,23 @@ impl SceneState {
             if trigger.seen_revision == revision {
                 continue;
             }
-            let is_new = trigger.seen_revision == 0;
+            if trigger.seen_revision == 0 && self.new_pagers_around(node) > 0 {
+                continue;
+            }
             let is_on = self.is_set_off(trigger);
             if is_on && !trigger.has_fired {
-                let is_late = is_new && !has_begun_open;
-                let place = if is_late { self.pagers_around(node) } else { 0 };
-                firing.push((place, index));
+                firing.push(index);
             }
             let trigger = &mut self.triggers[index];
             trigger.has_fired = is_on;
             trigger.seen_revision = revision;
         }
-        firing.sort_by_key(|(place, _)| *place);
-        let firing: Vec<usize> = firing.into_iter().map(|(_, index)| index).collect();
+        let has_more = self.meet_pagers();
         if !firing.is_empty() && seen.insert(self.situation(&firing)) {
             self.fire(&firing);
         }
         self.begin_opening();
+        has_more
     }
 
     /// Whether the state is what the trigger waits for. It never is while the reset matches.
@@ -580,9 +603,18 @@ impl SceneState {
         if self.queue.is_empty() && !self.has_page_to_start() {
             has_changed |= self.refresh_displayed_forms();
         }
+        has_changed
+    }
+
+    /// Asks for the content of the views that the Web SDK has built.
+    fn load_async_views(&mut self) -> bool {
+        if self.first_displayed_at.is_none() {
+            return false;
+        }
+        let mut has_changed = false;
         for view in 0..self.async_views.len() {
             let it = &self.async_views[view];
-            if it.phase == AsyncViewPhase::Idle && self.is_shown(it.node) {
+            if it.phase == AsyncViewPhase::Idle && self.has_built(it.node, false) {
                 self.load_async_view(view);
                 has_changed = true;
             }
