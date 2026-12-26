@@ -158,6 +158,9 @@ If the host renders nothing of the SDK, open a window of your own instead.
 - `airship_ui::round_clip(div)` does this. Its own round outline cuts the wrapped boxes, buttons
   and `RemoteImage`s inside it, and the outlines around it cut it. Text is not cut. A gradient, a
   border and a shadow follow the corners only while the box lies wholly inside the outline's bounds.
+- The fill of an `airship_ui::Button` ends at a border that lets something through, as in the scenes. A
+  button with a `hover` or `pressed` look keeps its fill below such a border, because GPUI sets the
+  colour of these looks while it paints. (S)
 - `airship_ui::paint_picture(..)` paints an image from a canvas and cuts it like a `RemoteImage`.
 
 ## Gradients and blend modes
