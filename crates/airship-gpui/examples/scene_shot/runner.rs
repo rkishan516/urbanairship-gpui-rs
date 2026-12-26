@@ -294,7 +294,12 @@ fn follow_scenes(watch: &Rc<RefCell<Watch>>, services: Rc<dyn SceneServices>, cx
     cx.observe_new::<SceneView>(move |view, _, cx| {
         let scene = cx.entity_id().as_u64();
         // The view says this to its host before a subscription that starts here takes effect.
-        if let Err(reason) = scene_view::can_display(view.state().layout(), &*services) {
+        if let Err(reason) = scene_view::can_display_in(
+            view.state().layout(),
+            view.state().environment(),
+            "",
+            &*services,
+        ) {
             let event = SceneViewEvent::NotDisplayable(reason);
             watch.borrow_mut().hear(scene, &event);
         }

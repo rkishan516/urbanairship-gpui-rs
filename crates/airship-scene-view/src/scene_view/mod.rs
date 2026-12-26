@@ -32,7 +32,7 @@ use pager_gesture::PagerPress;
 pub(crate) use pager_gesture::{Under, note_front, note_front_button, note_link};
 pub(crate) use selection::{BEHIND, BEHIND_OPACITY, PressOn, Texts};
 
-use crate::check::can_display;
+use crate::check::can_display_in;
 use crate::draw::{Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage};
 use crate::event::SceneViewEvent;
 use crate::host_style::HostStyle;
@@ -149,7 +149,7 @@ pub struct SceneView {
 
 impl SceneView {
     /// If the layout cannot be drawn, the view stays empty and says so with
-    /// [`SceneViewEvent::NotDisplayable`]. Ask [`can_display`] first to know
+    /// [`SceneViewEvent::NotDisplayable`]. Ask [`can_display_in`] first to know
     /// before a display is counted.
     pub fn new(
         layout: Arc<AirshipLayout>,
@@ -162,7 +162,8 @@ impl SceneView {
             options.environment.dark_mode = scheme == Scheme::Dark;
         }
         let mut phase = Phase::Waiting;
-        if let Err(reason) = can_display(&layout, &*services) {
+        let can_display = can_display_in(&layout, &options.environment, &options.seed, &*services);
+        if let Err(reason) = can_display {
             phase = Phase::Closed;
             Self::defer(window, cx, move |_, _, cx| {
                 cx.emit(SceneViewEvent::NotDisplayable(reason));

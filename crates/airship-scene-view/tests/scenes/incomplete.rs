@@ -1,11 +1,12 @@
 //! What a view that lacks a part looks like. The places are those at which the Web SDK 2.25.2
 //! shows the same layouts, except where a test says otherwise.
 
+use airship_scene_view::SceneViewEvent;
 use gpui::{TestAppContext, px};
 use serde_json::{Value, json};
 
 use crate::sample::{label, list, sized};
-use crate::support::{Scene, full};
+use crate::support::{Host, Scene, full};
 
 /// The view between two labels, 100 high if `height` is.
 fn between(view: Value, height: Value) -> Value {
@@ -70,5 +71,45 @@ fn cells_of_a_grid_without_columns_come_below_each_other(cx: &mut TestAppContext
         let (one, two) = (scene.at("one"), scene.at("two"));
         assert_eq!(two.origin.x, one.origin.x, "{columns}");
         assert_eq!(two.top() - one.top(), px(30.), "{columns}");
+    }
+}
+
+fn without_a_colour(text: &str) -> Value {
+    let mut label = label(text);
+    label.as_object_mut().unwrap().remove("text_appearance");
+    label
+}
+
+fn row(view: Value) -> Value {
+    sized(json!("100%"), json!("auto"), view)
+}
+
+#[gpui::test]
+fn the_window_decides_whether_an_unreadable_view_is_in_the_way(cx: &mut TestAppContext) {
+    for (hides_in, width, height, shows) in [
+        ("portrait", 480., 640., true),
+        ("landscape", 480., 640., false),
+        ("landscape", 1280., 800., true),
+        ("portrait", 1280., 800., false),
+    ] {
+        let mut broken = without_a_colour("Broken");
+        broken["visibility"] = json!({
+            "default": true,
+            "invert_when_state_matches": {
+                "scope": ["$environment", "window"], "key": "orientation",
+                "value": { "equals": hides_in },
+            },
+        });
+        let layout = full(list("vertical", vec![row(label("Beside")), row(broken)]));
+        let mut cx = cx.clone();
+        let mut scene = Scene::with(&mut cx, layout, Host::default(), move |options| {
+            options.environment.window.width = width;
+            options.environment.window.height = height;
+        });
+        let is_refused = scene
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, SceneViewEvent::NotDisplayable(_)));
+        assert_eq!(!is_refused, shows, "hidden in {hides_in}, {width}x{height}");
     }
 }

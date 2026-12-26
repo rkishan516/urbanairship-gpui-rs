@@ -20,7 +20,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 - `seed` fixes shuffled orders. Use something stable for one display of one user, such as the
   schedule id with the channel id.
 - `unsupported_views()` lists the views that this version cannot show. Refuse the message if
-  `stopping_views()` lists any. Leave the place of the others empty and show the rest, as web does. Empty
+  `stopping_views_in(environment, seed)` lists any. `stopping_views()` does not know the window, on which it
+  can depend what is hidden. Leave the place of the others empty and show the rest, as web does. Empty
   stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`, and
   a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
   label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an

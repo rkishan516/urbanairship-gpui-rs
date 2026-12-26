@@ -1,5 +1,6 @@
 use std::fmt;
 
+use airship_layout::environment::Environment;
 use airship_layout::model::{AirshipLayout, View, ViewKind};
 
 use crate::services::{HostNeed, SceneServices};
@@ -51,7 +52,16 @@ impl fmt::Display for NotDisplayable {
 
 impl std::error::Error for NotDisplayable {}
 
-/// Whether `layout` can be drawn with `services`.
+/// The same as [`can_display_in`] for a window that nobody knows yet.
+pub fn can_display(
+    layout: &AirshipLayout,
+    services: &dyn SceneServices,
+) -> Result<(), NotDisplayable> {
+    can_display_in(layout, &Environment::default(), "", services)
+}
+
+/// Whether `layout` can be drawn with `services` in a window with this
+/// `environment`. The `seed` is that of the [`SceneOptions`](crate::SceneOptions).
 ///
 /// A view of an unknown type leaves its place empty, as on the web, and is an
 /// obstacle only if the scene has nothing else. So does a view that cannot be
@@ -60,12 +70,14 @@ impl std::error::Error for NotDisplayable {}
 /// A web page inside a scene and a video are no obstacle, because the user can
 /// open them outside. An HTML in-app message is one: it is nothing but the page,
 /// and the page closes it through a bridge that only a web view can offer.
-pub fn can_display(
+pub fn can_display_in(
     layout: &AirshipLayout,
+    environment: &Environment,
+    seed: &str,
     services: &dyn SceneServices,
 ) -> Result<(), NotDisplayable> {
     let mut obstacles = Vec::new();
-    for view in layout.stopping_views() {
+    for view in layout.stopping_views_in(environment, seed) {
         let obstacle = Obstacle::Unsupported {
             view_type: view.view_type.clone(),
             reason: view.reason.clone(),
