@@ -26,7 +26,7 @@ pub(super) fn hangs(it: char) -> bool {
 }
 
 /// `text` for the Unicode rules, which end a line at each `\r`. A browser does so only at `\n`.
-pub(super) fn with_inner_returns(text: &str) -> Cow<'_, str> {
+fn with_inner_returns(text: &str) -> Cow<'_, str> {
     if text.contains('\r') {
         text.replace('\r', "\u{1}").into()
     } else {

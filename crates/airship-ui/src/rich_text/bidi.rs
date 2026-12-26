@@ -3,7 +3,7 @@ use std::ops::Range;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::line_break::{hangs, with_inner_returns, without_hanging_blanks};
+use super::line_break::{hangs, without_hanging_blanks};
 
 pub(super) const SOFT_HYPHEN: char = '\u{ad}';
 
@@ -44,7 +44,11 @@ impl Order {
     pub(super) fn of(text: &str, is_rtl: bool) -> Self {
         let is_simple = !is_rtl && text.chars().all(|it| !is_right_to_left(it));
         let levels = (!is_simple).then(|| {
-            let mut levels = BidiInfo::new(&with_inner_returns(text), Some(base_of(is_rtl))).levels;
+            let mut levels = BidiInfo::new(text, Some(base_of(is_rtl))).levels;
+            // It ends a paragraph, but in a browser it is in one run with what is before it.
+            for (at, _) in text.match_indices('\r').filter(|it| it.0 > 0) {
+                levels[at] = levels[at - 1];
+            }
             // A tab and the blanks in front of it are in the direction of the paragraph.
             for (tab, _) in text.match_indices('\t') {
                 let is_blank = |it| bidi_class(it) == BidiClass::WS;
@@ -456,6 +460,22 @@ mod tests {
     fn blanks_at_the_end_of_a_row_are_at_the_end_of_its_paragraph() {
         assert_eq!(shown("one two  ", true), " / /one two");
         assert_eq!(shown("שלום  ", false), "שלום/  ");
+    }
+
+    /// The words on both sides are paragraphs of their own, but without a blank or a mark between
+    /// them they are one run.
+    #[test]
+    fn words_around_a_carriage_return_stand_where_edge_shows_them() {
+        for (text, left_to_right, right_to_left) in [
+            ("ab\rcd", "ab/\r/cd", "ab/\r/cd"),
+            ("ab\r cd", "ab/\r/ cd", "cd/ /ab/\r"),
+            ("ab \r cd", "ab /\r/ cd", "cd/ /\r/ /ab"),
+            ("ab\r, cd", "ab/\r/, cd", "cd/ /,/ab/\r"),
+            ("a\rשלום\rb", "a/\r/\r/שלום/b", "b/\r/שלום/a/\r"),
+        ] {
+            assert_eq!(shown(text, false), left_to_right, "{text:?}");
+            assert_eq!(shown(text, true), right_to_left, "{text:?}");
+        }
     }
 
     /// The first row of a text that goes on after the blank, with that blank left out.
