@@ -205,6 +205,8 @@ pub struct WebTree {
     pub root: usize,
     /// The box with the look of each view.
     pub boxes: HashMap<NodeId, usize>,
+    /// The box that cuts each view in a cell of a grid.
+    pub cells: HashMap<NodeId, usize>,
     pub leaves: HashMap<usize, Leaf>,
     scripts: Vec<Script>,
 }
@@ -769,7 +771,8 @@ impl<'a> Builder<'a> {
             }
             false => leaf,
         };
-        self.web.boxes.insert(view.id, id);
+        // Of the two boxes for a button with words it is the inner one that has the border.
+        self.web.boxes.insert(view.id, leaf);
         id
     }
 
@@ -1369,7 +1372,9 @@ impl<'a> Builder<'a> {
                 min_width: ZERO,
                 ..Layout::default()
             };
-            cells.push(self.add(layout, vec![own]));
+            let cell = self.add(layout, vec![own]);
+            self.web.cells.insert(item.view.id, cell);
+            cells.push(cell);
         }
         let layout = Layout {
             kind: Kind::Grid(count),

@@ -167,7 +167,7 @@ impl SceneView {
             for place in places.iter().flatten() {
                 let item = &grid.items[place.item];
                 let slot = Slot::new(item.size, Slot::FILL);
-                children.extend(self.draw(&item.view, slot, window, cx));
+                children.extend(self.draw_cut_cell(&item.view, slot, window, cx));
             }
             let mut frame = Frame::column(children);
             frame.layout = style::clip(frame.layout);

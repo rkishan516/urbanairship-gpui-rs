@@ -272,3 +272,20 @@ fn a_box_that_its_border_makes_larger_grows_to_the_bottom(cx: &mut TestAppContex
     assert_eq!(drawn(40, 30, 20), ([0., 50., 40., 40.], 80.));
     assert_eq!(drawn(60, 30, 20), ([0., 50., 60., 40.], 80.));
 }
+
+/// The Web SDK keeps 12 points around the words of a button whose height is a part.
+#[gpui::test]
+fn a_button_is_never_lower_than_the_room_around_its_words_and_its_border(cx: &mut TestAppContext) {
+    for (stroke, high) in [(0, 24.), (3, 30.), (12, 48.)] {
+        let button = json!({
+            "type": "label_button", "identifier": "go",
+            "background_color": hex("#FF0000"),
+            "border": { "stroke_width": stroke, "stroke_color": hex("#FF0000") },
+            "label": { "type": "label", "text": "Go", "text_appearance": {
+                "font_size": 14, "color": hex("#000000"), "alignment": "center",
+            } },
+        });
+        let mut scene = Scene::settled(cx, layout(&placed(json!(100), json!("9%"), button)));
+        assert_eq!(scene.at("go").size.height, px(high), "a border of {stroke}");
+    }
+}

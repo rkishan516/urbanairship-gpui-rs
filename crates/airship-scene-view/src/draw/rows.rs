@@ -188,7 +188,7 @@ fn together(rows: &[Measured]) -> f32 {
 
 /// What shows of a cell at `bounds`: a shadow or a switch goes no further than its edge. Like a
 /// browser it cuts between two pixels.
-fn mask_of(bounds: Bounds<Pixels>, scale: f32) -> ContentMask<Pixels> {
+pub(super) fn mask_of(bounds: Bounds<Pixels>, scale: f32) -> ContentMask<Pixels> {
     let round = |at: Point<Pixels>| at.map(|it| px((f32::from(it) * scale).round() / scale));
     let bounds = Bounds::from_corners(round(bounds.origin), round(bounds.bottom_right()));
     // GPUI rounds a mask outwards, also the last digits of a whole pixel.

@@ -632,6 +632,29 @@ fn a_cell_cuts_off_what_is_drawn_around_its_item(cx: &mut TestAppContext) {
     );
 }
 
+/// The same goes for a grid without anything that only the rest of the layouts has.
+#[gpui::test]
+fn a_cell_of_a_plain_grid_cuts_off_what_is_drawn_around_its_item(cx: &mut TestAppContext) {
+    let item = merged(
+        empty("#FF0000"),
+        json!({ "shadow": { "selectors": [{ "shadow": { "box_shadow": {
+            "color": hex("#0000FF"), "radius": 10, "blur_radius": 0, "offset_x": 0, "offset_y": 0,
+        } } }] } }),
+    );
+    let item = |margin: i32| {
+        let place = json!({ "margin": { "top": margin, "bottom": margin } });
+        merged(sized(json!(40), json!(30), item.clone()), place)
+    };
+    let config = json!({ "columns": columns(1), "row_spacing": fixed(20.) });
+    let mut scene = Scene::settled(cx, full(grid(config, vec![item(0), item(4)])));
+    let corner = scene.at("cards").origin;
+    let middle = scene.at("cards").size.width / 2.;
+    // From the top: 0 to 30, and 50 to 88 with margins of 4.
+    let shows = |down: f32| scene.shadows_at(corner + point(middle, px(down))) > 0;
+    let seen = [32., 48., 52., 86., 90.].map(shows);
+    assert_eq!(seen, [false, false, true, true, false]);
+}
+
 #[gpui::test]
 fn rows_that_do_not_fit_are_cut_at_the_grid(cx: &mut TestAppContext) {
     let high = sized(json!("100%"), json!(60), empty("#00FF00"));

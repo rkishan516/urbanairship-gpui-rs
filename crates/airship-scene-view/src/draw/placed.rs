@@ -16,12 +16,13 @@ use airship_layout::model::{
 };
 use airship_ui::{Layer, ScrollbarWidth};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Display, Edges, Element, ElementId,
-    GlobalElementId, Hitbox, InspectorElementId, IntoElement, LayoutId, Length, Pixels, Point,
-    Position, Size, Style, WeakEntity, Window, point, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Display, Edges, Element,
+    ElementId, GlobalElementId, Hitbox, InspectorElementId, IntoElement, LayoutId, Length, Pixels,
+    Point, Position, Size, Style, WeakEntity, Window, point, px, relative, size,
 };
 
 use super::css::{Measure, Place, Sides, Wish};
+use super::rows::mask_of;
 use super::web_tree::{Leaf, Told, Ways, WebTree};
 use crate::scene_view::SceneView;
 use crate::style::{Extent, Fill, Slot};
@@ -97,6 +98,7 @@ struct Plan {
     web: RefCell<WebTree>,
     root: usize,
     boxes: HashMap<NodeId, usize>,
+    cells: HashMap<NodeId, usize>,
     leaves: HashMap<usize, Leaf>,
     /// The room around what GPUI measures that the layout adds.
     paddings: HashMap<usize, Sides>,
@@ -121,6 +123,7 @@ impl Plan {
             paddings: paddings.collect(),
             root: web.root,
             boxes: std::mem::take(&mut web.boxes),
+            cells: std::mem::take(&mut web.cells),
             leaves: std::mem::take(&mut web.leaves),
             web: RefCell::new(web),
             measured: RefCell::default(),
@@ -399,6 +402,26 @@ impl SceneView {
         self.draw_tree(web, &item.view, (room, slot), Self::draw, window, cx)
     }
 
+    /// Draws what is in a cell of a grid whose rows the layout around it knows.
+    pub(super) fn draw_cut_cell(
+        &mut self,
+        view: &Arc<View>,
+        slot: Slot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let content = self.draw(view, slot, window, cx)?;
+        let Current { plan, around } = self.grid_widths.current.clone()?;
+        let cell = *plan.cells.get(&view.id)?;
+        let cut = CutCell {
+            plan,
+            cell,
+            around,
+            content,
+        };
+        Some(cut.into_any_element())
+    }
+
     /// Draws `view` in the layout that `web` makes for it, in `room`.
     fn draw_tree(
         &mut self,
@@ -640,6 +663,65 @@ impl Element for At {
             layer.listen(place.0, place.1.as_ref(), window);
         }
         self.content.paint(window, cx);
+    }
+}
+
+/// The content of a cell, which shows nowhere outside of it.
+struct CutCell {
+    plan: Rc<Plan>,
+    cell: usize,
+    around: usize,
+    content: AnyElement,
+}
+
+impl Element for CutCell {
+    type RequestLayoutState = ();
+    type PrepaintState = ContentMask<Pixels>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.content.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> ContentMask<Pixels> {
+        let bounds = self.plan.bounds(self.cell, self.around);
+        let mask = mask_of(bounds, window.scale_factor());
+        window.with_content_mask(Some(mask), |window| self.content.prepaint(window, cx));
+        mask
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        mask: &mut ContentMask<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(Some(*mask), |window| self.content.paint(window, cx));
     }
 }
 
