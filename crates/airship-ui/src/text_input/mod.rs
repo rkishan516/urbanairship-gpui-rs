@@ -26,7 +26,7 @@ use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub(crate) use actions::{CONTEXT, bind_keys};
 use buffer::{Buffer, Edit};
 use element::{TextElement, to_text};
-use layout::{Place, TextLayout};
+use layout::{Layouts, Place, TextLayout};
 
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -98,6 +98,7 @@ pub struct TextInput {
     style: StyleRefinement,
     focused_style: StyleRefinement,
     layout: Option<Rc<TextLayout>>,
+    layouts: Layouts,
     text_bounds: Bounds<Pixels>,
     /// Inside the border.
     frame: Bounds<Pixels>,
@@ -150,6 +151,7 @@ impl TextInput {
             style: StyleRefinement::default(),
             focused_style: StyleRefinement::default(),
             layout: None,
+            layouts: Layouts::default(),
             text_bounds: Bounds::default(),
             frame: Bounds::default(),
             scroll_x: px(0.),

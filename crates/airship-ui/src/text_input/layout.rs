@@ -1,9 +1,9 @@
-use std::{cell::OnceCell, ops::Range, sync::Arc};
+use std::{cell::OnceCell, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Bounds, DecorationRun, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedRun,
-    SharedString, Size, TextAlign, TextRun, Window, WrapBoundary, WrappedLine, WrappedLineLayout,
-    point, px, size,
+    App, Bounds, DecorationRun, Font, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedLine,
+    ShapedRun, SharedString, Size, TextAlign, TextRun, Window, WrapBoundary, WrappedLine,
+    WrappedLineLayout, point, px, size,
 };
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
@@ -55,9 +55,33 @@ impl From<usize> for Place {
     }
 }
 
+/// The fonts that there are. GPUI shapes a line anew once an app has added some.
+#[derive(Clone)]
+pub(super) struct Fonts(ShapedLine);
+
+impl Fonts {
+    pub(super) fn now(font: &Font, font_size: Pixels, window: &Window) -> Self {
+        let run = TextRun {
+            len: 1,
+            font: font.clone(),
+            ..TextRun::default()
+        };
+        let system = window.text_system();
+        Self(system.shape_line("x".into(), font_size, &[run], None))
+    }
+}
+
+impl PartialEq for Fonts {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Clone, PartialEq)]
 pub(super) struct TextShape {
     pub(super) text: SharedString,
     pub(super) runs: Vec<TextRun>,
+    pub(super) fonts: Fonts,
     pub(super) font_size: Pixels,
     pub(super) line_height: Pixels,
     /// How far below the top of a row the letters stand.
@@ -65,6 +89,7 @@ pub(super) struct TextShape {
     pub(super) letter_spacing: Pixels,
     /// How wide a blank is, and with it the mark for a selected end of a row.
     pub(super) blank: Pixels,
+    pub(super) align: TextAlign,
     pub(super) is_rtl: bool,
 }
 
@@ -87,6 +112,7 @@ impl TextShape {
         line: WrappedLine,
         levels: &[Level],
         width: Option<Pixels>,
+        held: &mut Vec<Arc<WrappedLineLayout>>,
         window: &Window,
     ) -> Vec<WrappedLine> {
         let edges = edges(&line.unwrapped_layout);
@@ -117,11 +143,12 @@ impl TextShape {
             if self.letter_spacing != px(0.) {
                 layout = spaced(&layout, row, self.letter_spacing);
             }
-            *part = Arc::new(WrappedLineLayout {
+            let layout = Arc::new(WrappedLineLayout {
                 unwrapped_layout: Arc::new(layout),
                 wrap_boundaries: Default::default(),
                 wrap_width: None,
             });
+            held.push(std::mem::replace(&mut *part, layout));
             Some(part)
         };
         let ranges = starts.iter().copied().zip(ends);
@@ -194,6 +221,32 @@ struct Line {
     levels: Option<Box<[Level]>>,
 }
 
+/// The layouts of the last texts, widths and looks. One frame asks for the same several times, and
+/// most frames for the same as the one before.
+#[derive(Default)]
+pub(super) struct Layouts(Vec<(Wanted, Rc<TextLayout>)>);
+
+/// A text, the width for it and whether it wraps there.
+type Wanted = (TextShape, Option<Pixels>, bool);
+
+impl Layouts {
+    /// A frame needs the text and its hint, each with a scroll bar and without.
+    const MOST: usize = 4;
+
+    pub(super) fn get(&mut self, wanted: Wanted, window: &Window) -> Rc<TextLayout> {
+        let known = self.0.iter().position(|(it, _)| *it == wanted);
+        let entry = known.map(|ix| self.0.remove(ix)).unwrap_or_else(|| {
+            let (shape, width, wraps) = &wanted;
+            let layout = Rc::new(TextLayout::new(shape, *width, *wraps, window));
+            self.0.truncate(Self::MOST - 1);
+            (wanted, layout)
+        });
+        let layout = entry.1.clone();
+        self.0.insert(0, entry);
+        layout
+    }
+}
+
 /// Shaped text split into visual rows. Positions are relative to the top left of the text.
 pub(super) struct TextLayout {
     pub(super) text: SharedString,
@@ -201,6 +254,8 @@ pub(super) struct TextLayout {
     rows: Vec<Row>,
     /// The colours and lines of the whole text.
     decorations: Vec<DecorationRun>,
+    /// GPUI shapes a line again if nobody holds what it made of it before.
+    _held: Vec<Arc<WrappedLineLayout>>,
     font_size: Pixels,
     line_height: Pixels,
     baseline: Pixels,
@@ -210,7 +265,9 @@ pub(super) struct TextLayout {
 }
 
 impl TextLayout {
-    pub(super) fn new(shape: &TextShape, wrap_width: Option<Pixels>, window: &Window) -> Self {
+    /// Lays the text out in `width`, or without an end if there is none.
+    fn new(shape: &TextShape, width: Option<Pixels>, wraps: bool, window: &Window) -> Self {
+        let wrap_width = width.filter(|_| wraps);
         let is_spaced = shape.letter_spacing != px(0.);
         let shaped = window
             .text_system()
@@ -224,9 +281,11 @@ impl TextLayout {
             .unwrap_or_default();
         let mut lines = Vec::with_capacity(shaped.len());
         let mut rows = Vec::with_capacity(shaped.len());
+        let mut held = Vec::with_capacity(shaped.len());
         let mut start = 0;
         for (paragraph, mut line) in shaped.into_iter().enumerate() {
             let next = start + line.len() + 1;
+            held.push(Arc::clone(&line));
             let is_simple = !shape.is_rtl && !line.text.chars().any(is_right_to_left);
             let levels = (!is_simple && !line.text.is_empty()).then(|| {
                 let base = Some(base_of(shape.is_rtl));
@@ -237,7 +296,7 @@ impl TextLayout {
                 space(&mut line, shape.letter_spacing, wrap_width);
             }
             let parts = match &levels {
-                Some(levels) => shape.parts(line, levels, wrap_width, window),
+                Some(levels) => shape.parts(line, levels, wrap_width, &mut held, window),
                 None => vec![line],
             };
             let last = parts.len() - 1;
@@ -267,21 +326,26 @@ impl TextLayout {
             underline: run.underline,
             strikethrough: run.strikethrough,
         });
-        Self {
+        let mut layout = Self {
             text: shape.text.clone(),
             lines,
             rows,
             decorations: decorations.collect(),
+            _held: held,
             font_size: shape.font_size,
             line_height: shape.line_height,
             baseline: shape.baseline,
             is_wrapped: wrap_width.is_some(),
             blank: shape.blank,
             is_rtl: shape.is_rtl,
+        };
+        if let Some(width) = width {
+            layout.align(shape.align, width);
         }
+        layout
     }
 
-    pub(super) fn align(&mut self, align: TextAlign, width: Pixels) {
+    fn align(&mut self, align: TextAlign, width: Pixels) {
         for row in &mut self.rows {
             let spare = width - row.width;
             let spare = if self.is_wrapped {
