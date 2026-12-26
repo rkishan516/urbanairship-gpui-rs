@@ -546,3 +546,15 @@ fn a_grid_that_scrolls_sideways_has_columns_as_wide_as_their_content(cx: &mut Te
         assert_eq!(boxes.map(|it| [it[0][0], it[0][2]]), expected, "{what}");
     }
 }
+
+#[gpui::test]
+fn the_words_of_a_low_part_still_break_while_a_row_finds_its_width(cx: &mut TestAppContext) {
+    let words = |color| colored(label("Some words that are longer than the room"), color);
+    let part = sized(json!("25%"), json!(20), words("#FF0000"));
+    let row = list("horizontal", vec![part, auto(words("#0000FF"))]);
+    let around = stack(vec![centered(auto(row))]);
+    // The row is 160 wide, so 20 of it are cut off on each side.
+    let [red, blue] = seen(cx, cell(json!(120), json!("auto"), around));
+    assert_eq!([red[0][0], red[0][2]], [0., 20.]);
+    assert_eq!([blue[0][0], blue[0][2]], [20., 100.]);
+}

@@ -54,6 +54,8 @@ pub struct Told {
     pub is_in_linear: bool,
     /// Whether it follows others in a column that is no flex box, where no row of words is held.
     pub is_in_block: bool,
+    /// Whether it is a part of a row of automatic width that has items of other widths too.
+    pub is_scripted_part: bool,
 }
 
 impl Told {
@@ -71,6 +73,7 @@ impl Told {
             is_linear_item: false,
             is_in_linear: false,
             is_in_block: false,
+            is_scripted_part: false,
         }
     }
 }
@@ -881,6 +884,7 @@ impl<'a> Builder<'a> {
                 is_scrolled: true,
                 is_scroll_content: true,
                 is_linear_item: false,
+                is_scripted_part: false,
                 ..told
             };
             let id = self.view(&scroll.view, inside);
@@ -931,6 +935,7 @@ impl<'a> Builder<'a> {
                     stated_width: Dimension::Auto,
                     is_scroll_content: true,
                     is_linear_item: false,
+                    is_scripted_part: false,
                     ..told
                 };
                 self.view(&scroll.view, inside)
@@ -1003,6 +1008,7 @@ impl<'a> Builder<'a> {
                 is_linear_item: true,
                 is_in_linear: true,
                 is_in_block: false,
+                is_scripted_part: false,
             };
             let content = self.view(&item.view, inside);
             boxes.push(self.add(layout, vec![content]));
@@ -1129,6 +1135,7 @@ impl<'a> Builder<'a> {
             is_linear_item: false,
             is_in_linear: around.is_in_linear,
             is_in_block: false,
+            is_scripted_part: false,
         };
         let content = self.view(item.view, told);
         self.add(layout, vec![content])
@@ -1442,6 +1449,7 @@ impl<'a> Builder<'a> {
             is_linear_item: true,
             is_in_linear: true,
             is_in_block: around.is_block,
+            is_scripted_part: around.is_scripted && is_part(width),
         };
         let content = self.view(&item.view, told);
         self.add(layout, vec![content])
@@ -1468,6 +1476,7 @@ impl<'a> Builder<'a> {
             stated_height: Dimension::Percent(100.),
             is_scroll_content: false,
             is_linear_item: false,
+            is_scripted_part: false,
             ..told
         };
         let grids = std::mem::take(&mut self.grids);

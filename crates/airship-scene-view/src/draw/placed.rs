@@ -497,7 +497,8 @@ impl SceneView {
             },
             _ => return false,
         };
-        if told.is_in_block || told.height == Dimension::Auto {
+        // The Web SDK works out the width of a part beside others while its words still break.
+        if told.is_in_block || told.is_scripted_part || told.height == Dimension::Auto {
             return false;
         }
         let content = self.state.label(node, label);
