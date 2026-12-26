@@ -10,7 +10,7 @@ use airship_layout::model::{
 use airship_layout::scene::{LabelContent, SceneEvent};
 use airship_ui::{DrawnText, FocusRing, RichText, SpanStyle, TextSpan, font_features};
 use gpui::{
-    AnyElement, Context, FontFeatures, FontWeight, Hsla, Pixels, Role, SharedString,
+    AnyElement, Context, Div, FontFeatures, FontWeight, Hsla, Pixels, Role, SharedString,
     StyleRefinement, div, font, prelude::*, px, relative, rgb,
 };
 
@@ -192,13 +192,25 @@ impl SceneView {
         if content.appearance.line_height_multiplier.is_some() && raised > 0. {
             words = words.raised(style::points(raised));
         }
-        let words = if hugs(slot.height) {
-            words.into_any_element()
-        } else {
-            let mut area = div().min_w_0().h_full().child(words.fill_height());
+        // Rows lower than their letters cut them, at the box of the rows together.
+        let cuts = raised < 0.;
+        let clipped = |area: Div| {
+            let mut area = area.min_w_0();
             area.style()
                 .refine(&style::clip(StyleRefinement::default()));
-            area.into_any_element()
+            area
+        };
+        let words = match (hugs(slot.height), cuts) {
+            (true, false) => words.into_any_element(),
+            (true, true) => clipped(div()).child(words).into_any_element(),
+            (false, false) => clipped(div().h_full())
+                .child(words.fill_height())
+                .into_any_element(),
+            (false, true) => {
+                let rows = clipped(div().min_h_0()).child(words.fill_height());
+                let area = div().min_w_0().h_full().flex().flex_col().justify_center();
+                area.child(rows).into_any_element()
+            }
         };
         let icon = |part, icon: Option<&FloatingIcon>, is_first: bool| {
             let icon = icon?;

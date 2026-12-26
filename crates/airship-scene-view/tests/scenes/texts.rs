@@ -274,6 +274,31 @@ fn a_row_higher_than_its_label_starts_at_the_top(cx: &mut TestAppContext) {
     assert_eq!(rows_in(cx, 20, &label), [(words, 36.)]);
 }
 
+/// Where the first line under the words of `view` may show in a box of 100 by `height` points:
+/// the top and the bottom.
+fn room_of_words(cx: &mut TestAppContext, height: Value, view: &Value) -> (f32, f32) {
+    let item = sized(json!(100), height, view.clone());
+    let scene = Scene::open(cx, full(list("vertical", vec![item])));
+    let (lines, scale) = scene
+        .cx
+        .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+    let room = lines[0].content_mask.bounds;
+    (room.top().as_f32() / scale, room.bottom().as_f32() / scale)
+}
+
+/// Measured with letters of 24 pixels and a multiplier of 0.4: only 9.6 pixels of them show.
+#[gpui::test]
+fn rows_lower_than_their_letters_cut_them(cx: &mut TestAppContext) {
+    let low = json!({ "line_height_multiplier": 0.4 });
+    let label = small("first\nsecond", low);
+    let button = json!({ "type": "label_button", "identifier": "go", "label": label });
+    assert_eq!(room_of_words(cx, json!("auto"), &label), (0., 8.));
+    for view in [&label, &button] {
+        assert_eq!(room_of_words(cx, json!(40), view), (16., 24.), "the middle");
+        assert_eq!(room_of_words(cx, json!(6), view), (0., 6.));
+    }
+}
+
 #[gpui::test]
 fn a_text_without_a_size_has_16_pixels(cx: &mut TestAppContext) {
     let look = json!({ "color": hex("#000000"), "styles": ["underlined"], "alignment": "start" });
