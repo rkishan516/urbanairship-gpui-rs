@@ -196,7 +196,9 @@ impl Gauge<'_> {
         };
         // What draws itself can be wider the higher it is, as the dots of a pager.
         let height = match told.height {
-            Dimension::Points(height) => AvailableSpace::Definite(px(height as f32)),
+            Dimension::Points(height) if !told.is_in_block => {
+                AvailableSpace::Definite(px(height as f32))
+            }
             _ => AvailableSpace::MaxContent,
         };
         let room = size(width, height);
@@ -476,7 +478,7 @@ fn placed(view: &View, mut slot: Slot, told: Option<Told>) -> Slot {
         let (across, down) = told.word_padding();
         (across > 0., down > 0.)
     } else if matches!(view.kind, ViewKind::Label(_)) {
-        (false, told.height == Dimension::Auto)
+        (false, told.height == Dimension::Auto || told.is_in_block)
     } else {
         (
             told.width == Dimension::Auto,

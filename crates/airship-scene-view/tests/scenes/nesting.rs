@@ -248,3 +248,24 @@ fn a_low_column_of_automatic_height_fills_the_window(cx: &mut TestAppContext) {
     assert_near(&red, &[[0., 0., 270., 120.]]);
     assert_near(&blue, &[[0., 150., 270., 50.]]);
 }
+
+/// A column without a length of its own is no flex box on the web, where a height counts for
+/// nothing but the words in it.
+#[gpui::test]
+fn words_in_a_column_without_lengths_are_as_high_as_their_rows(cx: &mut TestAppContext) {
+    let words = label("Some words here");
+    let button = button("words", json!({ "label": words.clone() }));
+    for low in [words, button] {
+        let column = list(
+            "vertical",
+            vec![
+                sized(json!("auto"), json!(24), filled("#FF0000", low)),
+                auto(filled("#0000FF", label("Ok"))),
+            ],
+        );
+        let row = list("horizontal", vec![auto(column)]);
+        let [red, blue] = seen(cx, sized(json!(110), json!("auto"), row));
+        assert_near(&red, &[[0., 0., 110., 33.6]]);
+        assert_near(&blue, &[[46.6, 33.6, 16.8, 16.8]]);
+    }
+}
