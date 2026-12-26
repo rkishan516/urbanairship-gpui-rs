@@ -622,3 +622,77 @@ fn a_shadow_with_an_unknown_colour_is_still_the_one_that_applies() {
     let applied = shadow.resolve(&Environment::default()).unwrap();
     assert_eq!(applied.color, Rgba::TRANSPARENT.into());
 }
+
+fn score(start: Option<Value>, end: Option<Value>) -> ViewKind {
+    let look = json!({ "text_appearance": {} });
+    let mut style = json!({
+        "type": "number_range", "bindings": { "selected": look, "unselected": look },
+    });
+    for (key, value) in [("start", start), ("end", end)] {
+        if let Some(value) = value {
+            style[key] = value;
+        }
+    }
+    read(json!({ "type": "score", "identifier": "it", "style": style }))
+}
+
+#[test]
+fn the_ends_of_a_score_are_read_however_they_are_written() {
+    let numbers = |start: Option<Value>, end: Option<Value>| -> Vec<i64> {
+        let ViewKind::Score(score) = score(start, end) else {
+            panic!()
+        };
+        score.style.numbers().into_iter().flatten().collect()
+    };
+    for (start, end, expected) in [
+        (json!(0), json!(3), vec![0, 1, 2, 3]),
+        (json!(1.0), json!(3.0), vec![1, 2, 3]),
+        (json!("0"), json!(3), vec![0, 1, 2, 3]),
+        (json!(8), json!("10"), vec![8, 9, 10]),
+        (json!("1"), json!("3"), vec![1, 2, 3]),
+        (json!(" 1"), json!(" 3 "), vec![1, 2, 3]),
+        (json!("+1"), json!(3), vec![1, 2, 3]),
+        (json!("0x1"), json!(3), vec![1, 2, 3]),
+        (json!(0), json!(2.5), vec![0, 1, 2]),
+        (json!(-1), json!(null), vec![-1, 0]),
+        (json!(null), json!(2), vec![0, 1, 2]),
+        (json!(""), json!(1), vec![0, 1]),
+        (json!(true), json!(3), vec![1, 2, 3]),
+        (json!(0), json!(true), vec![0, 1]),
+        (json!([1]), json!([3]), vec![1, 2, 3]),
+        // Two texts are compared as texts, once.
+        (json!("1"), json!("10"), (1..=10).collect()),
+        (json!("10"), json!("3"), vec![10]),
+        (json!("2"), json!("10"), vec![]),
+        (json!(10), json!("3"), vec![]),
+        (json!("odd"), json!(3), vec![]),
+        (json!(0), json!("odd"), vec![]),
+        (json!([1, 2]), json!(3), vec![]),
+        (json!({}), json!(3), vec![]),
+        (json!(0), json!(300), (0..=300).collect()),
+    ] {
+        let found = numbers(Some(start.clone()), Some(end.clone()));
+        assert_eq!(found, expected, "{start} {end}");
+    }
+    assert!(numbers(None, Some(json!(3))).is_empty());
+    assert!(numbers(Some(json!(0)), None).is_empty());
+}
+
+#[test]
+fn a_score_with_more_numbers_than_the_web_can_count_stops_the_scene() {
+    let last = 9_007_199_254_740_992_i64;
+    for (start, end) in [
+        (json!(0), json!(last)),
+        (json!(0), json!(1e21)),
+        (json!(1e21), json!(1e21)),
+        (json!(last - 2), json!(last)),
+        (json!("0"), json!("Infinity")),
+    ] {
+        let score = score(Some(start.clone()), Some(end.clone()));
+        assert!(matches!(score, ViewKind::Unsupported(_)), "{start} {end}");
+    }
+    for (start, end) in [(json!(1e21), json!(0)), (json!(0), json!(-1e21))] {
+        let score = score(Some(start), Some(end));
+        assert!(matches!(score, ViewKind::Score(_)));
+    }
+}

@@ -242,6 +242,7 @@ A value of a wrong kind is read as web reads it:
 | `position` of a modal: absent, or an unknown word | the centre, or `start` and `top` |
 | `submit` of a form: `""`, `false` or `0`, or anything else | a child form, or a form that reports by itself |
 | `toggle_colors`, a `placeholder` or `columns` that is no object | one that is empty |
+| `start` or `end` of a `score`: a text, null, a boolean, a list with one item | the number that JavaScript makes of it. A score with more numbers than fit into a list stops the message. |
 | a list in the place of a view, or as the `text` of a label | an empty place, the texts in a row |
 
 The other way round, this shows many broken scenes of which web shows nothing. Examples, not the whole list:
