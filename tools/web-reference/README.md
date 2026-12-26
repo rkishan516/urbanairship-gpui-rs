@@ -51,7 +51,8 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --sdk-options JSON   merged over the options the SDK is created with
   --step-timeout MS    how long one step may take (default 30000)
   --pending-after MS   go on when an SDK call's promise has not settled by then (default 5000)
-  --profile DIR        keep the browser profile in DIR (default: a new one under <out>, removed at the end)
+  --profile DIR        keep the browser profile in DIR (default: a new one under <out>, removed at the end,
+                       but not when something kills this program)
   --hide-urls          keep only the scheme of each address under "opened" in result.json
   --strict             exit with 1 when any step failed, not only a required one
 ```
@@ -93,9 +94,9 @@ The exit code is 0 when the run finished, 1 when the harness failed or lost a re
 
 ### What the tool does
 
-It starts headless Edge with a new profile and a DevTools connection, at 480x640 and device scale factor 1. It stops the browser by process id when the run ends, also after a failure or an interrupt.
+It starts headless Edge with a new profile and a DevTools connection, at 480x640 and device scale factor 1. It stops the browser by process id and removes the profile when the run ends, also after a failure or Ctrl+C.
 
-When something kills `drive.mjs` itself, such as the time limit of a CI job, the browser goes on without a window and the folder `.edge-profile-*` stays in the output directory. To clean up on Windows, end the processes that name this folder and then delete it:
+When something kills `drive.mjs` itself, such as the time limit of a CI job or of a script that calls it, the browser goes on without a window and the folder `.edge-profile-*` stays in the output directory. To clean up on Windows, end the processes that name this folder and then delete it:
 
 ```powershell
 $name = '.edge-profile-1234-1798173230000'
