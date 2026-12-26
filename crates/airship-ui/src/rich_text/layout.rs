@@ -157,6 +157,8 @@ pub struct TextPlace {
     pub edge: usize,
     /// The start of the character that covers the place.
     pub under: Option<usize>,
+    /// Whether the edge is the end of a row that wraps, and not the start of the next row.
+    pub ends_row: bool,
 }
 
 /// A row of which something is selected. All places are from the top left of the text.
@@ -453,9 +455,12 @@ impl Flow {
             }
             caret(words, ix + usize::from(is_right_half), self.is_rtl)
         });
+        let edge = edge.unwrap_or(row.range.start);
+        let wraps = self.rows.iter().any(|it| it.range.start == row.range.end);
         let place = TextPlace {
-            edge: edge.unwrap_or(row.range.start),
+            edge,
             under: is_over.then(|| characters[near].range.start),
+            ends_row: wraps && edge == row.range.end && !row.range.is_empty(),
         };
         Some(place)
     }

@@ -124,6 +124,7 @@ impl Texts {
                         offset: place.edge,
                     },
                     under: place.under,
+                    ends_row: place.ends_row,
                 })
             }
             _ if self.shown[part].part.kind == PartKind::Blank => Some(start_of(part)),

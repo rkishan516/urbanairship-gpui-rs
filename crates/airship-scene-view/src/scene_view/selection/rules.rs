@@ -60,11 +60,17 @@ pub(crate) struct Place {
 pub(crate) struct Spot {
     pub place: Place,
     pub under: Option<usize>,
+    /// Whether the place is the end of a row that wraps, and not the start of the next row.
+    pub ends_row: bool,
 }
 
 impl From<Place> for Spot {
     fn from(place: Place) -> Self {
-        Self { place, under: None }
+        Self {
+            place,
+            under: None,
+            ends_row: false,
+        }
     }
 }
 
@@ -85,41 +91,69 @@ impl Unit {
         }
     }
 
-    /// The word or line at a spot.
+    /// The word at the nearest place, or the line of what is under the pointer.
     fn around(self, spot: Spot, parts: &[Part]) -> Range<Place> {
         let Place { part, offset } = spot.place;
         let text = parts[part].text();
-        let at = spot.under.unwrap_or(offset);
+        let is_line = |part: &Part| part.kind != PartKind::Aside;
+        let next = parts[part + 1..].iter().position(is_line);
+        let next = next.map(|ix| Place {
+            part: part + 1 + ix,
+            offset: 0,
+        });
         let within = |range: Range<usize>| {
             let place = |offset| Place { part, offset };
             place(range.start)..place(range.end)
         };
         match self {
             Self::Character => spot.place..spot.place,
-            Self::Word => within(word_at(text, at)),
+            Self::Word => match next {
+                // The word there is the line break. A field or an image has none before it.
+                Some(next) if offset == text.len() => {
+                    let is_words = parts[next.part].is_words();
+                    spot.place..if is_words { next } else { spot.place }
+                }
+                Some(_) => within(word_at(text, offset)),
+                // The newline at the end of all text has no row after it.
+                None => within(word_at(text.strip_suffix('\n').unwrap_or(text), offset)),
+            },
             Self::Line => {
+                let at = spot.under.unwrap_or(offset);
                 let start = text[..at].rfind('\n').map_or(0, |ix| ix + 1);
                 if let Some(end) = text[at..].find('\n') {
                     return within(start..at + end + 1);
                 }
                 let mut line = within(start..text.len());
-                let is_line = |part: &Part| part.kind != PartKind::Aside;
-                if let Some(next) = parts[part + 1..].iter().position(is_line) {
-                    line.end = Place {
-                        part: part + 1 + next,
-                        offset: 0,
-                    };
-                }
+                line.end = next.unwrap_or(line.end);
                 line
             }
         }
     }
 }
 
+/// The word from `at` on or around it, or the last one at the end of the text.
 fn word_at(text: &str, at: usize) -> Range<usize> {
     let words = text.split_word_bound_indices();
-    let before = words.take_while(|(ix, _)| *ix <= at).last();
-    before.map_or(0..0, |(ix, word)| ix..ix + word.len())
+    let Some((mut start, word)) = words.take_while(|(ix, _)| *ix <= at).last() else {
+        return 0..0;
+    };
+    let end = start + word.len();
+    // A browser ends a word at a full stop or a colon, but for the point of a number.
+    for (ix, sign) in word.match_indices(['.', '\u{ff0e}', ':', '\u{ff1a}', '\u{fe55}']) {
+        let after = ix + sign.len();
+        if word[after..].starts_with(char::is_numeric) {
+            continue;
+        }
+        let sign = end - word.len() + ix..end - word.len() + after;
+        if at < sign.start {
+            return start..sign.start;
+        }
+        if at < sign.end {
+            return sign;
+        }
+        start = sign.end;
+    }
+    start..end
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -135,11 +169,6 @@ pub(crate) struct Selection {
 
 impl Selection {
     pub fn new(unit: Unit, spot: Spot) -> Self {
-        // Clicks beside the text find no word.
-        let unit = match (unit, spot.under) {
-            (Unit::Word, None) => Unit::Character,
-            _ => unit,
-        };
         Self {
             unit,
             anchor: spot,
@@ -184,6 +213,9 @@ impl Selection {
         if self.unit == Unit::Word && !self.is_extended {
             // Two clicks take the spaces after the word too.
             let Place { part, offset } = anchor.end;
+            if part != anchor.start.part {
+                return anchor;
+            }
             let text = &parts[part].text()[offset..];
             let after = text.split_word_bounds().next();
             let is_space = |it: &&str| !it.contains('\n') && it.trim().is_empty();
@@ -194,7 +226,13 @@ impl Selection {
             let offset = offset + spaces.map_or(0, str::len);
             return anchor.start..Place { part, offset };
         }
-        let head = self.unit.around(self.head, parts);
+        let mut head = self.head;
+        if self.unit == Unit::Word && head.ends_row {
+            // A drag to the end of a row takes no word of the next one.
+            let before = &parts[head.place.part].text()[..head.place.offset];
+            head.place.offset = before.char_indices().next_back().map_or(0, |it| it.0);
+        }
+        let head = self.unit.around(head, parts);
         anchor.start.min(head.start)..anchor.end.max(head.end)
     }
 
@@ -296,6 +334,7 @@ mod tests {
         Spot {
             place: Place { part, offset },
             under: Some(under),
+            ends_row: false,
         }
     }
 
@@ -329,10 +368,53 @@ mod tests {
     }
 
     #[test]
-    fn two_clicks_beside_the_text_select_nothing() {
-        let beside = Spot::from(Place { part: 0, offset: 7 });
-        let selection = Selection::new(Unit::Word, beside);
-        assert!(selection.range(&parts()).is_empty());
+    fn two_clicks_take_the_word_at_the_nearest_place() {
+        // The places are those before each character and at the end.
+        let cases = [
+            ("tea  pot", "tea  |tea  |tea  |  |  |pot|pot|pot|pot"),
+            ("tea ", "tea |tea |tea | | "),
+            ("a, b", "a|, | |b|b"),
+            ("a\n\nb\n", "a|\n|\n|b|b"),
+            ("a\n\n", "a|\n|\n"),
+            ("\n", ""),
+            ("e.g. b:c", "e|.|g|. | |b|:|c|c"),
+            ("v1.2 a.1", "v1.2 |v1.2 |v1.2 |v1.2 | |a|.|1|1"),
+            ("it's", "it's|it's|it's|it's|it's"),
+        ];
+        for (text, words) in cases {
+            let mut parts = parts();
+            parts.truncate(2);
+            parts[0].kind = PartKind::Words(text.into());
+            for (offset, word) in words.split('|').enumerate() {
+                let place = Place { part: 0, offset };
+                // The character under the pointer can be the one before the place.
+                for under in [None, offset.checked_sub(1)] {
+                    let selection = Selection::new(
+                        Unit::Word,
+                        Spot {
+                            place,
+                            under,
+                            ends_row: false,
+                        },
+                    );
+                    assert_eq!(selection.text(&parts), word, "{text:?} at {offset}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_clicks_at_the_end_of_a_text_take_the_break_before_the_next() {
+        let mut parts = parts();
+        let end = Spot::from(Place { part: 0, offset: 7 });
+        let mut selection = Selection::new(Unit::Word, end);
+        assert_eq!(selection.text(&parts), "");
+        selection.extend_to(spot(3, 1));
+        assert_eq!(selection.text(&parts), "\n\nThree");
+        parts.remove(2);
+        assert_eq!(Selection::new(Unit::Word, end).text(&parts), "\n");
+        parts.truncate(2);
+        assert_eq!(Selection::new(Unit::Word, end).text(&parts), "two");
     }
 
     #[test]
