@@ -376,7 +376,8 @@ mouse button goes up before it ends.
 The action of a screen reader runs only what it is for. Enter and space are as on the web:
 
 - A key runs what has the focus, as it goes down. Other keys, and shift, ctrl and alt, change nothing, on
-  any control but a dropdown. What the key opens or turns on is not pressed by the rest of the stroke.
+  any control but a dropdown. The rest of the stroke does not press what the key opens or turns on, unless that
+  is a control on which a held key clicks again, such as a `button_layout`. The next but one point names them.
 - A button that is off keeps its tab stop and leaves the key to what it is in. A `container` with a tap
   handler takes only enter from a `label_button` that is off, and both keys from the other buttons.
 - On a `button_layout`, `image_button`, `stack_image_button` and toggle layout each repeat of a held enter is
@@ -385,6 +386,7 @@ The action of a screen reader runs only what it is for. Enter and space are as o
   control, a score or a `container`. A text field and a dropdown keep their repeats.
 - A button passes over a click that comes less than 100 ms after its last one, by mouse too. That click goes to
   what the button is in.
+- For 500 ms after a page of a pager came up, clicks on its pages are lost. See [How pages turn](scene-view.md).
 - On a link in a button or toggle both keys press that control, and the link does not open. On any other link
   enter opens it and also runs what it is in. Space runs only a stack around it that has a tap handler.
 

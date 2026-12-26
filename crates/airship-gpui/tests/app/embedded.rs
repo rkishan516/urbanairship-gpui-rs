@@ -1041,7 +1041,7 @@ mod sharing {
         assert!(first.is_some() && first == same);
 
         app.click(NEXT);
-        app.finish();
+        app.wait(1);
         app.click(OFFER);
         app.finish();
         let [second, same] = names(&app);
@@ -1107,7 +1107,7 @@ mod sharing {
         assert_eq!(sessions[0], sessions[1]);
 
         app.click(NEXT);
-        app.until_seen(OFFER);
+        app.wait(1);
         app.click(OFFER);
         let summaries = app.until_events("in_app_pager_summary", 1);
         let seen = &summaries[0]["data"]["viewed_pages"];

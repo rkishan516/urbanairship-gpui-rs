@@ -214,6 +214,26 @@ impl PageDrag {
     }
 }
 
+/// Whether pages are on their way because another one came up. The Web SDK drops every click on
+/// them until they are there. Pages that spring back after a drag are on no turn.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) enum PageTurn {
+    #[default]
+    Done,
+    UnderWay {
+        since: Instant,
+    },
+}
+
+impl PageTurn {
+    pub fn drops_clicks(self, now: Instant) -> bool {
+        match self {
+            Self::Done => false,
+            Self::UnderWay { since } => now.saturating_duration_since(since) < SLIDE,
+        }
+    }
+}
+
 /// How much of its way a page has gone after this part of the time. The curve
 /// is `cubic-bezier(0.25, 0.46, 0.45, 0.94)`.
 fn slid(part: f32) -> f32 {
@@ -359,6 +379,28 @@ mod tests {
         none  432x448 free   216,204,0  228,204,51  218,204,127
         up    432x448 free   216,404,0  206,404,32  206,104,114  206,104,415
     ";
+
+    /// Clicks on a button of the page that came, the ms after the turn and what each came to in the
+    /// Web SDK 2.25.2. Every turn has its own time.
+    const CLICKS: &str = "
+        lost   100 230 350 490
+        taken  510 650 1000
+    ";
+
+    #[test]
+    fn a_turn_drops_the_clicks_of_the_web_sdk() {
+        let since = Instant::now();
+        assert!(!PageTurn::default().drops_clicks(since));
+        for row in rows(CLICKS) {
+            let mut words = row.split_whitespace();
+            let is_lost = words.next() == Some("lost");
+            for ms in words {
+                let now = since + Duration::from_millis(ms.parse().unwrap());
+                let turn = PageTurn::UnderWay { since };
+                assert_eq!(turn.drops_clicks(now), is_lost, "{ms} ms");
+            }
+        }
+    }
 
     fn pointer(text: &str, start: Instant) -> Pointer {
         let mut numbers = text.split(',');

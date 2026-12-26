@@ -464,6 +464,137 @@ fn a_scene_that_is_not_drawn_any_more_gives_the_focus_back(cx: &mut TestAppConte
     }
 }
 
+/// A button that a tap hides, and one that stays.
+fn hiding() -> Value {
+    let action = json!({ "type": "set", "key": "gone", "value": true });
+    let handlers = json!([{ "type": "tap", "state_actions": [action] }]);
+    let hides = button("hides", json!({ "event_handlers": handlers }));
+    let is_gone = json!({ "key": "gone", "value": { "equals": true } });
+    let visibility = json!({ "default": true, "invert_when_state_matches": is_gone });
+    let hides = merged(hides, json!({ "visibility": visibility }));
+    with_state(column(vec![hides, button("stays", json!({}))]))
+}
+
+/// What had the focus hides itself, and the app ends the scene after that.
+#[gpui::test]
+fn a_scene_gives_the_focus_back_that_went_with_its_view(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for (kind, present) in KINDS {
+        for by_key in [false, true] {
+            for is_away in [false, true] {
+                for is_removed in [false, true] {
+                    let mut cx = cx.clone();
+                    let mut desk = Desk::new(&mut cx);
+                    let scene = desk.open(&present(hiding()));
+                    desk.tab_to("hides label");
+                    if by_key {
+                        desk.cx.simulate_keystrokes("enter");
+                        desk.wait();
+                    } else {
+                        desk.click("hides");
+                    }
+                    if is_away {
+                        desk.cx.deactivate_window();
+                        desk.wait();
+                    }
+                    assert!(desk.cx.debug_bounds("hides").is_none());
+                    if is_removed {
+                        desk.remove(scene);
+                    } else {
+                        desk.close(scene);
+                    }
+                    desk.cx.update(|window, _| window.activate_window());
+                    desk.wait();
+                    let stop = desk.stop();
+                    if stop != "Field" {
+                        wrong.push(format!(
+                            "{kind}, by key: {by_key}, away: {is_away}, removed: {is_removed}: \
+                             {stop}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The view goes while the user is in another app.
+#[gpui::test]
+fn a_scene_gives_the_focus_back_that_went_while_the_window_was_left(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        for ends_away in [false, true] {
+            let mut cx = cx.clone();
+            let mut desk = Desk::new(&mut cx);
+            let scene = desk.open(&present(hiding()));
+            desk.tab_to("hides label");
+            desk.cx.deactivate_window();
+            desk.click("hides");
+            assert!(desk.cx.debug_bounds("hides").is_none());
+            if ends_away {
+                desk.remove(scene);
+                desk.cx.update(|window, _| window.activate_window());
+                desk.wait();
+            } else {
+                desk.cx.update(|window, _| window.activate_window());
+                desk.wait();
+                desk.remove(scene);
+            }
+            assert_eq!(desk.stop(), "Field", "{kind}, ends away: {ends_away}");
+        }
+    }
+}
+
+/// The focus of the scene is gone, and the user or the app has moved on before the scene ends.
+#[gpui::test]
+fn a_scene_whose_view_has_gone_leaves_the_user_where_they_are(cx: &mut TestAppContext) {
+    for (kind, present) in [KINDS[0], KINDS[2]] {
+        for (moves_on, expected) in [
+            ("to a button", "Home"),
+            ("to a button and away", "null"),
+            ("to a new field", "Extra"),
+        ] {
+            let mut cx = cx.clone();
+            let mut desk = Desk::new(&mut cx);
+            let scene = desk.open(&present(hiding()));
+            desk.click("hides");
+            assert_eq!(desk.stop(), "null");
+            if moves_on == "to a new field" {
+                desk.app.clone().update_in(desk.cx, |app, window, cx| {
+                    app.has_extra = true;
+                    window.focus(&app.extra, cx);
+                    cx.notify();
+                    scene.update(cx, |scene, cx| {
+                        scene.dismiss(Resolution::UserDismissed, window, cx);
+                    });
+                });
+                desk.wait();
+            } else {
+                desk.click("Home");
+                if expected == "null" {
+                    desk.blur();
+                }
+            }
+            desk.close(scene);
+            assert_eq!(desk.stop(), expected, "{kind}, {moves_on}");
+        }
+    }
+}
+
+/// The user has left the scene for nothing else, while its view is still there.
+#[gpui::test]
+fn a_scene_that_the_user_has_left_gives_no_focus_back(cx: &mut TestAppContext) {
+    for (kind, present) in [KINDS[0], KINDS[2]] {
+        let mut cx = cx.clone();
+        let mut desk = Desk::new(&mut cx);
+        let scene = desk.open(&present(hiding()));
+        desk.tab_to("hides label");
+        desk.blur();
+        desk.close(scene);
+        assert_eq!(desk.stop(), "null", "{kind}");
+    }
+}
+
 /// The user is in another app while this one takes the scene away.
 #[gpui::test]
 fn the_app_has_the_focus_when_its_window_is_active_again(cx: &mut TestAppContext) {

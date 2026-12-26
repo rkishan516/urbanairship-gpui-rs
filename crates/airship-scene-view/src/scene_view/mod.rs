@@ -28,7 +28,7 @@ use gpui::{
 
 use clock::Clock;
 use effects::told;
-pub(crate) use page_drag::{SLIDE, Track};
+pub(crate) use page_drag::{PageTurn, SLIDE, Track};
 use pager_gesture::PagerPress;
 pub(crate) use pager_gesture::{Under, note_front, note_front_button, note_link};
 pub(crate) use selection::{BEHIND, BEHIND_OPACITY, PressOn, Texts};
@@ -252,9 +252,14 @@ impl SceneView {
             }),
             cx.on_focus_lost(window, Self::keep_focus),
             // Tells more than the loss does, but nothing in a window that is not active.
-            cx.on_focus_out(focus, window, |this, _, window, cx| {
-                if this.is_shown() && !this.focus.is_rendered(window) {
+            cx.on_focus_out(focus, window, |this, event, window, cx| {
+                if !this.is_shown() {
+                    return;
+                }
+                if !this.focus.is_rendered(window) {
                     app_focus::restore(&this.focus, window, cx);
+                } else if !this.takes_window() {
+                    app_focus::strand(&this.focus, event.blurred, window, cx);
                 }
             }),
             // Nothing tells of a focus that is lost while the window is not active.
@@ -392,9 +397,22 @@ impl SceneView {
             if !is_left || self.is_click_kept || self.is_kept_inside(node) {
                 return false;
             }
+            // The click of a screen reader comes without a release.
+            let front = self.front.filter(|_| click.up.click_count > 0);
+            if self.is_on_turning_pages(front.map_or(node, |(front, _)| front)) {
+                return false;
+            }
             self.is_click_kept = keeps;
         }
         true
+    }
+
+    /// Whether clicks on `node` are lost, because the pages of a pager that it is on are still on
+    /// their way. Keys and presses do what they always do.
+    pub(crate) fn is_on_turning_pages(&self, node: NodeId) -> bool {
+        let now = self.executor.now();
+        let mut around = self.state.with_parents(node);
+        around.any(|view| (self.pagers.get(&view.id)).is_some_and(|it| it.turn.drops_clicks(now)))
     }
 
     /// A click on `node`, which is tappable. A button leaves one that comes too soon to what it is
@@ -586,18 +604,26 @@ impl SceneView {
             }
             return;
         }
-        if !self.takes_window() {
-            return;
-        }
         let target = window.focus_lost_restore_target(cx);
         let target = target.filter(|target| self.focus.contains(target, window));
+        if !self.takes_window() {
+            app_focus::forget_stranded(&self.focus, window, cx);
+            // In a window that is not active nothing else tells of it.
+            if let Some(view) = window.focused(cx).filter(|_| target.is_some()) {
+                app_focus::strand(&self.focus, view.downgrade(), window, cx);
+            }
+            return;
+        }
         window.focus(&target.unwrap_or_else(|| self.focus.clone()), cx);
     }
 
     /// The scene has closed, so the focus goes back to where it was before.
     fn restore_focus(&self, window: &mut Window, cx: &mut App) {
-        let has_focus = self.focus.contains_focused(window, cx);
-        if self.takes_window() || has_focus || app_focus::has_lost(&self.focus, window, cx) {
+        let is_due = self.takes_window()
+            || self.focus.contains_focused(window, cx)
+            || app_focus::has_lost(&self.focus, window, cx)
+            || app_focus::is_stranded(&self.focus, window, cx);
+        if is_due {
             app_focus::restore(&self.focus, window, cx);
         }
     }
