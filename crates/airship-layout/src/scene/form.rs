@@ -276,7 +276,8 @@ impl SceneState {
         let scope = self.origin(node).scope;
         behaviors.iter().all(|behavior| match behavior {
             EnableBehavior::FormValidation => {
-                scope.form.is_none_or(|it| self.allows_validated_views(it))
+                let form_view = self.form_view_around(node);
+                form_view.is_none_or(|it| self.allows_validated_views(it))
             }
             EnableBehavior::FormSubmission => scope.form.is_none_or(|it| !self.is_submitted(it)),
             EnableBehavior::PagerNext => scope
@@ -288,13 +289,15 @@ impl SceneState {
         })
     }
 
-    /// Whether the form lets a `form_validation` view be used. An immediate
-    /// form goes by the answers that it cannot do without, as they are now.
-    fn allows_validated_views(&self, form: usize) -> bool {
+    /// Whether a form controller lets the `form_validation` views in it be used.
+    /// An immediate one goes by the answers that the form cannot do without, as
+    /// they are now.
+    fn allows_validated_views(&self, form_view: usize) -> bool {
+        let FormView { form, mode, .. } = self.form_views[form_view];
         let it = &self.forms[form];
         let mut fields = it.active.iter().map(|it| &self.fields[*it]);
         !self.is_submitted(form)
-            && match it.mode {
+            && match mode {
                 ValidationMode::OnDemand => {
                     !matches!(it.status, FormStatus::Invalid | FormStatus::Validating)
                 }

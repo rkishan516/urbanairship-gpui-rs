@@ -455,7 +455,9 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
 - `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.
   A `toggle` runs none of them, a `basic_toggle_layout` only `on_edit`.
 - `form_validation` turns a view off while an `on_demand` form is `validating` or `invalid`, and while
-  an `immediate` form lacks an answer that it requires. After the submission it stays off.
+  an `immediate` form lacks an answer that it requires. After the submission it stays off. Where form
+  controllers of one identifier differ in `validation_mode`, each view goes by that of the controller
+  around it, as on web.
 
 Email and SMS need a check by the host (`ValidateInput`), which is asked for 1 s after the last
 keystroke. On `Unavailable` the field has an `error`. The next press of a button asks again, and an

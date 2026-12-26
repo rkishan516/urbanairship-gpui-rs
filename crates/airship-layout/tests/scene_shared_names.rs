@@ -404,6 +404,44 @@ fn an_input_is_validated_in_the_way_of_the_form_view_around_it() {
     assert_eq!(form_status(&stage, "first"), FormStatus::PendingValidation);
 }
 
+/// The views that `form_validation` switches off before and after the checks. The
+/// button of an immediate controller goes by the answers, that of an `on_demand`
+/// one by the verdict, whichever of the two was used last.
+#[test]
+fn form_validation_goes_by_the_way_of_the_form_view_around_it() {
+    let go = |name: &str| button(name, json!({ "enabled": ["form_validation"] }));
+    let part = |mode: &str, name: &str| {
+        let check = button(
+            &format!("check {name}"),
+            json!({ "button_click": ["form_validate"] }),
+        );
+        form(
+            mode,
+            vec![text(name, "text", true), go(&format!("go {name}")), check],
+        )
+    };
+    for (modes, at_open, invalid) in [
+        (["on_demand", "immediate"], [true, false], [false, false]),
+        (["immediate", "on_demand"], [false, true], [false, false]),
+        (["on_demand", "on_demand"], [true, true], [false, false]),
+        (["immediate", "immediate"], [false, false], [false, false]),
+    ] {
+        for used in ["check a", "check b"] {
+            let views = vec![part(modes[0], "a"), part(modes[1], "b")];
+            let mut stage = Stage::new(column(views));
+            let enabled = |stage: &Stage| ["go a", "go b"].map(|it| stage.is_enabled(it));
+            assert_eq!(enabled(&stage), at_open, "{modes:?} at open");
+            stage.tap(used);
+            stage.wait(1.);
+            assert_eq!(enabled(&stage), invalid, "{modes:?} after {used}");
+            stage.type_text("a", "Ada");
+            stage.type_text("b", "Ben");
+            stage.wait(1.);
+            assert_eq!(enabled(&stage), [true, true], "{modes:?} answered");
+        }
+    }
+}
+
 #[test]
 fn child_forms_of_one_name_see_the_same_answers() {
     let mut stage = Stage::new(form(
