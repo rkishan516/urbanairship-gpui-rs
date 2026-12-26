@@ -368,6 +368,60 @@ fn a_box_beside_a_corner_is_cut_at_the_outline_only(cx: &mut TestAppContext) {
     }
 }
 
+/// `item` in a box of 300 by 200 points with corners of 40 points on a white page.
+fn in_rounder_box(item: Value) -> AirshipLayout {
+    let around = json!({ "type": "container", "items": [item], "border": { "radius": 40 } });
+    let size = json!({ "size": { "width": 300, "height": 200 } });
+    let page = centered(sized(json!(300), json!(200), around));
+    let page = json!({ "type": "container", "items": [page] });
+    layout(&modal(size, json!({}), page))
+}
+
+/// The arc of 40 points passes 11.7 points from the corner. The inside of the item begins at 15, and
+/// its own arc of 5 points passes 16.5 points from the corner.
+#[gpui::test]
+fn a_thick_border_keeps_its_own_inside_in_a_rounder_box(cx: &mut TestAppContext) {
+    let line = json!({ "radius": 20, "stroke_width": 15, "stroke_color": hex(BLUE) });
+    let item = merged(empty(RED), json!({ "border": line.clone() }));
+    let item = centered(sized(json!("100%"), json!("100%"), item));
+    let mut other = cx.clone();
+    let mut scene = Scene::settled(&mut other, in_rounder_box(item));
+    let panel = scene.at("panel").origin;
+    let colors = [10., 13., 15.5, 18.].map(|at| scene.color_at(panel + point(px(at), px(at))));
+    assert_eq!(colors, [0xFFFFFF, 0x0000FF, 0x0000FF, 0xFF0000]);
+
+    let picture = json!({
+        "type": "media", "media_type": "image", "media_fit": "center_crop",
+        "url": "https://example.com/a.png",
+    });
+    let items = json!([centered(sized(json!("100%"), json!("100%"), picture))]);
+    let holder = json!({ "type": "container", "border": line, "items": items });
+    let holder = centered(sized(json!("100%"), json!("100%"), holder));
+    let mut scene = Scene::settled(cx, in_rounder_box(holder));
+    let panel = scene.at("panel").origin;
+    let shown = [15.5, 18.].map(|at| scene.shows_picture_at(panel + point(px(at), px(at))));
+    assert_eq!(shown, [false, true]);
+}
+
+/// The item is square and lies 14 points inside a corner whose arc passes 11.7 points from it. Its
+/// shadow goes on for 10 points.
+#[gpui::test]
+fn a_shadow_is_cut_by_the_round_corners_around_it(cx: &mut TestAppContext) {
+    let shadow = json!({ "selectors": [{ "shadow": { "box_shadow": {
+        "color": hex("#00FF00"), "radius": 10, "blur_radius": 0, "offset_x": 0, "offset_y": 0,
+    } } }] });
+    let item = merged(empty(RED), json!({ "shadow": shadow }));
+    let item = merged(
+        centered(sized(json!("100%"), json!("100%"), item)),
+        json!({ "margin": { "top": 14, "start": 14, "bottom": 14, "end": 14 } }),
+    );
+    let mut scene = Scene::settled(cx, in_rounder_box(item));
+    let panel = scene.at("panel").origin;
+    let shadows = [(8., 8.), (13., 13.), (8., 60.)]
+        .map(|(x, y)| scene.shadows_at(panel + point(px(x), px(y))));
+    assert_eq!(shadows, [0, 1, 1]);
+}
+
 /// The arc of these corners passes 17.6 points from each corner of the box.
 fn very_round() -> Value {
     json!({ "border": { "radius": 60, "stroke_width": 10, "stroke_color": hex(BLUE) } })

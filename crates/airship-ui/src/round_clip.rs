@@ -668,7 +668,7 @@ impl<E: Element + Styled> RoundClip<E> {
         let bounds = own.bounds;
         let around = outlines();
         let cut = own.cut_by(&around)?;
-        self.paint_shadows_of(own, window);
+        self.paint_shadows_of(own, &around, window);
         self.fill_inside_faint_border(own, &around, window);
         let mut outlines = around;
         if !cut.is_cut {
@@ -702,6 +702,7 @@ impl<E: Element + Styled> RoundClip<E> {
         }
         color.map(|color| Border {
             around: own,
+            cut: cut.is_cut.then_some(cut),
             outlines,
             widths,
             color: color.opacity(opacity),
@@ -751,7 +752,13 @@ impl<E: Element + Styled> RoundClip<E> {
 
     /// The element would paint them over a background that is painted here, and would not make
     /// them rounder by their spread. They show around the box only, as in CSS.
-    fn paint_shadows_of(&mut self, own: RoundedRect, window: &mut Window) {
+    fn paint_shadows_of(
+        &mut self,
+        own: RoundedRect,
+        outlines: &[RoundedRect],
+        window: &mut Window,
+    ) {
+        let reach = self.shaded(own.bounds);
         let is_opaque = self.is_opaque(window);
         let style = self.element.style();
         let opacity = style.opacity.unwrap_or(1.);
@@ -762,8 +769,16 @@ impl<E: Element + Styled> RoundClip<E> {
         for shadow in &mut below {
             shadow.color = shadow.color.opacity(opacity);
         }
-        if below.is_empty() || is_opaque {
-            return paint_shadows(own.bounds, own.radii, &below, window);
+        if below.is_empty() {
+            return;
+        }
+        let paint = |window: &mut Window| {
+            paint_inside(outlines, reach, window, &mut |window| {
+                paint_shadows(own.bounds, own.radii, &below, window);
+            });
+        };
+        if is_opaque {
+            return paint(window);
         }
         let scale = window.scale_factor();
         let (bounds, _) = on_pixels(own.bounds, Edges::default(), scale);
@@ -773,9 +788,7 @@ impl<E: Element + Styled> RoundClip<E> {
         for part in parts.filter(|part| !part.is_empty()) {
             // GPUI rounds the edges of a mask outwards, also the last digits of a whole pixel.
             let bounds = part.inset(px(0.01));
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                paint_shadows(own.bounds, own.radii, &below, window);
-            });
+            window.with_content_mask(Some(ContentMask { bounds }), paint);
         }
     }
 }
@@ -835,6 +848,8 @@ fn paint_veil(own: RoundedRect, content: Option<RoundedRect>, color: Hsla, windo
 /// A border that is not painted yet.
 struct Border {
     around: RoundedRect,
+    /// What `outlines` leave of the box, if they cut it.
+    cut: Option<Cut>,
     /// Those that cut it.
     outlines: Vec<RoundedRect>,
     widths: Edges<Pixels>,
@@ -843,6 +858,34 @@ struct Border {
 
 impl Border {
     fn paint(self, window: &mut Window) {
+        let Some(cut) = self.cut.filter(|cut| cut.shape.is_some()) else {
+            return self.paint_in_rows(window);
+        };
+        // The rows of pixels in a cut corner have no soft edge, but a fill has. So the parts beside
+        // the inside are filled, and the rows are only for the round corners of the inside.
+        let around = self.around;
+        let (bounds, widths) = on_pixels(around.bounds, self.widths, window.scale_factor());
+        let inside = RoundedRect::new(bounds, around.radii).inside(widths);
+        if inside.bounds.is_empty() {
+            return paint_fill(around, cut, &self.outlines, self.color.into(), window);
+        }
+        for part in strips_around(inside.bounds, bounds) {
+            if !part.is_empty() {
+                let bounds = part.inset(px(0.01));
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    paint_fill(around, cut, &self.outlines, self.color.into(), window);
+                });
+            }
+        }
+        if !inside.is_square() {
+            let bounds = inside.bounds.inset(px(0.01));
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                self.paint_in_rows(window);
+            });
+        }
+    }
+
+    fn paint_in_rows(&self, window: &mut Window) {
         let RoundedRect { bounds, radii } = self.around;
         let nothing = transparent_black();
         paint_inside(&self.outlines, bounds, window, &mut |window| {
