@@ -46,8 +46,11 @@ impl Order {
         let levels = (!is_simple).then(|| {
             let mut levels = BidiInfo::new(text, Some(base_of(is_rtl))).levels;
             // It ends a paragraph, but a browser draws words of one level around it as one run.
+            let mut next = 0;
             for (at, _) in text.match_indices('\r').filter(|it| it.0 > 0) {
-                let next = text.len() - text[at..].trim_start_matches('\r').len();
+                if at >= next {
+                    next = text.len() - text[at..].trim_start_matches('\r').len();
+                }
                 if levels.get(next) == Some(&levels[at - 1]) {
                     levels[at] = levels[at - 1];
                 }
