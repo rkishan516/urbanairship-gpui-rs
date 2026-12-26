@@ -74,12 +74,13 @@ impl RoundedRect {
     }
 
     /// The parts that together have this shape and that GPUI can give to a picture.
-    pub fn picture_parts(self, scale: f32) -> Vec<RoundedRect> {
+    pub fn picture_parts(self, window: &Window) -> Vec<RoundedRect> {
         if suits_quad(self.radii, self.bounds.size) {
             return vec![self];
         }
         let square = |bounds| RoundedRect::new(bounds, Corners::default());
-        let rows = rows(self.bounds, self.radii, scale);
+        let visible = window.content_mask().bounds;
+        let rows = rows(self.bounds, self.radii, visible, window.scale_factor());
         rows.into_iter().map(square).collect()
     }
 
@@ -189,10 +190,12 @@ pub(crate) fn paint_inside(
         return paint(window);
     };
     let visible = bounds.intersect(&outline.bounds);
+    let visible = visible.intersect(&window.content_mask().bounds);
     if visible.is_empty() || outline.rounding_of(visible) == Corners::default() {
         return paint_inside(others, bounds, window, paint);
     }
-    let rows = rows(outline.bounds, outline.radii, window.scale_factor());
+    let scale = window.scale_factor();
+    let rows = rows(outline.bounds, outline.radii, visible, scale);
     for row in rows.into_iter().filter(|row| row.intersects(&visible)) {
         // GPUI rounds the edges of a mask outwards, also the last digits of a whole pixel.
         let bounds = row.inset(px(0.01));
@@ -214,7 +217,7 @@ pub fn paint_picture(image: Arc<RenderImage>, bounds: Bounds<Pixels>, window: &m
     let Some(shown) = picture(frame, bounds) else {
         return;
     };
-    for part in shown.picture_parts(window.scale_factor()) {
+    for part in shown.picture_parts(window) {
         // Fails if the graphics card takes no texture of this size.
         window
             .paint_image(part.bounds, bounds, part.radii, image.clone(), 0, false)

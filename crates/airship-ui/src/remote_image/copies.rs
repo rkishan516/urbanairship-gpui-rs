@@ -49,7 +49,7 @@ impl Copies {
         shown: RoundedRect,
         window: &mut Window,
     ) {
-        for part in shown.picture_parts(window.scale_factor()) {
+        for part in shown.picture_parts(window) {
             self.paint_part(frame, placed, part, window);
         }
     }
