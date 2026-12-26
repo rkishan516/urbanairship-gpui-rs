@@ -1,6 +1,7 @@
 //! Airship Scenes and in-app messages, with no rendering.
 
 mod lossy;
+mod name;
 mod opening;
 mod shuffle;
 mod version;

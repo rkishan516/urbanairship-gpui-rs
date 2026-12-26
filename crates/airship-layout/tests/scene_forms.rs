@@ -441,7 +441,6 @@ fn predicates_read_answers_and_status() {
         stage.state("name")["$forms"]["current"],
         json!({
             "data": {
-                "type": "form",
                 "children": { "name": {
                     "type": "text_input", "value": "", "status": { "type": "pending_validation" }
                 } },

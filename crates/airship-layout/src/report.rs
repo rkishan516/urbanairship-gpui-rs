@@ -9,6 +9,7 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
 use crate::model::{EmailRegistration, SmsRegistration};
+use crate::name;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Report {
@@ -99,8 +100,7 @@ pub struct ViewedPage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormInfo {
-    /// Empty for the display of a form without one, and `undefined` in the
-    /// result of such a form.
+    /// `undefined` for a form without one. The report of its display leaves that out.
     pub identifier: String,
     /// `form` or `nps`.
     pub form_type: &'static str,
@@ -183,6 +183,11 @@ fn with(mut body: Value, key: &str, value: Option<Value>) -> Value {
     body
 }
 
+/// An identifier in a report, which leaves out one that the layout does not have.
+fn given(identifier: &str) -> Option<Value> {
+    name::is_given(identifier).then(|| identifier.into())
+}
+
 impl Report {
     pub fn event_type(&self) -> &'static str {
         match self {
@@ -227,13 +232,19 @@ impl Report {
                 "completed": it.completed,
                 "page_history": ViewedPage::list_to_json(&it.page_history),
             }),
-            Self::PageSwiped(it) => json!({
-                "pager_identifier": it.pager_identifier,
-                "from_page_index": it.from_page_index,
-                "from_page_identifier": it.from_page_identifier,
-                "to_page_index": it.to_page_index,
-                "to_page_identifier": it.to_page_identifier,
-            }),
+            Self::PageSwiped(it) => {
+                let body = json!({
+                    "pager_identifier": it.pager_identifier,
+                    "from_page_index": it.from_page_index,
+                    "to_page_index": it.to_page_index,
+                });
+                let body = with(
+                    body,
+                    "from_page_identifier",
+                    given(&it.from_page_identifier),
+                );
+                with(body, "to_page_identifier", given(&it.to_page_identifier))
+            }
             Self::PagerCompleted(it) => json!({
                 "pager_identifier": it.pager_identifier,
                 "page_identifier": it.page_identifier,
@@ -248,12 +259,8 @@ impl Report {
                 "viewed_pages": ViewedPage::list_to_json(viewed_pages),
             }),
             Self::FormDisplayed(form) => {
-                let name = Some(&form.identifier).filter(|it| !it.is_empty());
-                let body = with(
-                    json!({ "form_type": form.form_type }),
-                    "form_identifier",
-                    name.cloned().map(Value::from),
-                );
+                let body = json!({ "form_type": form.form_type });
+                let body = with(body, "form_identifier", given(&form.identifier));
                 let response_type = form.response_type.clone().map(Value::from);
                 with(body, "form_response_type", response_type)
             }

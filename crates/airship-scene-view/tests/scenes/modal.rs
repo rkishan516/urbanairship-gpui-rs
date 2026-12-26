@@ -138,10 +138,30 @@ fn no_layout_leaves_its_shade_over_the_app(cx: &mut TestAppContext) {
         let mut scene = Scene::open(&mut cx, layout(&view));
         scene.wait(0.5);
         scene.click("no");
-        scene.wait(5.);
+        scene.wait(61.);
         assert!(scene.is_dismissed(), "{duration}");
         scene.click("host");
         assert_eq!(scene.page.read_with(scene.cx, |page, _| page.clicks), 1);
+    }
+}
+
+#[gpui::test]
+fn it_takes_as_long_to_go_as_the_layout_says(cx: &mut TestAppContext) {
+    for seconds in [0.5, 3., 5., 60.] {
+        let effect = json!({ "type": "fade", "duration_milliseconds": seconds * 1000. });
+        let placement = json!({
+            "size": { "width": 300, "height": 200 }, "transition": { "out": effect },
+        });
+        let close = button("no", json!({ "button_click": ["dismiss"] }));
+        let view = modal(placement, json!({}), column(vec![close]));
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, layout(&view));
+        scene.wait(0.5);
+        scene.click("no");
+        scene.wait(seconds - 0.1);
+        assert!(!scene.is_dismissed(), "before {seconds} s");
+        scene.wait(0.2);
+        assert!(scene.is_dismissed(), "after {seconds} s");
     }
 }
 

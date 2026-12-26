@@ -6,7 +6,7 @@
 mod support;
 
 use airship_layout::model::NodeId;
-use airship_layout::scene::{FormStatus, InputVerdict, SceneEffect, SceneEvent};
+use airship_layout::scene::{FormStatus, InputToValidate, InputVerdict, SceneEffect, SceneEvent};
 use serde_json::{Value, json};
 use support::form::{
     answers, check, checkbox, form, form_result, form_status, radio, ran, save, sms, text, toggle,
@@ -404,6 +404,44 @@ fn an_input_is_validated_in_the_way_of_the_form_view_around_it() {
     assert_eq!(form_status(&stage, "first"), FormStatus::PendingValidation);
 }
 
+/// The views that `form_validation` switches off before and after the checks. The
+/// button of an immediate controller goes by the answers, that of an `on_demand`
+/// one by the verdict, whichever of the two was used last.
+#[test]
+fn form_validation_goes_by_the_way_of_the_form_view_around_it() {
+    let go = |name: &str| button(name, json!({ "enabled": ["form_validation"] }));
+    let part = |mode: &str, name: &str| {
+        let check = button(
+            &format!("check {name}"),
+            json!({ "button_click": ["form_validate"] }),
+        );
+        form(
+            mode,
+            vec![text(name, "text", true), go(&format!("go {name}")), check],
+        )
+    };
+    for (modes, at_open, invalid) in [
+        (["on_demand", "immediate"], [true, false], [false, false]),
+        (["immediate", "on_demand"], [false, true], [false, false]),
+        (["on_demand", "on_demand"], [true, true], [false, false]),
+        (["immediate", "immediate"], [false, false], [false, false]),
+    ] {
+        for used in ["check a", "check b"] {
+            let views = vec![part(modes[0], "a"), part(modes[1], "b")];
+            let mut stage = Stage::new(column(views));
+            let enabled = |stage: &Stage| ["go a", "go b"].map(|it| stage.is_enabled(it));
+            assert_eq!(enabled(&stage), at_open, "{modes:?} at open");
+            stage.tap(used);
+            stage.wait(1.);
+            assert_eq!(enabled(&stage), invalid, "{modes:?} after {used}");
+            stage.type_text("a", "Ada");
+            stage.type_text("b", "Ben");
+            stage.wait(1.);
+            assert_eq!(enabled(&stage), [true, true], "{modes:?} answered");
+        }
+    }
+}
+
 #[test]
 fn child_forms_of_one_name_see_the_same_answers() {
     let mut stage = Stage::new(form(
@@ -657,4 +695,90 @@ fn a_form_is_handed_in_the_way_of_the_controller_around_the_button() {
         *children,
         json!({ "own": { "type": "text_input", "value": "" } })
     );
+}
+
+/// The registrations are those of the Web SDK 2.25.2 for the same steps.
+#[test]
+fn inputs_of_one_phone_number_each_show_their_own_country() {
+    enum Step {
+        Pick(&'static str, usize),
+        Type(&'static str, &'static str),
+    }
+    use Step::{Pick, Type};
+
+    let phone = |name: &str, countries: &[&str]| {
+        let locales = countries.iter().map(|country| {
+            let registration = json!({ "type": "opt_in", "sender_id": format!("s{country}") });
+            json!({ "country_code": country, "prefix": "+1", "registration": registration })
+        });
+        let locales: Vec<_> = locales.collect();
+        spot(name, with(sms(false), json!({ "locales": locales })))
+    };
+    for (case, steps, sender, shown) in [
+        ("no pick, in a", vec![Type("a", "2025550123")], "US", [0, 0]),
+        ("no pick, in b", vec![Type("b", "2025550123")], "DE", [0, 0]),
+        (
+            "no pick, in b, then a",
+            vec![Type("b", "20255"), Type("a", "2025550123")],
+            "DE",
+            [0, 0],
+        ),
+        (
+            "b is picked last",
+            vec![Pick("a", 1), Pick("b", 1), Type("a", "2025550123")],
+            "GB",
+            [1, 1],
+        ),
+        (
+            "a is picked last",
+            vec![Pick("b", 1), Pick("a", 2), Type("b", "2025550123")],
+            "CA",
+            [2, 1],
+        ),
+        (
+            "a is picked, b is typed in",
+            vec![Pick("a", 1), Type("b", "2025550123")],
+            "FR",
+            [1, 0],
+        ),
+        (
+            "a is picked after the number",
+            vec![Type("b", "2025550123"), Pick("a", 1)],
+            "FR",
+            [1, 0],
+        ),
+        (
+            "a country that b lacks",
+            vec![Type("b", "2025550123"), Pick("b", 2)],
+            "DE",
+            [0, 0],
+        ),
+    ] {
+        let phones = [phone("a", &["US", "FR", "CA"]), phone("b", &["DE", "GB"])];
+        let views = [&phones[..], &[button("send", json!({}))]].concat();
+        let mut stage = Stage::new(form("immediate", views));
+        for step in steps {
+            match step {
+                Pick(spot, index) => {
+                    let input = at(&stage, spot);
+                    stage.send(SceneEvent::SmsLocaleSelected { input, index });
+                }
+                Type(spot, text) => type_at(&mut stage, spot, text),
+            }
+        }
+        let countries = ["a", "b"].map(|it| stage.scene.sms_locale(at(&stage, it)));
+        assert_eq!(countries, shown, "{case}");
+        stage.wait(1.);
+        let asked = stage.answer_check(InputVerdict::Valid("12025550123".into()));
+        let InputToValidate::Sms {
+            country_code,
+            sender_id,
+            ..
+        } = asked
+        else {
+            panic!("{case}: {asked:?}");
+        };
+        assert_eq!(country_code, sender, "{case}");
+        assert_eq!(sender_id, Some(format!("s{sender}")), "{case}");
+    }
 }

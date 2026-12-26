@@ -19,7 +19,7 @@ use gpui::{
 };
 
 pub(crate) use banner::BannerMotion;
-pub(crate) use transition::{ease, exit_duration};
+pub(crate) use transition::ease;
 
 use crate::draw::can_scroll;
 use crate::scene_view::{Phase, PressOn, SceneView};

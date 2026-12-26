@@ -553,10 +553,10 @@ impl SceneState {
         let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) else {
             return;
         };
-        if !self.is_enabled(node) {
+        let runs_handlers = self.runs_tap_handlers(node);
+        if !self.is_enabled(node) && !runs_handlers {
             return;
         }
-        let runs_handlers = self.runs_tap_handlers(node);
         let mut outcomes: Vec<_> = view
             .common
             .event_handlers

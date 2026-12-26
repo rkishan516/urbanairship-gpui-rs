@@ -228,3 +228,32 @@ fn a_banner_is_due_until_it_is_gone() {
     assert!(!scene.is_open());
     assert_eq!(scene.next_deadline(), None);
 }
+
+/// Web SDK 2.25.2 was seen to take 3, 5 and 60 s where the layout says so.
+#[test]
+fn a_scene_takes_as_long_to_go_as_the_layout_says_and_at_most_a_minute() {
+    let fade =
+        |duration: Value| json!({ "out": { "type": "fade", "duration_milliseconds": duration } });
+    for (kind, transition, millis) in [
+        ("modal", json!(null), 300),
+        (
+            "modal",
+            json!({ "in": { "type": "fade", "duration_milliseconds": 900 } }),
+            300,
+        ),
+        ("modal", fade(json!(0)), 0),
+        ("modal", fade(json!(3000)), 3000),
+        ("modal", fade(json!(5000)), 5000),
+        ("banner", fade(json!(60_000)), 60_000),
+        ("modal", fade(json!(60_001)), 60_000),
+        ("modal", fade(json!(u64::MAX)), 60_000),
+        ("embedded", fade(json!(5000)), 0),
+    ] {
+        let stage = Stage::presented(kind, transition.clone(), button("text", json!({})));
+        assert_eq!(
+            stage.scene.exit_duration(),
+            Duration::from_millis(millis),
+            "{kind} {transition}"
+        );
+    }
+}

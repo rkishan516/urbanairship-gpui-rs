@@ -12,6 +12,7 @@ use crate::model::{
     AiInference, AttributeName, AttributeValue, EmailRegistration, NodeId, SmsLocale,
     SmsRegistration, TextInputType, ToggleLayoutKind, Validation, View, ViewKind,
 };
+use crate::name;
 use crate::predicate::json_equal;
 use crate::report::FormAnswer;
 
@@ -19,12 +20,14 @@ use crate::report::FormAnswer;
 /// form. Outside of a form each input is a field of its own.
 #[derive(Debug, Clone)]
 pub(super) struct Field {
-    /// See `name_or_undefined`.
     pub identifier: String,
     pub form: Option<usize>,
     /// The inputs, and for a child form its controllers. Never empty.
     pub views: Vec<FieldView>,
     pub input: Input,
+    /// The country of a phone number, with its sender: the one picked last in any of the inputs, or
+    /// else that of the input that was typed in first.
+    pub locale: Option<SmsLocale>,
     /// That of the first input until the user answers, then that of the input
     /// that was used last.
     pub rule: Rule,
@@ -50,6 +53,8 @@ pub(super) struct FieldView {
     /// its form.
     pub has_joined: bool,
     pub is_named: bool,
+    /// The country that the input shows, counted into its `locales`.
+    pub locale: usize,
     /// The input as the view sets it up, without an answer.
     input: Input,
     pub rule: Rule,
@@ -115,7 +120,6 @@ pub(super) enum Input {
     Sms {
         text: String,
         locales: Vec<SmsLocale>,
-        locale: usize,
     },
     /// Answered once the child form is submitted.
     ChildForm(usize),
@@ -175,20 +179,10 @@ impl Selection {
     }
 }
 
-/// The Web SDK keeps the state of whatever has no identifier under this name,
-/// and reports it so.
-pub(super) fn name_or_undefined(identifier: &str) -> &str {
-    if identifier.is_empty() {
-        "undefined"
-    } else {
-        identifier
-    }
-}
-
 impl Field {
     fn new(identifier: &str, node: NodeId, scope: Scope, input: Input, rule: Rule) -> Self {
         Self {
-            identifier: name_or_undefined(identifier).to_owned(),
+            identifier: identifier.to_owned(),
             form: scope.form,
             views: vec![FieldView {
                 node,
@@ -196,12 +190,14 @@ impl Field {
                 form_view: None,
                 order: 0,
                 has_joined: false,
-                is_named: !identifier.is_empty(),
+                is_named: name::is_given(identifier),
+                locale: 0,
                 input: input.clone(),
                 rule: rule.clone(),
             }],
             input,
             rule,
+            locale: None,
             is_edited: false,
             check: Check::Idle,
             settled_at: Duration::ZERO,
@@ -228,6 +224,24 @@ impl Field {
         let view = &self.views[index];
         self.input.set_up_like(&view.input);
         self.rule = view.rule.clone();
+        if self.locale.is_none() {
+            self.locale = view.input.locales().first().cloned();
+        }
+    }
+
+    /// Picks a country in the view `index`. Returns whether that is another
+    /// one than it shows.
+    pub fn pick_locale(&mut self, index: usize, locale: usize) -> bool {
+        let view = &mut self.views[index];
+        let Some(picked) = view.input.locales().get(locale) else {
+            return false;
+        };
+        if view.locale == locale {
+            return false;
+        }
+        view.locale = locale;
+        self.locale = Some(picked.clone());
+        true
     }
 
     /// The field a view creates, if it is the kind that does.
@@ -317,7 +331,6 @@ impl Field {
                     TextInputType::Sms => Input::Sms {
                         text,
                         locales: it.locales.clone(),
-                        locale: 0,
                     },
                     TextInputType::Number | TextInputType::Text | TextInputType::TextMultiline => {
                         Input::Text {
@@ -446,7 +459,7 @@ impl Field {
         match &self.input {
             Input::Email { .. } => Some(InputToValidate::Email(text.to_owned())),
             Input::Sms { .. } => {
-                let locale = self.input.locale()?;
+                let locale = self.locale.as_ref()?;
                 let registration = locale.registration.as_ref();
                 Some(InputToValidate::Sms {
                     number: text.to_owned(),
@@ -588,27 +601,14 @@ impl Input {
                     ..
                 },
             ) => registration.clone_from(other),
-            (
-                Self::Sms {
-                    locales, locale, ..
-                },
-                Self::Sms { locales: other, .. },
-            ) => {
-                locales.clone_from(other);
-                if *locale >= locales.len() {
-                    *locale = 0;
-                }
-            }
             _ => {}
         }
     }
 
-    pub fn locale(&self) -> Option<&SmsLocale> {
+    fn locales(&self) -> &[SmsLocale] {
         match self {
-            Self::Sms {
-                locales, locale, ..
-            } => locales.get(*locale),
-            _ => None,
+            Self::Sms { locales, .. } => locales,
+            _ => &[],
         }
     }
 

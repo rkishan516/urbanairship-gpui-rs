@@ -7,6 +7,7 @@ use crate::model::{
     ItemConfig, Label, LayoutColor, LocalizedText, MarkdownOptions, Media, NodeId, Override, Rgba,
     Shadow, StackItem, TextAppearance, UrlOverrides, UrlSelector, ViewKind, resolve_url,
 };
+use crate::name;
 use crate::predicate::applies;
 use crate::shuffle;
 
@@ -250,7 +251,7 @@ impl SceneState {
             ),
             Some(ViewKind::Dropdown(it)) => (
                 it.options.len(),
-                Some(it.identifier.as_str()),
+                Some(it.identifier.as_str()).filter(|it| name::is_given(it)),
                 it.randomize_options,
             ),
             _ => return Vec::new(),

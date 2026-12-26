@@ -618,3 +618,86 @@ fn a_question_counts_once_every_pager_around_it_has_reached_its_page() {
         }
     }
 }
+
+/// Buttons that turn the pages of a tour of three at once, and back again.
+fn three_pages(views: [Value; 3]) -> Value {
+    let [one, two, three] = views;
+    let mut tour = tour(one, two);
+    let items = tour["view"]["items"][0]["view"]["items"].as_array_mut();
+    items
+        .unwrap()
+        .push(json!({ "identifier": "three", "view": three }));
+    let turns = |name: &str, commands: [&str; 2]| {
+        let turns = button(name, json!({ "button_click": commands }));
+        json!({ "size": { "width": "100%", "height": 20 }, "view": turns })
+    };
+    let views = tour["view"]["items"].as_array_mut().unwrap();
+    views.push(turns("two on", ["pager_next", "pager_next"]));
+    views.push(turns("there and back", ["pager_next", "pager_previous"]));
+    tour
+}
+
+#[test]
+fn a_page_turn_repeats_the_verdict_of_the_inputs_that_were_reached() {
+    let input = |name: &str| traced(text(name, "text", false));
+    let pages = || three_pages(["A", "B", "C"].map(input));
+    let beside = form("on_demand", vec![pages(), input("beside"), check()]);
+    let nested = form(
+        "on_demand",
+        vec![three_pages([
+            column(vec![input("A"), check()]),
+            input("B"),
+            input("C"),
+        ])],
+    );
+    let around = three_pages([
+        form("on_demand", vec![input("A"), check()]),
+        label("two", json!({})),
+        label("three", json!({})),
+    ]);
+    let none = Vec::<String>::new();
+    for (view, first, turns) in [
+        (
+            beside,
+            vec!["A valid", "beside valid"],
+            vec![
+                ("next", vec!["A valid", "B valid"]),
+                ("back", vec!["A valid"]),
+                ("there and back", vec![]),
+                ("two on", vec!["A valid", "B valid", "C valid"]),
+                ("back", vec!["A valid", "B valid"]),
+            ],
+        ),
+        (
+            nested,
+            vec!["A valid"],
+            vec![("next", vec!["A valid", "B valid"])],
+        ),
+        (
+            around,
+            vec!["A valid"],
+            vec![("next", vec!["A valid"]), ("back", vec!["A valid"])],
+        ),
+    ] {
+        let mut stage = Stage::new(view);
+        stage.tap("next");
+        stage.tap("back");
+        stage.wait(2.0);
+        assert_eq!(ran(&mut stage), none, "no verdict yet");
+        stage.tap_and_validate("check");
+        assert_eq!(ran(&mut stage), first);
+        for (tap, expected) in turns {
+            stage.tap(tap);
+            assert_eq!(ran(&mut stage), expected, "{tap}");
+        }
+        stage.wait(3.0);
+        assert_eq!(ran(&mut stage), none);
+    }
+
+    let views = vec![pages(), save()];
+    let mut stage = Stage::new(form("on_demand", views));
+    stage.tap_and_validate("save");
+    assert_eq!(ran(&mut stage), ["A valid"]);
+    stage.tap("next");
+    assert_eq!(ran(&mut stage), none, "the form is handed in");
+}

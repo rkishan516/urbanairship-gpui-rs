@@ -9,9 +9,6 @@ use gpui::{Context, Pixels, Point, Size, Window, point, px};
 use crate::scene_view::{Phase, SceneView};
 use crate::style;
 
-/// The app cannot be used while a modal leaves, so that may not take forever.
-const LONGEST_DURATION: u64 = 3000;
-
 /// Fast at first, then slower, from 0 to 1.
 pub(crate) fn ease(part: f32) -> f32 {
     1. - (1. - part.clamp(0., 1.)).powi(3)
@@ -71,33 +68,31 @@ impl Passage {
                 Way::Out => transition.exit,
             }
         };
-        let (stated, default) = match &state.layout().presentation {
+        let (stated, default, enter) = match &state.layout().presentation {
             Presentation::Modal(modal) => {
-                let default = match way {
-                    Way::In => (Motion::Fade, 200),
-                    Way::Out => (Motion::Fade, 300),
-                };
                 let placement = modal.placements.resolve(environment);
-                (stated(placement.transition), default)
+                (stated(placement.transition), Motion::Fade, 200)
             }
             Presentation::Banner(banner) => {
                 let placement = banner.placements.resolve(environment);
-                let default = (Motion::Slide { edge: None }, 300);
-                (stated(placement.transition), default)
+                let default = Motion::Slide { edge: None };
+                (stated(placement.transition), default, 300)
             }
             // The Web SDK ignores the transition of an embedded scene.
             Presentation::Embedded(_) => return None,
         };
-        let duration = stated.and_then(|it| it.duration_milliseconds);
+        let duration = match way {
+            Way::In => {
+                let stated = stated.and_then(|it| it.duration_milliseconds);
+                Duration::from_millis(stated.unwrap_or(enter))
+            }
+            Way::Out => state.exit_duration(),
+        };
         Some(Self {
-            motion: stated.map_or(default.0, |it| it.motion),
-            duration: Duration::from_millis(duration.unwrap_or(default.1).min(LONGEST_DURATION)),
+            motion: stated.map_or(default, |it| it.motion),
+            duration,
         })
     }
-}
-
-pub(crate) fn exit_duration(state: &SceneState) -> Duration {
-    Passage::of(state, Way::Out).map_or(Duration::ZERO, |it| it.duration)
 }
 
 /// Where a scene that comes or goes is right now.

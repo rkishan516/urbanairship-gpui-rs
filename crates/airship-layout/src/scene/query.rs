@@ -9,7 +9,7 @@ use super::form::FormStatus;
 use super::input::option_of;
 use super::{Life, SceneState};
 use crate::environment::Environment;
-use crate::model::{ActionsPayload, AirshipLayout, EventKind, NodeId, View, ViewKind};
+use crate::model::{ActionsPayload, AirshipLayout, EventKind, MediaType, NodeId, View, ViewKind};
 
 /// Where the user is in a pager.
 #[derive(Debug, Clone, PartialEq)]
@@ -153,9 +153,18 @@ impl SceneState {
 
     /// Whether a tap runs the tap handlers of the view. Those of an input go by
     /// its `enabled`, which the input itself does not.
+    ///
+    /// The Web SDK never runs those of a web view or a video, and those of a
+    /// score also once its form is submitted.
     pub(super) fn runs_tap_handlers(&self, node: NodeId) -> bool {
         self.nodes.get(&node).is_some_and(|it| {
-            self.is_enabled(node) && self.allows(&it.view.common.enable_behaviors, node)
+            let has_a_say = match &it.view.kind {
+                ViewKind::WebView(_) => false,
+                ViewKind::Media(it) => it.media_type == MediaType::Image,
+                ViewKind::Score(_) => true,
+                _ => self.is_enabled(node),
+            };
+            has_a_say && self.allows(&it.view.common.enable_behaviors, node)
         })
     }
 
@@ -232,15 +241,9 @@ impl SceneState {
 
     /// The country chosen in an SMS input, counted into `TextInput::locales`.
     pub fn sms_locale(&self, node: NodeId) -> usize {
-        let count = match self.view(node).map(|it| &it.kind) {
-            Some(ViewKind::TextInput(it)) => it.locales.len(),
-            _ => 0,
-        };
-        match self.input(node).map(|(_, field)| &field.input) {
-            // Another input of the same name may have more countries.
-            Some(Input::Sms { locale, .. }) if *locale < count => *locale,
-            _ => 0,
-        }
+        let views = self.input(node).map(|(_, field)| &field.views);
+        let view = views.and_then(|it| it.iter().find(|it| it.node == node));
+        view.map_or(0, |it| it.locale)
     }
 
     /// The choice of a dropdown, counted into `Dropdown::options`.

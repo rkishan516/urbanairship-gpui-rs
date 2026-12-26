@@ -906,6 +906,72 @@ fn the_tap_handler_of_an_input_goes_by_its_enabled_list() {
     }
 }
 
+/// The views that a submission switches off, and those that never had a say, as
+/// clicks beside the numbers of a score and on the frames of players showed.
+#[test]
+fn what_a_view_does_with_a_tap_of_its_own_before_and_after_the_submission() {
+    let media = |kind: &str| {
+        json!({
+            "type": "media", "identifier": kind, "media_type": kind,
+            "url": format!("https://example.com/{kind}"), "media_fit": "center_inside",
+        })
+    };
+    let cases = [
+        ("score", score("score"), [true, true]),
+        ("text", text("text", "text", false), [true, false]),
+        ("toggle", toggle("toggle", false), [true, false]),
+        ("label", label("label", json!({})), [true, true]),
+        ("image", media("image"), [true, true]),
+        ("video", media("video"), [false, false]),
+        ("youtube", media("youtube"), [false, false]),
+        ("vimeo", media("vimeo"), [false, false]),
+        (
+            "web",
+            json!({ "type": "web_view", "url": "web" }),
+            [false, false],
+        ),
+    ];
+    for (name, view, runs) in cases {
+        let handler = json!({ "event_handlers": [
+            { "type": "tap", "actions": { "tapped": name } }
+        ] });
+        let mut views = vec![with(view, handler), text("note", "text", false), save()];
+        if name != "score" {
+            views.push(score("stars"));
+        }
+        let mut stage = Stage::new(form("on_demand", views));
+        for (sent, runs) in [false, true].into_iter().zip(runs) {
+            if sent {
+                let score = if name == "score" { "score" } else { "stars" };
+                choose_score(&mut stage, score, 7);
+                stage.tap_and_validate("save");
+                assert_eq!(form_status(&stage, "note"), FormStatus::Submitted);
+            }
+            stage.take();
+            assert_eq!(
+                stage.scene.is_tappable(stage.id(name)),
+                runs,
+                "{name} {sent}"
+            );
+            stage.tap(name);
+            assert_eq!(
+                stage.take_actions().len(),
+                usize::from(runs),
+                "{name} {sent}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_score_takes_no_number_after_the_submission() {
+    let mut stage = Stage::new(form("on_demand", vec![score("score"), save()]));
+    choose_score(&mut stage, "score", 7);
+    stage.tap_and_validate("save");
+    choose_score(&mut stage, "score", 3);
+    assert_eq!(answers(&stage, "score")["score"]["value"], json!(7));
+}
+
 #[test]
 fn every_change_of_an_answer_runs_on_edit() {
     for mode in MODES {
@@ -1009,7 +1075,7 @@ fn an_input_that_comes_into_play_later_learns_the_verdict_then() {
     stage.wait(1.0);
     assert_eq!(ran(&mut stage), ["first valid"]);
     stage.tap("next");
-    assert_eq!(ran(&mut stage), ["second error"]);
+    assert_eq!(ran(&mut stage), ["first valid", "second error"]);
     assert_eq!(form_status(&stage, "second"), FormStatus::Valid);
 
     // The form was found right without the second page, so it goes out.
@@ -1158,6 +1224,26 @@ fn a_child_form_shows_its_answers_to_its_parent_once_it_is_handed_in() {
             "children": { "stars": { "type": "score", "value": 9 } },
         })
     );
+}
+
+/// Android has both, the Web SDK neither.
+#[test]
+fn the_state_of_a_form_names_neither_its_type_nor_its_score() {
+    for more in [
+        json!({ "type": "form_controller" }),
+        json!({ "type": "nps_form_controller", "nps_identifier": "stars" }),
+    ] {
+        let stage = Stage::new(with(form("on_demand", vec![score("stars")]), more));
+        assert_eq!(
+            stage.state("stars")["$forms"]["current"],
+            json!({
+                "data": { "children": { "stars": {
+                    "type": "score", "status": { "type": "pending_validation" },
+                } } },
+                "status": { "type": "pending_validation" },
+            })
+        );
+    }
 }
 
 /// What the layout calls its answers decides, not the type of the view. An NPS

@@ -10,8 +10,8 @@ use super::graphic::{Background, Bindings};
 use super::outcome::{ActionsPayload, Outcome, Outcomes, StateAction};
 use super::style::Direction;
 use super::view::{LocalizedText, View};
-use crate::lossy;
 use crate::predicate::Predicate;
+use crate::{lossy, name};
 
 /// Shows one of its pages at a time.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -40,7 +40,7 @@ pub struct DisableSwipe {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "PagerItemWire")]
 pub struct PagerItem {
-    /// Empty if the page has none. Anything but a text is written as JSON.
+    /// `undefined` if the page has none. Anything but a text is written as JSON.
     pub identifier: String,
     /// Run every time the page is shown.
     pub on_display: Vec<Outcome>,
@@ -54,7 +54,7 @@ pub struct PagerItem {
 
 #[derive(Deserialize)]
 struct PagerItemWire {
-    #[serde(default, deserialize_with = "text_of")]
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     identifier: String,
     #[serde(default, deserialize_with = "lossy::optional_list")]
     display_outcomes: Option<Vec<Outcome>>,
@@ -69,16 +69,6 @@ struct PagerItemWire {
     #[serde(default, deserialize_with = "lossy::field")]
     branching: PageBranchingWire,
     view: Arc<View>,
-}
-
-fn text_of<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    Ok(
-        match lossy::with_whole_numbers(Value::deserialize(deserializer)?) {
-            Value::Null => String::new(),
-            Value::String(text) => text,
-            other => other.to_string(),
-        },
-    )
 }
 
 #[derive(Default, Deserialize)]
@@ -297,8 +287,8 @@ impl<'de> Deserialize<'de> for Gesture {
 /// Owns the page position for the pager and indicators below it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PagerController {
-    /// Empty if the layout has none.
-    #[serde(default, deserialize_with = "lossy::field")]
+    /// `undefined` if the layout has none.
+    #[serde(default = "name::undefined", deserialize_with = "name::text_of")]
     pub identifier: String,
     /// Present on pagers whose path depends on the view state.
     #[serde(default, deserialize_with = "lossy::field")]

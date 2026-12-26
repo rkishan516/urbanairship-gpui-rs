@@ -6,7 +6,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
-use super::field::{Field, FieldStatus, Input, name_or_undefined};
+use super::field::{Field, FieldStatus, Input};
 use super::outcome::{Origin, PendingTap};
 use super::protocol::{AttributeChange, ChannelRegistration, SceneEffect};
 use super::tree::Scope;
@@ -14,6 +14,7 @@ use super::{Life, SceneState};
 use crate::model::{
     EnableBehavior, FormController, FormKind, NodeId, RegistrationOverrides, ValidationMode,
 };
+use crate::name;
 use crate::report::{
     AnswerDetail, Cause, FormAnswer, FormContext, FormInfo, FormResult, Registered, Report,
 };
@@ -65,11 +66,14 @@ pub(super) struct FormView {
     is_displayed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// An input that hears the verdict of its form, and hears it again when one of its `pages` changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Listener {
     field: usize,
     /// Position in `Field::views`.
     view: usize,
+    /// Where the pagers around it are, from the inside.
+    pages: Vec<Option<usize>>,
 }
 
 /// Who reads a form result.
@@ -276,7 +280,8 @@ impl SceneState {
         let scope = self.origin(node).scope;
         behaviors.iter().all(|behavior| match behavior {
             EnableBehavior::FormValidation => {
-                scope.form.is_none_or(|it| self.allows_validated_views(it))
+                let form_view = self.form_view_around(node);
+                form_view.is_none_or(|it| self.allows_validated_views(it))
             }
             EnableBehavior::FormSubmission => scope.form.is_none_or(|it| !self.is_submitted(it)),
             EnableBehavior::PagerNext => scope
@@ -288,13 +293,15 @@ impl SceneState {
         })
     }
 
-    /// Whether the form lets a `form_validation` view be used. An immediate
-    /// form goes by the answers that it cannot do without, as they are now.
-    fn allows_validated_views(&self, form: usize) -> bool {
+    /// Whether a form controller lets the `form_validation` views in it be used.
+    /// An immediate one goes by the answers that the form cannot do without, as
+    /// they are now.
+    fn allows_validated_views(&self, form_view: usize) -> bool {
+        let FormView { form, mode, .. } = self.form_views[form_view];
         let it = &self.forms[form];
         let mut fields = it.active.iter().map(|it| &self.fields[*it]);
         !self.is_submitted(form)
-            && match it.mode {
+            && match mode {
                 ValidationMode::OnDemand => {
                     !matches!(it.status, FormStatus::Invalid | FormStatus::Validating)
                 }
@@ -381,22 +388,28 @@ impl SceneState {
     }
 
     /// Works out which fields count. One that joins a form after its
-    /// validation, or comes back to it, learns the verdict at once.
+    /// validation, or comes back to it, learns the verdict at once. So does one in a pager that was
+    /// turned.
     fn refresh_active(&mut self, form: usize) -> bool {
         let active: Vec<_> = (0..self.fields.len())
             .filter(|it| self.fields[*it].form == Some(form) && self.is_active(*it))
             .collect();
         let listening = self.listeners(&active);
+        let is_turning = self.is_turning();
         let it = &mut self.forms[form];
         let has_changed = it.active != active;
         it.active = active;
+        if is_turning {
+            // Only the page where the turn ends counts.
+            return has_changed;
+        }
         let before = std::mem::replace(&mut it.listening, listening.clone());
         if matches!(
             it.status,
             FormStatus::Valid | FormStatus::Invalid | FormStatus::Error
         ) {
             for listener in listening.into_iter().filter(|it| !before.contains(it)) {
-                self.run_verdict_signal(listener);
+                self.run_verdict_signal(&listener);
             }
         }
         has_changed
@@ -412,8 +425,11 @@ impl SceneState {
             }
             for (view, it) in self.fields[*field].views.iter().enumerate() {
                 if self.is_built(it.node) {
-                    let field = *field;
-                    listeners.push(Listener { field, view });
+                    listeners.push(Listener {
+                        field: *field,
+                        view,
+                        pages: self.pages_around(it.scope.pager),
+                    });
                 }
             }
         }
@@ -527,7 +543,7 @@ impl SceneState {
         };
         self.forms[form].status = status;
         for listener in self.forms[form].listening.clone() {
-            self.run_verdict_signal(listener);
+            self.run_verdict_signal(&listener);
         }
         let waiting = std::mem::take(&mut self.forms[form].waiting);
         if status == FormStatus::Valid && !waiting.is_empty() {
@@ -539,7 +555,7 @@ impl SceneState {
 
     /// Runs `on_valid` or `on_error` of an input whose form was validated. A
     /// toggle has neither on the web, nor has a text input without a name.
-    fn run_verdict_signal(&mut self, listener: Listener) {
+    fn run_verdict_signal(&mut self, listener: &Listener) {
         let field = &self.fields[listener.field];
         let view = &field.views[listener.view];
         let Some(form) = field.form else { return };
@@ -588,7 +604,6 @@ impl SceneState {
     fn report_of(&self, form: usize) -> Option<FormResult> {
         let mut result = self.form_result(form, Reader::Airship);
         result.form = self.forms[form].info();
-        result.form.identifier = name_or_undefined(&result.form.identifier).to_owned();
         if result.form.form_type == "nps" {
             return result.score_id.is_some().then_some(result);
         }
@@ -651,8 +666,8 @@ impl SceneState {
                     .resolve_email(&field.identifier, registration.as_ref(), state)
                     .map(Registered::Email)
             }
-            input @ Input::Sms { .. } => {
-                let sender = input.locale()?.registration.clone();
+            Input::Sms { .. } => {
+                let sender = field.locale.as_ref()?.registration.clone();
                 sender.map(Registered::Sms)
             }
             _ => None,
@@ -723,22 +738,21 @@ impl SceneState {
         views.any(|it| it.has_joined && is_around(it.form_view))
     }
 
-    /// Nothing tells of a form without an identifier, nor that one was handed in
+    /// Nothing tells of a form without an identifier or with an empty one, nor that one was handed in
     /// to the form around it.
     pub(super) fn form_context(&self, form: usize) -> Option<FormContext> {
         let is_submitted = self.sent_from(form).is_some_and(|it| !it.is_child);
         let form = self.forms[form].info();
-        (!form.identifier.is_empty()).then_some(FormContext { form, is_submitted })
+        name::is_told_in_contexts(&form.identifier).then_some(FormContext { form, is_submitted })
     }
 
-    /// `$forms.current` in `form`. Views outside all forms, or in one without an
-    /// identifier, hear of the form that was built first, which can be one that
-    /// has nothing to say.
+    /// `$forms.current` in `form`. Views outside all forms, or in one that is not
+    /// told of, hear of the form that was built first, which can be one that has nothing to say.
     pub(super) fn form_payload(&self, form: Option<usize>) -> Value {
-        let is_named = |it: &usize| !self.forms[*it].identifier.is_empty();
+        let is_told = |it: &usize| name::is_told_in_contexts(&self.forms[*it].identifier);
         let first = || self.built_forms.first().copied();
-        let index = form.filter(is_named).or_else(first).filter(is_named);
-        let Some((index, form)) = index.map(|it| (it, &self.forms[it])) else {
+        let index = form.filter(is_told).or_else(first).filter(is_told);
+        let Some(form) = index.map(|it| &self.forms[it]) else {
             return json!({
                 "data": { "children": {} },
                 "status": { "type": FormStatus::PendingValidation.as_str() },
@@ -756,13 +770,10 @@ impl SceneState {
             }
             field.enter(&mut children, payload);
         }
-        let mut data = json!({ "type": form.kind.as_str() });
-        data["children"] = children.into_iter().collect();
-        if let Some(score_id) = form.kind.score_id() {
-            data["score_id"] = score_id.into();
-        }
-        let mut payload = json!({ "status": { "type": self.forms[index].status.as_str() } });
-        payload["data"] = data;
-        payload
+        let children: Value = children.into_iter().collect();
+        json!({
+            "data": { "children": children },
+            "status": { "type": form.status.as_str() },
+        })
     }
 }
