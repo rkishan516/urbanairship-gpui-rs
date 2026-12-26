@@ -524,13 +524,13 @@ class Pictures(unittest.TestCase):
         return small.resize(SIZE, Image.Resampling.BICUBIC)
 
     def on_photo(self, kind, *strokes, ink=WHITE, at=(0, 0), width=2):
-        """Strokes over such a picture, which may lie between the pixels."""
+        """Strokes over such a picture, or over one of your own, which may lie between the pixels."""
         mask = Image.new("L", (SIZE[0] * 8, SIZE[1] * 8), 0)
         draw = ImageDraw.Draw(mask)
         for line in strokes:
             draw.line([((48 + x + at[0]) * 8, (28 + y + at[1]) * 8) for x, y in line],
                       fill=255, width=width * 8)
-        made = self.photo(kind)
+        made = kind.copy() if isinstance(kind, Image.Image) else self.photo(kind)
         made.paste(ink, (0, 0), mask.resize(SIZE, Image.Resampling.BOX))
         return made
 
@@ -597,6 +597,28 @@ class Pictures(unittest.TestCase):
                     if code:
                         self.assertIn("the icon of icon 28x28 at 46,26 looks different on its "
                                       "picture", err)
+
+    def test_a_hard_edge_of_the_picture_does_not_hide_what_stands_beside_it(self):
+        water = picture(*((step, 0, 1, SIZE[1], (20, 35 + step // 4, 60 + step // 4))
+                          for step in range(SIZE[0])), (72, 0, 48, SIZE[1], WHITE))
+        for kind, what in (("icon", self.CROSS), ("label", self.WORD)):
+            shown = self.save("tree.json", tree((kind, 46, 26, 28, 28, True)))
+
+            def shot(*strokes, ink=(60, 88, 112)):
+                return self.on_photo(water, *strokes, ink=ink)
+
+            one = shot(*what)
+            for name, second, code in (
+                ("the same", one, 0),
+                ("a shade lighter", shot(*what, ink=(63, 91, 115)), 0),
+                ("none", shot(), 1),
+                ("another", shot(*self.CHECK), 1),
+            ):
+                with self.subTest(kind=kind, second=name):
+                    said, _report, err = self.compare(
+                        one, second, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(said, code, err)
 
     def test_what_nothing_tells_from_its_picture_is_named_and_is_no_pass(self):
         shown = self.save("tree.json", tree(

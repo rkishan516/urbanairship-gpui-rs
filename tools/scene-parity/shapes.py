@@ -66,11 +66,13 @@ GAP_SHARE = 0.6
 RING_REACH = 5
 
 # What stands on a picture has no ground to take its ink from. So the two places are laid over each
-# other, softened by a pixel and with a pixel of play, and the largest difference that is left is
-# taken as a share of their contrast, which is how far a pixel is from the mean around it. Measured
-# on six pictures in a light and a dark scheme: equal texts stay under 0.36 and changed ones begin
-# at 0.39, equal icons stay under 0.21 and changed ones begin at 0.30.
+# other, softened by a pixel and with a pixel of play, and each difference that is left is taken as
+# a share of the contrast near it, which is how far a pixel is from the mean around it. The contrast
+# of the whole place would count a hard edge of the picture beside a pale icon. Measured with 200
+# places that both programs draw alike: texts stay under 0.36 and icons under 0.24. Changed icons
+# begin at 0.30. Of the changed texts some lie below the limit of 0.38.
 SOFTENED = ImageFilter.BoxBlur(1)
+NEAR_CONTRAST = ImageFilter.MaxFilter(11)
 AROUND = ImageFilter.BoxBlur(8)
 PICTURE_MARGIN = 8
 # Two letters in one place even out their difference when it is softened, and a paler colour hides
@@ -229,20 +231,22 @@ class OnPicture:
         return near, stands_out
 
     def compare(self):
-        """The largest difference as a share of the contrast, and the densest share of pixels with
-        a colour that the other picture lacks there."""
+        """The largest difference as a share of the contrast near it, and the densest share of
+        pixels with a colour that the other picture lacks there."""
         left, top, right, bottom = self.around
         area, other = self.areas[0], self.pictures[1]
         soft = area.filter(SOFTENED)
         strong = [255 if value > OUTSIDE else 0 for value in range(256)]
+        contrasts = self.within(ImageChops.lighter(*self.sharp)).filter(NEAR_CONTRAST).tobytes()
         apart_by, outside = [], []
         for dx, dy in itertools.product((-1, 0, 1), repeat=2):
             second = other.crop((left + dx, top + dy, right + dx, bottom + dy))
             off = largest_channel(ImageChops.difference(soft, second.filter(SOFTENED)))
-            apart_by.append(self.within(off).getextrema()[1])
+            apart_by.append(max(value / max(contrast, LEAST_CONTRAST) for value, contrast
+                                in zip(self.within(off).tobytes(), contrasts)))
             beyond = ImageChops.lighter(outside_of(area, second), outside_of(second, area))
             outside.append(densest(self.within(beyond.point(strong))))
-        return min(apart_by) / max(self.contrast, LEAST_CONTRAST), min(outside)
+        return min(apart_by), min(outside)
 
 
 def centres_of(ink):
