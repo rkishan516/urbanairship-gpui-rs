@@ -246,12 +246,14 @@ impl Flow {
         let max_lines = max_lines.unwrap_or(usize::MAX);
         let mut broken = Vec::new();
         let mut start = 0;
-        for line in source.text.split_terminator('\n') {
+        for line in source.text.split_inclusive('\n') {
             if broken.len() > max_lines {
                 break;
             }
-            source.break_line(start..start + line.len(), width, window, &mut broken);
-            start += line.len() + 1;
+            // A browser has no place between `\r` and the end of its line.
+            let end = start + line.trim_end_matches(['\r', '\n']).len();
+            source.break_line(start..end, width, window, &mut broken);
+            start += line.len();
         }
         let truncated = broken.len() > max_lines;
         broken.truncate(max_lines);
@@ -394,7 +396,8 @@ impl Flow {
         let mut rows = self.rows.iter();
         let mut row = rows.next()?;
         for other in rows {
-            if distance(other) < distance(row) {
+            // On the border of two rows a press is in the lower one.
+            if distance(other) <= distance(row) {
                 row = other;
             }
         }
