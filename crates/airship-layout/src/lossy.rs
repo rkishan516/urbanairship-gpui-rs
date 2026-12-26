@@ -3,7 +3,7 @@
 use indexmap::IndexMap;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// Decodes a field, or its default when the value has the wrong shape.
 pub(crate) fn field<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -16,7 +16,7 @@ where
 }
 
 /// Decodes an object that says in `type` what it is. One that says none of the `known` names counts
-/// as `otherwise`.
+/// as `otherwise`, and so does any other value but null.
 pub(crate) fn tagged<'de, D, T>(
     deserializer: D,
     known: &[&str],
@@ -26,7 +26,10 @@ where
     D: Deserializer<'de>,
     T: DeserializeOwned,
 {
-    let mut value = Value::deserialize(deserializer)?;
+    let mut value = match Value::deserialize(deserializer)? {
+        value @ (Value::Null | Value::Object(_)) => value,
+        _ => Value::Object(Map::new()),
+    };
     if let Value::Object(object) = &mut value {
         let stated = object.get("type").and_then(Value::as_str);
         if !stated.is_some_and(|it| known.contains(&it)) {

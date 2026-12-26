@@ -349,7 +349,12 @@ impl View {
 
 impl<'de> Deserialize<'de> for View {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Map::deserialize(deserializer).map(Self::now_or_later)
+        let object = match Value::deserialize(deserializer)? {
+            // To the Web SDK a list is an object without a type.
+            Value::Array(_) => Map::new(),
+            value => Map::deserialize(value).map_err(D::Error::custom)?,
+        };
+        Ok(Self::now_or_later(object))
     }
 }
 
@@ -462,7 +467,7 @@ impl ViewKind {
             value["type"] = empty.into();
             value["items"] = Value::Array(Vec::new());
         }
-        if view_type == "media" && value["media_type"] == "video" && value["url"].is_null() {
+        if view_type == "media" && value["media_type"] == "video" && !value["url"].is_string() {
             value["url"] = "".into();
         }
         match empty.unwrap_or(view_type) {
@@ -583,7 +588,8 @@ fn without_its_picture(view_type: &str, value: &Value) -> Option<&'static str> {
             is_empty.then_some("empty_view")
         }
         "image_button" => {
-            let image = value.get("image").filter(|it| it.is_object())?;
+            let image = value.get("image");
+            let image = image.filter(|it| it.is_object() || it.is_array())?;
             let is_empty = match image.get("type").and_then(Value::as_str) {
                 Some("icon") => has_no_icon(image),
                 Some("url") => image.get("url").is_none(),

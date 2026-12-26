@@ -23,6 +23,8 @@ const SHOWN_ALL_THE_SAME: &[(&str, &str)] = &[
 #[derive(Deserialize)]
 struct Outcomes {
     bases: IndexMap<String, Value>,
+    /// Bases that are a whole layout.
+    layouts: IndexMap<String, Value>,
     cases: Vec<Case>,
 }
 
@@ -62,34 +64,41 @@ fn changed(mut view: Value, case: &Case) -> Value {
     view
 }
 
-fn opens(view: &Value) -> bool {
+fn beside_words(view: Value) -> Value {
     let words = json!({
         "type": "label", "text": "Beside",
         "text_appearance": { "font_size": 14, "color": { "default": { "hex": "#000000" } } },
     });
-    let row = |view: &Value| json!({ "size": { "width": "100%", "height": "auto" }, "view": view });
-    let layout = AirshipLayout::from_value(json!({
+    let row = |view: Value| json!({ "size": { "width": "100%", "height": "auto" }, "view": view });
+    json!({
         "version": 1,
         "presentation": {
             "type": "modal",
             "default_placement": { "size": { "width": "100%", "height": "100%" } },
         },
         "view": {
-            "type": "linear_layout", "direction": "vertical", "items": [row(&words), row(view)],
+            "type": "linear_layout", "direction": "vertical", "items": [row(words), row(view)],
         },
-    }));
-    layout.unwrap().stopping_views().is_empty()
+    })
+}
+
+fn opens(outcomes: &Outcomes, case: &Case) -> bool {
+    let layout = match outcomes.layouts.get(&case.base) {
+        Some(layout) => changed(layout.clone(), case),
+        None => beside_words(changed(outcomes.bases[&case.base].clone(), case)),
+    };
+    AirshipLayout::from_value(layout).is_ok_and(|it| it.stopping_views().is_empty())
 }
 
 #[test]
 fn a_scene_opens_wherever_the_web_shows_it() {
     let outcomes: Outcomes =
         serde_json::from_str(include_str!("fixtures/web_outcomes.json")).unwrap();
-    assert!(outcomes.cases.len() > 200);
+    assert!(outcomes.cases.len() > 400);
     let mut refused = Vec::new();
     let mut shown = Vec::new();
     for case in &outcomes.cases {
-        let opens = opens(&changed(outcomes.bases[&case.base].clone(), case));
+        let opens = opens(&outcomes, case);
         if case.at.is_none() {
             assert!(case.shows && opens, "a control: {case:?}");
         }

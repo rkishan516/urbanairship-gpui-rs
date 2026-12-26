@@ -10,12 +10,13 @@ use crate::environment::{Environment, Platform};
 use crate::lossy;
 
 /// A width or height.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Dimension {
     Points(f64),
     /// Percent of the parent, 0 to 100.
     Percent(f64),
     /// As large as the content needs.
+    #[default]
     Auto,
 }
 
@@ -89,10 +90,12 @@ impl Size {
     };
 }
 
-/// The size of a presentation, with limits.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+/// The size of a presentation, with limits. What cannot be read is as large as the content needs.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 pub struct ConstrainedSize {
+    #[serde(default, deserialize_with = "lossy::field")]
     pub width: Dimension,
+    #[serde(default, deserialize_with = "lossy::field")]
     pub height: Dimension,
     #[serde(default, deserialize_with = "lossy::field")]
     pub min_width: Option<Dimension>,

@@ -28,7 +28,7 @@ pub struct FormController {
     pub kind: FormKind,
     /// `submit_event` on a form that reports by itself. Absent on a form whose
     /// answers go to the form around it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "submit")]
     pub submit: Option<String>,
     /// Copied into reports.
     #[serde(default, deserialize_with = "lossy::field")]
@@ -41,6 +41,16 @@ pub struct FormController {
     #[serde(default, deserialize_with = "lossy::field")]
     pub registration_overrides: RegistrationOverrides,
     pub view: Arc<View>,
+}
+
+/// To the Web SDK, a form reports by itself as soon as `submit` says anything at all.
+fn submit<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Null | Value::Bool(false) => None,
+        Value::Number(it) if it.as_f64() == Some(0.0) => None,
+        Value::String(it) => Some(it).filter(|it| !it.is_empty()),
+        other => Some(other.to_string()),
+    })
 }
 
 impl FormController {

@@ -1,5 +1,6 @@
 //! Icons, shapes, images and backgrounds.
 
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -136,16 +137,39 @@ pub struct Bindings {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToggleStyle {
-    Switch { toggle_colors: SwitchColors },
-    Checkbox { bindings: Box<Bindings> },
+    Switch {
+        #[serde(deserialize_with = "switch_colors")]
+        toggle_colors: SwitchColors,
+    },
+    Checkbox {
+        bindings: Box<Bindings>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SwitchColors {
-    #[serde(default = "unpainted", deserialize_with = "or_unpainted")]
+    /// The Web SDK shows a switch with an `on` that is no colour, and fails when it is turned on.
+    #[serde(default = "unpainted", deserialize_with = "or_nothing")]
     pub on: LayoutColor,
     #[serde(default = "unpainted", deserialize_with = "or_unpainted")]
     pub off: LayoutColor,
+}
+
+fn or_nothing<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LayoutColor, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(or_unpainted(value).unwrap_or_else(|_| unpainted()))
+}
+
+/// What is no object has no colours. Only a switch without any value is an error.
+fn switch_colors<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SwitchColors, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() || value.is_object() {
+        return SwitchColors::deserialize(value).map_err(D::Error::custom);
+    }
+    Ok(SwitchColors {
+        on: unpainted(),
+        off: unpainted(),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]

@@ -192,7 +192,11 @@ pub struct GridConfig {
 /// draws them on top of each other in one row.
 fn columns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<GridColumns, D::Error> {
     const NONE: GridColumns = GridColumns::Fixed { count: 0 };
-    let mut object: Map<String, Value> = Map::deserialize(deserializer)?;
+    let mut object = match Value::deserialize(deserializer)? {
+        Value::Null => return Err(D::Error::custom("no columns")),
+        Value::Object(object) => object,
+        _ => return Ok(NONE),
+    };
     if object.get("type").is_some_and(|it| it == "fit") {
         let width = object.get("min_width").filter(|it| !it.is_null());
         let width = width.ok_or_else(|| D::Error::missing_field("min_width"))?;
@@ -371,7 +375,17 @@ pub struct AsyncViewController {
     pub request: AsyncViewRequest,
     #[serde(default, deserialize_with = "lossy::field")]
     pub retry: RetryPolicy,
+    #[serde(deserialize_with = "placeholder")]
     pub placeholder: Arc<View>,
+}
+
+/// What is no view leaves the place empty.
+fn placeholder<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<View>, D::Error> {
+    let value = match Value::deserialize(deserializer)? {
+        value @ (Value::Null | Value::Object(_)) => value,
+        _ => Value::Object(Map::new()),
+    };
+    Arc::deserialize(value).map_err(D::Error::custom)
 }
 
 /// Web reads a `url` whatever the `type`, and takes a false `auth` for none. What it cannot sign it

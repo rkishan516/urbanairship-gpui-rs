@@ -120,7 +120,9 @@ The Web SDK places an embedded scene by these rules, measured in 2.25.2:
 - Position: `horizontal` is `start`, `center`, `end`; `vertical` is `top`, `center`, `bottom`.
 - Margin: `top`, `bottom`, `start`, `end`.
 - Colour: `{"default": {"type": "hex", "hex": "#112233", "alpha": 1}, "selectors": [{"dark_mode": true, "color": {..}}]}`,
-  or a reference to a name in `references.colors`. `SceneState::color` resolves both.
+  or a reference to a name in `references.colors`. `SceneState::color` resolves both. A `hex` can have
+  3, 4, 6, 7 or 8 digits. Four are red, green, blue and alpha, eight begin with alpha, and both make the
+  `alpha` beside them count for nothing. The seventh digit is ignored.
 - Border: `radius` or `corner_radius: {top_left, ..}`, `stroke_width`, `stroke_color`.
 - Shadow: `selectors: [{"platform": "web", "shadow": {"box_shadow": {color, radius, blur_radius, offset_x, offset_y}}}]`.
   `radius` is the spread.
@@ -199,10 +201,10 @@ not know. Both was measured with a picture that loads. A video that has no fit l
 `custom_view` properties keep their JSON types, as on the web. `airship-gpui` hands them to a
 `CustomViewDelegate` as text, a value that is not text as its JSON.
 
-### Views that lack a part
+### Views that lack a part or have a wrong one
 
 Web SDK 2.25.2 shows a scene in spite of these gaps, and so does this. Null counts as absent. The table was
-measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 261 cases.
+measured part by part; `crates/airship-layout/tests/fixtures/web_outcomes.json` holds all cases.
 
 | Without | Shows |
 | --- | --- |
@@ -219,7 +221,20 @@ measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 2
 | `label` of an option of a dropdown, `preset` of its `options` | an option without words, no options |
 | `type` or `count` in the `columns` of a grid | one column. Web draws the cells on top of each other. |
 
-This shows a few scenes of which web shows nothing: it leaves out an item that is null or no
+A value of a wrong kind is read as web reads it:
+
+| Value | Read as |
+| --- | --- |
+| a `hex` or an `alpha` that is none, such as `"red"` | black. A bar of a `story_indicator` stays unpainted. |
+| `alpha` as a text, `"0.5"` or `"50%"` | that number |
+| `width` or `height` that is no size, or a `size` that is no object | `"auto"` |
+| `position` of a banner without a word that is known | `start` and `top`, each on its own |
+| `position` of a modal: absent, or an unknown word | the centre, or `start` and `top` |
+| `submit` of a form: `""`, `false` or `0`, or anything else | a child form, or a form that reports by itself |
+| `toggle_colors`, a `placeholder` or `columns` that is no object | one that is empty |
+| a list in the place of a view, or as the `text` of a label | an empty place, the texts in a row |
+
+This shows a few scenes of which web shows nothing. For example, it leaves out an item that is null or no
 object, an item of a `container` without a `size` and an option of a dropdown that is null, it shows a label
 whose colour has no `default`, and it takes the options of a dropdown as a bare list, as Android does.
 

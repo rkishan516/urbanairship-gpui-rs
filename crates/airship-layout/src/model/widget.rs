@@ -57,6 +57,10 @@ pub struct Lacking {
 
 impl Label {
     pub(super) fn from_value(mut value: Value) -> serde_json::Result<Self> {
+        if let Value::Array(parts) = &value["text"] {
+            let text: String = parts.iter().filter_map(Value::as_str).collect();
+            value["text"] = text.into();
+        }
         let text = !value["text"].is_string();
         let text_appearance = value["text_appearance"].is_null();
         if !text && !text_appearance {

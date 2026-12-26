@@ -1,0 +1,289 @@
+//! Values of the wrong kind. What the Web SDK 2.25.2 draws for each of them was measured.
+
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use airship_layout::model::{
+    AirshipLayout, ConstrainedSize, Dimension, HorizontalPosition, LayoutColor, Position,
+    Presentation, Rgba, StorySource, StoryStyle, SwitchColors, ToggleStyle, VerticalPosition,
+    ViewKind,
+};
+use serde_json::{Value, json};
+use support::stage::label;
+
+const RED: Rgba = Rgba::opaque(255, 0, 0);
+
+fn layout(kind: &str, placement: Value, view: Value) -> AirshipLayout {
+    AirshipLayout::from_value(json!({
+        "version": 1,
+        "presentation": { "type": kind, "default_placement": placement },
+        "view": view,
+    }))
+    .unwrap()
+}
+
+fn read(view: Value) -> ViewKind {
+    let size = json!({ "size": { "width": "100%", "height": "100%" } });
+    layout("modal", size, view).view.kind.clone()
+}
+
+fn icon_color(color: Value) -> Option<Rgba> {
+    let icon = json!({ "type": "icon", "icon": "close", "color": color });
+    match read(json!({ "type": "icon_view", "icon": icon })) {
+        ViewKind::IconView(it) => match it.icon.color {
+            LayoutColor::Themed(color) => Some(color.default),
+            LayoutColor::Reference(_) => panic!(),
+        },
+        _ => None,
+    }
+}
+
+fn hex(hex: Value, alpha: Value) -> Value {
+    json!({ "default": { "type": "hex", "hex": hex, "alpha": alpha } })
+}
+
+#[test]
+fn a_colour_is_read_however_it_is_written() {
+    let half_red = RED.with_opacity(0.5);
+    let shine = |alpha: u8| RED.with_opacity(f32::from(alpha) / 255.);
+    for (text, color) in [
+        ("#FF0000", half_red),
+        ("ff0000", half_red),
+        (" #FF0000 ", half_red),
+        ("##FF0000", half_red),
+        ("FF0000#", half_red),
+        ("#F00", half_red),
+        ("#FF00001", half_red),
+        // These say their opacity themselves.
+        ("#F008", shine(0x88)),
+        ("#80FF0000", shine(0x80)),
+        ("80FF0000", shine(0x80)),
+        ("#00FF0000", shine(0)),
+        // These are no colours.
+        ("red", Rgba::BLACK),
+        ("rgb(255,0,0)", Rgba::BLACK),
+        ("", Rgba::BLACK),
+        ("#F", Rgba::BLACK),
+        ("#FF", Rgba::BLACK),
+        ("#FF000", Rgba::BLACK),
+        ("#GG0000", Rgba::BLACK),
+    ] {
+        assert_eq!(
+            icon_color(hex(json!(text), json!(0.5))),
+            Some(color),
+            "{text}"
+        );
+    }
+    for hex_value in [json!(5), json!(null), json!([]), json!({}), json!(true)] {
+        assert_eq!(icon_color(hex(hex_value.clone(), json!(1))), None);
+    }
+}
+
+#[test]
+fn an_opacity_is_read_as_in_css() {
+    for (alpha, opacity) in [
+        (json!(null), 1.),
+        (json!(1), 1.),
+        (json!(2), 1.),
+        (json!(-1), 0.),
+        (json!("0.5"), 0.5),
+        (json!(" 0.5 "), 0.5),
+        (json!("50%"), 0.5),
+        (json!([0.5]), 0.5),
+    ] {
+        let color = icon_color(hex(json!("#FF0000"), alpha.clone()));
+        assert_eq!(color, Some(RED.with_opacity(opacity)), "{alpha}");
+    }
+    for alpha in [
+        json!(""),
+        json!("odd"),
+        json!([]),
+        json!({}),
+        json!(true),
+        json!(false),
+    ] {
+        let color = icon_color(hex(json!("#FF0000"), alpha.clone()));
+        assert_eq!(color, Some(Rgba::BLACK), "{alpha}");
+    }
+}
+
+#[test]
+fn a_switch_has_the_colours_that_can_be_read() {
+    let colors = |colors: Value| -> SwitchColors {
+        let style = json!({ "type": "switch", "toggle_colors": colors });
+        let toggle = json!({ "type": "toggle", "identifier": "it", "style": style });
+        let ViewKind::Toggle(toggle) = read(toggle) else {
+            panic!()
+        };
+        let ToggleStyle::Switch { toggle_colors } = toggle.style else {
+            panic!()
+        };
+        toggle_colors
+    };
+    let nothing = LayoutColor::from(Rgba::TRANSPARENT);
+    let red = hex(json!("#FF0000"), json!(1));
+    for value in [json!(5), json!("odd"), json!(true), json!([]), json!({})] {
+        let read = colors(value.clone());
+        assert_eq!((&read.on, &read.off), (&nothing, &nothing), "{value}");
+        let read = colors(json!({ "on": value, "off": red }));
+        assert_eq!((read.on, read.off), (nothing.clone(), RED.into()));
+    }
+    let odd = hex(json!("odd"), json!(1));
+    let read = colors(json!({ "on": odd, "off": odd }));
+    assert_eq!(read.on, Rgba::BLACK.into());
+    assert_eq!(read.off, Rgba::BLACK.into());
+}
+
+#[test]
+fn a_story_indicator_does_not_draw_what_it_cannot_read() {
+    let story = |source: Value, style: Value| {
+        let story = json!({ "type": "story_indicator", "source": source, "style": style });
+        let ViewKind::StoryIndicator(story) = read(story) else {
+            panic!()
+        };
+        let StoryStyle::LinearProgress {
+            progress_color,
+            track_color,
+            ..
+        } = story.style;
+        (story.source, progress_color, track_color)
+    };
+    let nothing = LayoutColor::from(Rgba::TRANSPARENT);
+    for value in [json!(5), json!("odd"), json!(true), json!([]), json!({})] {
+        let (source, progress, track) = story(value.clone(), value);
+        assert_eq!(source, StorySource::CurrentPage);
+        assert_eq!((&progress, &track), (&nothing, &nothing));
+    }
+    let style = json!({
+        "type": "linear_progress",
+        "progress_color": hex(json!("odd"), json!(1)),
+        "track_color": hex(json!("#FF0000"), json!("odd")),
+    });
+    let (_, progress, track) = story(json!({ "type": "pager" }), style);
+    assert_eq!((&progress, &track), (&nothing, &nothing));
+}
+
+fn place(horizontal: HorizontalPosition, vertical: VerticalPosition) -> Position {
+    Position {
+        horizontal,
+        vertical,
+    }
+}
+
+#[test]
+fn a_scene_is_as_large_as_its_content_where_it_states_no_size() {
+    let size_of = |kind: &str, size: Value| -> ConstrainedSize {
+        let placement = json!({ "size": size, "position": {} });
+        match layout(kind, placement, label("Hello", json!({}))).presentation {
+            Presentation::Banner(it) => it.placements.default.size,
+            Presentation::Modal(it) => it.placements.default.size,
+            Presentation::Embedded(_) => panic!(),
+        }
+    };
+    for kind in ["banner", "modal"] {
+        for odd in [json!(5), json!("odd"), json!(true), json!([]), json!({})] {
+            assert_eq!(size_of(kind, odd), ConstrainedSize::default());
+        }
+        for odd in [json!(null), json!("odd"), json!(true), json!([]), json!({})] {
+            let size = size_of(kind, json!({ "width": odd, "height": 40, "min_width": 20 }));
+            assert_eq!(size.width, Dimension::Auto);
+            assert_eq!(size.height, Dimension::Points(40.));
+            assert_eq!(size.min_width, Some(Dimension::Points(20.)));
+        }
+    }
+}
+
+#[test]
+fn a_banner_is_at_the_top_and_the_start_where_it_does_not_say() {
+    use HorizontalPosition::{End, Start};
+    use VerticalPosition::{Bottom, Top};
+    for (position, expected) in [
+        (json!(5), place(Start, Top)),
+        (json!("bottom"), place(Start, Top)),
+        (json!([]), place(Start, Top)),
+        (json!({}), place(Start, Top)),
+        (json!({ "vertical": "bottom" }), place(Start, Bottom)),
+        (json!({ "horizontal": "end" }), place(End, Top)),
+        (
+            json!({ "horizontal": "odd", "vertical": 5 }),
+            place(Start, Top),
+        ),
+        (
+            json!({ "horizontal": null, "vertical": null }),
+            place(Start, Top),
+        ),
+    ] {
+        let placement = json!({ "size": { "width": 200, "height": 40 }, "position": position });
+        let layout = layout("banner", placement, label("Hello", json!({})));
+        let Presentation::Banner(banner) = layout.presentation else {
+            panic!()
+        };
+        assert_eq!(banner.placements.default.position, expected, "{position}");
+    }
+}
+
+#[test]
+fn a_modal_is_in_the_centre_unless_a_word_for_its_place_is_unknown() {
+    use HorizontalPosition::{Center, End, Start};
+    use VerticalPosition::{Center as Middle, Top};
+    for (position, expected) in [
+        (json!(5), place(Center, Middle)),
+        (json!("top"), place(Center, Middle)),
+        (json!(null), place(Center, Middle)),
+        (json!({}), place(Center, Middle)),
+        (json!({ "horizontal": "end" }), place(End, Middle)),
+        (
+            json!({ "horizontal": null, "vertical": "top" }),
+            place(Center, Top),
+        ),
+        (
+            json!({ "horizontal": "odd", "vertical": 5 }),
+            place(Start, Top),
+        ),
+    ] {
+        let placement = json!({ "size": { "width": 200, "height": 40 }, "position": position });
+        let layout = layout("modal", placement, label("Hello", json!({})));
+        let Presentation::Modal(modal) = layout.presentation else {
+            panic!()
+        };
+        assert_eq!(modal.placements.default.position, expected, "{position}");
+    }
+}
+
+#[test]
+fn a_form_reports_by_itself_if_its_submit_says_anything() {
+    for (submit, is_child) in [
+        (json!("submit_event"), false),
+        (json!("odd"), false),
+        (json!(5), false),
+        (json!(true), false),
+        (json!([]), false),
+        (json!({}), false),
+        (json!(null), true),
+        (json!(""), true),
+        (json!(0), true),
+        (json!(false), true),
+    ] {
+        let form = json!({
+            "type": "form_controller", "identifier": "it", "submit": submit,
+            "view": label("Hello", json!({})),
+        });
+        let ViewKind::FormController(form) = read(form) else {
+            panic!("{submit}")
+        };
+        assert_eq!(form.is_child(), is_child, "{submit}");
+    }
+}
+
+#[test]
+fn the_words_of_a_label_can_be_a_list() {
+    for (text, expected) in [(json!([]), ""), (json!(["Hello"]), "Hello")] {
+        let mut label = label("", json!({}));
+        label["text"] = text;
+        let ViewKind::Label(label) = read(label) else {
+            panic!()
+        };
+        assert_eq!(label.text, expected);
+    }
+}
