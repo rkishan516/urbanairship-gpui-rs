@@ -419,7 +419,7 @@ fn a_page_that_is_left_at_once_does_not_run_its_actions() {
 /// The page where a tap runs out of steps is viewed with that tap.
 #[test]
 fn a_turn_with_too_many_steps_still_ends_at_once() {
-    let mut outcomes = vec!["next", "previous"].repeat(600);
+    let mut outcomes = ["next", "previous"].repeat(600);
     outcomes.insert(0, "next");
     let go = button("go", json!({ "outcomes": steps(&outcomes) }));
     let pages = pager(vec![plain("p1"), plain("p2"), plain("p3"), plain("p4")]);
