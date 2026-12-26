@@ -485,7 +485,15 @@ impl Script {
                     kept > room - 0.01
                 };
                 for (item, least) in items.iter().zip(leasts).filter(|(it, _)| it.is_auto) {
+                    let own = tree.layout(item.item).min_height;
+                    let is_missed = is_full
+                        && (own == Length::Auto
+                            || own == ZERO
+                                && least
+                                    .is_some_and(|it| it - places[item.item].height.round() == 1.));
                     let least = match least {
+                        // One pixel under it is not too low for the Web SDK yet.
+                        Some(_) if is_missed => Length::Auto,
                         Some(least) => Length::Points(least),
                         None if is_full => Length::Auto,
                         None => Length::Points(0.),
