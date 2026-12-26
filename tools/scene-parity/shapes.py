@@ -58,6 +58,23 @@ GAP_SHARE = 0.6
 # A focus ring lies this far around its control.
 RING_REACH = 5
 
+# What stands on a picture has no ground to take its ink from. So the two places are laid over each
+# other, softened by a pixel and with a pixel of play, and the largest difference that is left is
+# taken as a share of their contrast, which is how far a pixel is from the mean around it. Measured
+# on six pictures in a light and a dark scheme: equal texts stay under 0.36 and changed ones begin
+# at 0.39, equal icons stay under 0.21 and changed ones begin at 0.30.
+SOFTENED = ImageFilter.BoxBlur(1)
+AROUND = ImageFilter.BoxBlur(8)
+PICTURE_MARGIN = 8
+# Two letters in one place even out their difference when it is softened, and a paler colour hides
+# in it. So a text is also judged by its pixels that are further than OUTSIDE from every colour next
+# to them in the other picture, as a share of a window of a letter's size. Equal texts have up to
+# 0.09, a grey instead of a white one 0.45 and more.
+OUTSIDE = 40
+LETTER_WINDOW = (5, 7)
+# Less contrast than this does not show that anything stands on the picture.
+LEAST_CONTRAST = 24
+
 
 def moved(picture, dx, dy):
     """The picture shifted, with black where nothing was."""
@@ -81,9 +98,13 @@ def apart(one, other):
     return max(abs(a - b) for a, b in zip(one, other))
 
 
-def distance_from(area, ground):
-    red, green, blue = ImageChops.difference(area, Image.new("RGB", area.size, ground)).split()
+def largest_channel(area):
+    red, green, blue = area.split()
     return ImageChops.lighter(ImageChops.lighter(red, green), blue)
+
+
+def distance_from(area, ground):
+    return largest_channel(ImageChops.difference(area, Image.new("RGB", area.size, ground)))
 
 
 def from_strength(ink, share):
@@ -141,6 +162,80 @@ def colour_distance(one, other):
     evened = [[channel * min(reaches) / reach for channel in strength]
               for strength, reach in zip(strengths, reaches)]
     return min(plain, round(max(abs(a - b) for a, b in zip(*evened))))
+
+
+def outside_of(area, other):
+    """How far each pixel is from the colours that the other area has around it."""
+    highest, lowest = (other.filter(around(3))
+                       for around in (ImageFilter.MaxFilter, ImageFilter.MinFilter))
+    return largest_channel(ImageChops.lighter(ImageChops.subtract(area, highest),
+                                              ImageChops.subtract(lowest, area)))
+
+
+def densest(mask):
+    """The largest share of a window of a letter's size that is white."""
+    across, down = LETTER_WINDOW
+    padded = Image.new("L", (mask.width + 2 * across, mask.height + 2 * down), 0)
+    padded.paste(mask, LETTER_WINDOW)
+    return padded.filter(ImageFilter.BoxBlur(LETTER_WINDOW)).getextrema()[1] / 255
+
+
+class OnPicture:
+    """One place of two pictures of a size, without the holes, which are boxes in that place."""
+
+    def __init__(self, pictures, box, holes=()):
+        self.pictures = pictures
+        size = [min(sides) for sides in zip(*(picture.size for picture in pictures))]
+        self.around = [max(side - PICTURE_MARGIN, 0) for side in box[:2]]
+        self.around += [min(side + PICTURE_MARGIN, end) for side, end in zip(box[2:], size)]
+        self.judged = Image.new(
+            "L", [end - start for start, end in zip(self.around, self.around[2:])], 0)
+        # Two pixels at the edge of the pictures are softened with what lies outside of them.
+        inner = [max(side, 2) for side in box[:2]]
+        inner += [min(side, end - 2) for side, end in zip(box[2:], size)]
+        inner = [side - self.around[at % 2] for at, side in enumerate(inner)]
+        if inner[0] < inner[2] and inner[1] < inner[3]:
+            self.judged.paste(255, tuple(inner))
+        for hole in holes:
+            sides = [box[at % 2] - self.around[at % 2] + round(side) + (2 if at > 1 else -2)
+                     for at, side in enumerate(hole)]
+            if sides[0] < sides[2] and sides[1] < sides[3]:
+                self.judged.paste(0, tuple(sides))
+        self.areas = [picture.crop(self.around) for picture in pictures]
+        self.sharp = [largest_channel(ImageChops.difference(area, area.filter(AROUND)))
+                      for area in self.areas]
+        self.contrast = max(self.within(sharp).getextrema()[1] for sharp in self.sharp)
+
+    def within(self, mask):
+        return ImageChops.darker(mask, self.judged)
+
+    def shows(self, colour, reach):
+        """Whether a picture has the colour here, and whether it stands out from what is around."""
+        near, stands_out = False, False
+        for area, sharp in zip(self.areas, self.sharp):
+            close = self.within(distance_from(area, colour).point(
+                [255 if value <= reach else 0 for value in range(256)]))
+            near = near or close.getbbox() is not None
+            seen = ImageChops.darker(close, sharp.point(
+                [255 if value >= LEAST_CONTRAST else 0 for value in range(256)]))
+            stands_out = stands_out or seen.getbbox() is not None
+        return near, stands_out
+
+    def compare(self):
+        """The largest difference as a share of the contrast, and the densest share of pixels with
+        a colour that the other picture lacks there."""
+        left, top, right, bottom = self.around
+        area, other = self.areas[0], self.pictures[1]
+        soft = area.filter(SOFTENED)
+        strong = [255 if value > OUTSIDE else 0 for value in range(256)]
+        apart_by, outside = [], []
+        for dx, dy in itertools.product((-1, 0, 1), repeat=2):
+            second = other.crop((left + dx, top + dy, right + dx, bottom + dy))
+            off = largest_channel(ImageChops.difference(soft, second.filter(SOFTENED)))
+            apart_by.append(self.within(off).getextrema()[1])
+            beyond = ImageChops.lighter(outside_of(area, second), outside_of(second, area))
+            outside.append(densest(self.within(beyond.point(strong))))
+        return min(apart_by) / max(self.contrast, LEAST_CONTRAST), min(outside)
 
 
 def centres_of(ink):

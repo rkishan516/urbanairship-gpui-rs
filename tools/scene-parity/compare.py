@@ -44,6 +44,13 @@ LETTERS_OFF = 2
 LETTERS_ELSEWHERE = 0.15
 # The same for one word, which has fewer letters to even out what two text engines draw.
 WORD_ELSEWHERE = 0.17
+# How far a text or an icon on a picture may be from that of the other picture, and how much of a
+# letter may have a colour that the other lacks. shapes.py says what was measured.
+TEXT_ON_PICTURE = 0.38
+ICON_ON_PICTURE = 0.25
+OUTSIDE_ON_PICTURE = 0.15
+# The strongest pixels of a word are this close to the colour that the tree gives it.
+COLOUR_REACH = 64
 # The other kinds of node that may have a border. Its lines lie this close to the edge.
 BORDERED_KINDS = ("checkbox", "radio", "toggle", "image", "container")
 BORDER_REACH = 8
@@ -238,13 +245,21 @@ def arrows_of(trees, size):
 
 def compare_drawings(drawings, reference, candidate, tolerance):
     """The shape, the place and the colour of each icon in both pictures."""
-    compared, not_judged = [], []
+    compared, on_picture, not_judged = [], [], []
     for node, place, box in drawings:
         named = {"kind": node["kind"], **dict(zip("xywh", place)), "box": list(box)}
         one, other = (shapes.Drawing(picture.crop(box), tolerance)
                       for picture in (reference, candidate))
         if not (one.is_judged and other.is_judged):
-            not_judged.append(named)
+            found = shapes.OnPicture((reference, candidate), box)
+            apart_by, _outside = found.compare()
+            measured = {**named, "contrast": found.contrast, "apart": round(apart_by, 3)}
+            is_seen = found.contrast >= shapes.LEAST_CONTRAST or apart_by > ICON_ON_PICTURE
+            # A control without words may show nothing. An icon has to.
+            if is_seen or node["kind"] != "icon":
+                on_picture.append(measured)
+            else:
+                not_judged.append(measured)
             continue
         if one.ink is None and other.ink is None:
             continue
@@ -262,18 +277,30 @@ def compare_drawings(drawings, reference, candidate, tolerance):
                 distance=shapes.colour_distance(one, other),
             )
         compared.append(found)
-    return {"compared": compared, "not_judged": not_judged}
+    return {"compared": compared, "on_picture": on_picture, "not_judged": not_judged}
 
 
 def placed(node):
     return f'{node["kind"]} {node["w"]:g}x{node["h"]:g} at {node["x"]:g},{node["y"]:g}'
 
 
+def name_of_drawing(node):
+    if node["kind"] == "arrow":
+        return f'the arrow of {placed({**node, "kind": "dropdown"})}'
+    return f"the icon of {placed(node)}"
+
+
+def different_on_picture(node):
+    return (f'looks different on its picture: {node["apart"]:.0%} of its contrast of '
+            f'{node["contrast"]}')
+
+
 def faults_of_drawings(drawings, max_ink_distance):
+    for node in drawings["on_picture"]:
+        if node["apart"] > ICON_ON_PICTURE:
+            yield f"{name_of_drawing(node)} {different_on_picture(node)}"
     for node in drawings["compared"]:
-        name = f"the icon of {placed(node)}"
-        if node["kind"] == "arrow":
-            name = f'the arrow of {placed({**node, "kind": "dropdown"})}'
+        name = name_of_drawing(node)
         if node["same_shape"] is None:
             side = "reference" if node["reference"] else "candidate"
             yield f"{name} is only in the {side}"
@@ -787,8 +814,16 @@ def is_unseen(colour, ground, tolerance):
     return apart(ink, ground) * alpha / 255 <= tolerance
 
 
-def faults_of_letters(texts):
-    for node in texts:
+def faults_of_letters(ink):
+    for node in ink["on_picture"]:
+        if node["words_in"] == "neither":
+            yield f"the words of {name_of(node)} are in neither picture"
+        elif node["apart"] > TEXT_ON_PICTURE:
+            yield f"{name_of(node)} {different_on_picture(node)}"
+        elif node["outside"] > OUTSIDE_ON_PICTURE:
+            yield (f'{name_of(node)} looks different on its picture: {node["outside"]:.0%} of a '
+                   "letter has a colour that the other lacks")
+    for node in ink["texts"]:
         if node["words_in"] == "neither":
             yield f"the words of {name_of(node)} are in neither picture"
         elif node["words_in"] in ("reference", "candidate"):
@@ -814,25 +849,68 @@ def word_in(word, node):
     return f'the word at {word["x"]}, {word["y"]} of {name_of(node)}'
 
 
+def has_words_beside_its_parts(trees, named):
+    """Whether a label has words that no link of it has. Those of a mark are not in the tree."""
+    label = [named[side] for side in "xywh"]
+    _links, marks = parts_of_label(trees, label)
+    words = named["text"] or ""
+    for tree in trees:
+        for node, place in shown(tree, ("button",)):
+            if is_part(place, label) and node.get("text"):
+                words = words.replace(node["text"], "")
+    return not marks and any(letter.isalnum() for letter in words)
+
+
+def compare_on_picture(trees, named, pictures, box, holes):
+    """A text without a flat colour under it, and whether anything shows that it is there."""
+    found = shapes.OnPicture(pictures, box, holes)
+    apart_by, outside = found.compare()
+    measured = {
+        **named, "words_in": None,
+        "contrast": found.contrast, "apart": round(apart_by, 3), "outside": round(outside, 3),
+    }
+    is_apart = apart_by > TEXT_ON_PICTURE or outside > OUTSIDE_ON_PICTURE
+    is_seen = found.contrast >= shapes.LEAST_CONTRAST or is_apart
+    colours = {
+        node["color"][:7] for tree in trees for node, place in text_nodes(tree)
+        if node["kind"] == named["kind"] and isinstance(node.get("color"), str)
+        and node["color"][7:].lower() in ("", "ff")
+        and is_same_place([named[side] for side in "xywh"], place)
+    }
+    if is_seen and not is_apart and colours and not holes and has_to_show(
+            trees, named, pictures[0].size, [], 0):
+        shown_as = [found.shows(tuple(bytes.fromhex(colour[1:])), COLOUR_REACH)
+                    for colour in colours]
+        is_seen = any(stands_out for _near, stands_out in shown_as)
+        if not any(near for near, _stands_out in shown_as):
+            is_seen, measured["words_in"] = True, "neither"
+    return measured, is_seen
+
+
 def compare_ink(trees, reference, candidate, tolerance):
     """The colour of each text of the trees, in the same place of both pictures."""
-    texts, not_judged = [], []
+    texts, on_picture, not_judged = [], [], []
     pictures = (reference, candidate)
     common = (min(it.width for it in pictures), min(it.height for it in pictures))
     for named, box, holes in ink_areas(trees, common):
         areas = [picture.crop(box) for picture in pictures]
         grounds = [flat_ground(area, holes) for area in areas]
-        if None in grounds:
-            not_judged.append(named)
-            continue
         drawn = holes + [
             tuple(round(side - box[at % 2]) for at, side in enumerate(sides))
             for sides in drawings_in(trees, named)
         ]
+        if None in grounds:
+            measured, is_seen = compare_on_picture(trees, named, pictures, box, drawn)
+            if is_seen:
+                on_picture.append(measured)
+            elif not holes or has_words_beside_its_parts(trees, named):
+                not_judged.append(measured)
+            continue
         one, other = (ink_of(area, ground, tolerance, drawn)
                       for area, ground in zip(areas, grounds))
         if holes and not one and not other:
-            not_judged.append(named)
+            if has_words_beside_its_parts(trees, named):
+                not_judged.append(named)
             continue
         if named["kind"] == "mark":
             named["behind"] = {
@@ -851,7 +929,17 @@ def compare_ink(trees, reference, candidate, tolerance):
             "words": letters and compare_words(areas, grounds, greys, box, tolerance, drawn),
             **compare_inks(one, other),
         })
-    return {"texts": texts, "not_judged": not_judged}
+    return {"texts": texts, "on_picture": on_picture, "not_judged": not_judged}
+
+
+def said_of_not_judged(ink, drawings):
+    names = [f'the letters of {name_of(node)} at {node["x"]:g},{node["y"]:g}'
+             for node in ink["not_judged"]]
+    names += [name_of_drawing(node) for node in drawings["not_judged"]]
+    if not names:
+        return None
+    listed = " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+    return f"nothing tells {listed} from what is under them"
 
 
 def ink_apart(inks):
@@ -1106,10 +1194,11 @@ def main(argv=None):
         above.extend(faults_of_lines(lines, options.max_ink_distance))
         above.extend(faults_of_pictures(small))
         above.extend(faults_of_marks(marks, options.max_ink_distance))
-        above.extend(faults_of_letters(ink["texts"]))
+        above.extend(faults_of_letters(ink))
     blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
              if picture.getcolors(maxcolors=1)]
     moved = [name.split()[0] for name, tree in trees if tree.get("same_moment") is False]
+    not_told = said_of_not_judged(ink, drawings) if trees else None
     not_compared = None
     if blank:
         not_compared = f"nothing is drawn in the {' and '.join(blank)}, which has one flat colour"
@@ -1117,8 +1206,8 @@ def main(argv=None):
         not_compared = (
             "the window changed between the picture and the tree of the " + " and the ".join(moved)
         )
-    elif options.max_ink_distance is not None and ink["not_judged"] and not ink["texts"]:
-        not_compared = f"none of the {len(ink['not_judged'])} texts stands on a flat colour"
+    elif is_judged and not_told and not above:
+        not_compared = not_told
     verdict = (
         "not compared" if not_compared else "above" if above
         else "within" if is_judged else "not judged"
@@ -1172,12 +1261,8 @@ def main(argv=None):
     said = not_compared or "; ".join(above) or f"{whole['share']:.2%} of {pixels} pixels differ"
     if verdict == "not judged":
         said += ", and no limit was given"
-    left = len(drawings["not_judged"]) if drawings else 0
-    if left:
-        said += f'; {left} drawing{"s" if left > 1 else ""} not judged, no flat colour under it'
-    left = len(ink["not_judged"]) if ink else 0
-    if left:
-        said += f'; the letters of {left} text{"s" if left > 1 else ""} not judged'
+    if not_told and not_compared != not_told:
+        said += f"; {not_told}"
     print(f"compare: {verdict}: {said}", file=sys.stderr)
     return 2 if not_compared else 1 if above else 0
 

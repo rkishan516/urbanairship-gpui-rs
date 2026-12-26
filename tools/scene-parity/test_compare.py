@@ -339,7 +339,7 @@ class Pictures(unittest.TestCase):
 
     def test_a_box_without_a_flat_fill_has_no_text_area(self):
         shown = self.save("tree.json", tree(("button", 30, 40, 40, 12, True)))
-        photo = picture(*[(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)])
+        photo = picture(*[(step, 32, 1, 28, (step, 0, 0)) for step in range(SIZE[0])])
 
         _code, report, _err = self.compare(photo, photo, "--reference-tree", shown)
 
@@ -440,17 +440,32 @@ class Pictures(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('ink of label "text" is 88 off (#202020, #007800)', err)
 
-    def test_a_label_whose_words_all_lie_in_the_box_of_its_link_is_not_judged(self):
+    def test_a_label_whose_words_all_lie_in_the_box_of_its_link_is_judged_by_the_link(self):
         shown = self.save("tree.json", tree(
             ("label", 24, 20, 72, 14, True), ("button", 24, 20, 72, 14, True)
         ))
         shot = self.marked(link=self.BLUE)
 
-        _code, report, _err = self.compare(
+        code, report, _err = self.compare(
             shot, shot, "--reference-tree", shown, "--max-ink-distance", "32"
         )
 
-        self.assertEqual([node["kind"] for node in report["ink"]["not_judged"]], ["label"])
+        self.assertEqual(code, 0)
+        self.assertEqual(report["ink"]["not_judged"], [])
+        self.assertEqual([node["kind"] for node in report["ink"]["texts"]], ["button"])
+
+    def test_words_beside_a_link_that_no_picture_shows_are_named(self):
+        nodes = tree(("label", 24, 20, 72, 14, True), ("button", 24, 20, 72, 14, True))
+        nodes["nodes"][0]["text"] = "Read the text"
+        shown = self.save("tree.json", nodes)
+        shot = self.marked(link=self.BLUE)
+
+        code, report, err = self.compare(
+            shot, shot, "--reference-tree", shown, "--max-ink-distance", "32"
+        )
+
+        self.assertEqual((code, report["verdict"]), (2, "not compared"))
+        self.assertIn('nothing tells the letters of label "Read the text" at 24,20', err)
 
     def test_a_text_that_only_one_picture_has_is_above_the_limit_of_the_ink(self):
         for kind in ("label", "button", "input", "dropdown"):
@@ -468,32 +483,138 @@ class Pictures(unittest.TestCase):
                 self.assertEqual(report["ink"]["texts"][0]["distance"], 255)
                 self.assertIn("(#000000, no ink)", err)
 
-    def test_a_text_over_a_picture_is_named_as_not_judged(self):
+    PHOTOS = {
+        "light": ((170, 190, 205), (255, 250, 235)), "dark": ((0, 5, 20), (70, 40, 60)),
+        "busy": ((0, 0, 0), (255, 255, 255)),
+    }
+
+    def photo(self, kind, seed=3):
+        """A made-up picture with soft spots between two colours."""
+        low, high = self.PHOTOS[kind]
+        chance = random.Random(seed)
+        small = Image.new("RGB", (30, 20))
+        small.putdata([tuple(chance.randint(a, b) for a, b in zip(low, high)) for _ in range(600)])
+        return small.resize(SIZE, Image.Resampling.BICUBIC)
+
+    def on_photo(self, kind, *strokes, ink=WHITE, at=(0, 0), width=2):
+        """Strokes over such a picture, which may lie between the pixels."""
+        mask = Image.new("L", (SIZE[0] * 8, SIZE[1] * 8), 0)
+        draw = ImageDraw.Draw(mask)
+        for line in strokes:
+            draw.line([((48 + x + at[0]) * 8, (28 + y + at[1]) * 8) for x, y in line],
+                      fill=255, width=width * 8)
+        made = self.photo(kind)
+        made.paste(ink, (0, 0), mask.resize(SIZE, Image.Resampling.BOX))
+        return made
+
+    # Upright strokes of 12 pixels, as those of letters.
+    WORD = tuple(((x, 4), (x, 16)) for x in (1, 5, 11, 15, 21))
+
+    def test_a_text_over_a_picture_is_judged_with_the_picture(self):
+        shown = self.save("tree.json", tree(("label", 46, 30, 28, 16, True)))
+        for kind, ink, other in (("light", (0, 0, 0), WHITE), ("dark", WHITE, (0, 0, 0)),
+                                 ("busy", WHITE, (0, 0, 0))):
+            one = self.on_photo(kind, *self.WORD, ink=ink)
+            for name, second, code in (
+                ("the same", one, 0),
+                ("half a pixel off", self.on_photo(kind, *self.WORD, ink=ink, at=(.5, 0)), 0),
+                ("no words", self.photo(kind), 1),
+                ("other words", self.on_photo(kind, *self.WORD[1:4], ink=ink), 1),
+                ("another colour", self.on_photo(kind, *self.WORD, ink=other), 1),
+                ("three pixels off", self.on_photo(kind, *self.WORD, ink=ink, at=(3, 0)), 1),
+            ):
+                with self.subTest(photo=kind, second=name):
+                    said, report, err = self.compare(
+                        one, second, "--reference-tree", shown, *self.WITH_LIMITS)
+
+                    self.assertEqual(said, code, err)
+                    self.assertEqual(report["ink"]["not_judged"], [])
+                    self.assertEqual(len(report["ink"]["on_picture"]), 1)
+                    if code:
+                        self.assertIn('label "text" looks different on its picture', err)
+
+    def test_words_that_neither_picture_shows_over_a_picture_are_told(self):
+        nodes = tree(("label", 46, 30, 28, 16, True))
+        nodes["nodes"][0]["color"] = "#ffffffff"
+        shown = self.save("tree.json", nodes)
+        for name, shot, code in (("words", self.on_photo("dark", *self.WORD), 0),
+                                 ("no words", self.photo("dark"), 1)):
+            with self.subTest(name):
+                said, _report, err = self.compare(
+                    shot, shot, "--reference-tree", shown, *self.WITH_LIMITS)
+
+                self.assertEqual(said, code, err)
+                if code:
+                    self.assertIn('the words of label "text" are in neither picture', err)
+
+    def test_an_icon_over_a_picture_is_judged_with_the_picture(self):
+        shown = self.save("tree.json", tree(("icon", 46, 26, 28, 28, True)))
+        for kind, ink in (("light", (0, 0, 0)), ("dark", WHITE), ("busy", WHITE)):
+            one = self.on_photo(kind, *self.CROSS, ink=ink)
+            smaller = [[(12 + (x - 12) * .6, 12 + (y - 12) * .6) for x, y in line]
+                       for line in self.CROSS]
+            for name, second, code in (
+                ("the same", one, 0),
+                ("half a pixel off", self.on_photo(kind, *self.CROSS, ink=ink, at=(.4, 0)), 0),
+                ("none", self.photo(kind), 1),
+                ("another", self.on_photo(kind, *self.CHECK, ink=ink), 1),
+                ("smaller", self.on_photo(kind, *smaller, ink=ink), 1),
+                ("red", self.on_photo(kind, *self.CROSS, ink=(200, 0, 0)), 1),
+            ):
+                with self.subTest(photo=kind, second=name):
+                    said, report, err = self.compare(
+                        one, second, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(said, code, err)
+                    self.assertEqual(report["drawings"]["not_judged"], [])
+                    if code:
+                        self.assertIn("the icon of icon 28x28 at 46,26 looks different on its "
+                                      "picture", err)
+
+    def test_what_nothing_tells_from_its_picture_is_named_and_is_no_pass(self):
+        shown = self.save("tree.json", tree(
+            ("label", 30, 20, 40, 12, True), ("label", 30, 40, 40, 12, True),
+            ("icon", 32, 60, 20, 12, True)))
+        slope = [(step, 0, 1, SIZE[1], (180 + step // 2,) * 3) for step in range(SIZE[0])]
+        shot = picture(*slope, (36, 24, 6, 5, (0, 0, 0)))
+        for name, second, code in (
+            ("the same", shot, 2),
+            ("a fault beside it", picture(*slope, (36, 24, 6, 5, (255, 0, 0))), 1),
+        ):
+            with self.subTest(name):
+                said, report, err = self.compare(
+                    shot, second, "--reference-tree", shown, *self.WITH_LIMITS)
+
+                self.assertEqual(said, code, err)
+                self.assertEqual([node["y"] for node in report["ink"]["not_judged"]], [40])
+                self.assertEqual(len(report["drawings"]["not_judged"]), 1)
+                self.assertIn('nothing tells the letters of label "text" at 30,40 and the icon '
+                              'of icon 20x12 at 32,60 from what is under them', err)
+
+    def test_a_text_without_a_contrast_to_its_picture_is_named_without_a_limit_too(self):
         shown = self.save("tree.json", tree(("label", 30, 20, 40, 12, True),
                                             ("label", 30, 40, 40, 12, True)))
-        stripes = [(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)]
-        photo = picture(*stripes, (36, 24, 6, 5, (0, 0, 0)))
+        stripes = [(step, 32, 1, 28, (step, 0, 0)) for step in range(SIZE[0])]
+        photo = picture(*stripes, (36, 22, 6, 5, (0, 0, 0)))
 
-        code, report, err = self.compare(
-            photo, photo, "--reference-tree", shown, "--max-ink-distance", "0"
-        )
+        code, report, err = self.compare(photo, photo, "--reference-tree", shown)
 
         self.assertEqual(code, 0)
-        self.assertIn("the letters of 1 text not judged", err)
+        self.assertIn('nothing tells the letters of label "text" at 30,40', err)
         self.assertEqual(len(report["ink"]["texts"]), 1)
         self.assertEqual([(node["y"], node["w"]) for node in report["ink"]["not_judged"]],
                          [(40, 40)])
 
     def test_a_limit_of_the_ink_that_judged_no_text_is_no_pass(self):
         over_a_picture = self.save("tree.json", tree(("label", 30, 40, 40, 12, True)))
-        photo = picture(*[(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)])
+        photo = picture(*[(step, 32, 1, 28, (step, 0, 0)) for step in range(SIZE[0])])
 
         code, report, err = self.compare(
             photo, photo, "--reference-tree", over_a_picture, "--max-ink-distance", "32"
         )
 
         self.assertEqual((code, report["verdict"]), (2, "not compared"))
-        self.assertIn("not compared: none of the 1 texts stands on a flat colour", err)
+        self.assertIn('not compared: nothing tells the letters of label "text" at 30,40', err)
 
     def drawn(self, *strokes, frame=None, at=(0, 0), ink=(32, 32, 32), width=2):
         """A white page with a button of 40x40 at (40, 20) and an icon of strokes in it, drawn
@@ -574,18 +695,6 @@ class Pictures(unittest.TestCase):
 
                 self.assertEqual(code, 1)
                 self.assertIn(said, err)
-
-    def test_an_icon_over_a_picture_is_named_as_not_judged(self):
-        shown = self.save("tree.json", tree(("icon", 40, 42, 20, 8, True)))
-        photo = picture(*[(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)])
-
-        code, report, err = self.compare(
-            photo, photo, "--reference-tree", shown, "--max-other-share", "0"
-        )
-
-        self.assertEqual(code, 0)
-        self.assertEqual(len(report["drawings"]["not_judged"]), 1)
-        self.assertIn("1 drawing not judged", err)
 
     def test_a_focus_ring_that_one_picture_lacks_is_above(self):
         ring, bare = self.drawn(*self.CROSS, frame=(0, 0, 0)), self.drawn(*self.CROSS)
