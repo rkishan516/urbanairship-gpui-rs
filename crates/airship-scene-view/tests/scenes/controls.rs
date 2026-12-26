@@ -354,7 +354,8 @@ fn a_dragged_link_presses_no_button(cx: &mut TestAppContext) {
             let tapped = reports.iter().filter(|it| it[0] == "in_app_button_tap");
             let way: Vec<_> = way.map(|to| to - start).collect();
             assert_eq!(tapped.count(), taps, "{way:?}, on a page: {is_on_page}");
-            // The next click is one again.
+            // The next click is one again, once it is not the second of a double click.
+            scene.wait(0.1);
             scene.click("go");
             let reports = scene.reports();
             assert!(reports.iter().any(|it| it[0] == "in_app_button_tap"));
