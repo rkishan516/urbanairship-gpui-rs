@@ -125,7 +125,8 @@ fn fit(area: Bounds<Pixels>, aspect_ratio: f32, scale: f32) -> Bounds<Pixels> {
 /// free around the shape. The fill ends on it too.
 ///
 /// A line can be too wide for that. The sides of a rectangle then change places and its corners are
-/// as round as can be, and an ellipse is a circle with the radius that is left, or not there.
+/// as round as can be, and an ellipse is a circle with the radius that is left, or not there. A
+/// rectangle is not there when one of its sides is exactly 0.
 fn middle_of_line(
     area: Bounds<Pixels>,
     line: Pixels,
@@ -138,7 +139,9 @@ fn middle_of_line(
         within.width.max(within.height),
     );
     let is_too_small = short <= px(0.);
+    let is_flat = |side: Pixels| side.abs() < px(0.001);
     let within = match kind {
+        ShapeKind::Rectangle if is_flat(short) || is_flat(long) => return None,
         ShapeKind::Ellipse if long <= px(0.) => return None,
         ShapeKind::Ellipse if is_too_small => size(long, long),
         _ => within.map(|side| side.abs()),
@@ -330,6 +333,8 @@ mod tests {
             middle((40., 40.), 40., Rectangle),
             Some((10., 10., Some(5.)))
         );
+        assert_eq!(middle((30., 30.), 24., Rectangle), None);
+        assert_eq!(middle((30.3, 30.3), 24.24, Rectangle), None);
         assert_eq!(middle((40., 20.), 24., Ellipse), Some((10., 10., Some(5.))));
         assert_eq!(middle((40., 40.), 40., Ellipse), None);
     }
