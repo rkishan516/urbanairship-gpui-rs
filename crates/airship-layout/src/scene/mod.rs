@@ -102,6 +102,9 @@ pub struct SceneState {
     next_request: u64,
     /// The state of the pager whose page was viewed last, if it has a name.
     latest_pager: Option<usize>,
+    /// The state of the pager that was switched on first. It stays the first when
+    /// it is switched off.
+    first_pager: Option<usize>,
     latest_form: Option<usize>,
     /// The forms that were ever switched on. One that comes back moves to the end.
     built_forms: Vec<usize>,
@@ -184,6 +187,7 @@ impl SceneState {
             opening: Some(Opening::default()),
             next_request: 0,
             latest_pager: None,
+            first_pager: None,
             latest_form: None,
             built_forms: Vec::new(),
             text_inference: None,
@@ -387,8 +391,8 @@ impl SceneState {
             // All that follows sees the new contexts, so they alone are no
             // reason for another pass.
             self.refresh_contexts();
-            self.refresh_registrations();
-            let mut has_changed = self.refresh_pagers();
+            let mut has_changed = self.refresh_registrations();
+            has_changed |= self.refresh_pagers();
             has_changed |= self.refresh_checks();
             has_changed |= self.refresh_forms();
             has_changed |= self.refresh_inferences();

@@ -445,10 +445,19 @@ impl SceneState {
     }
 
     /// Finds out which pagers are switched on. One that comes back is the last
-    /// of its identifier. Until the scene shows, the layout decides the order,
-    /// with an inner pager before the one around it.
-    pub(super) fn refresh_registrations(&mut self) {
+    /// of its identifier and ends their pause. Until the scene shows, the layout
+    /// decides the order, with an inner pager before the one around it.
+    pub(super) fn refresh_registrations(&mut self) -> bool {
+        let mut has_changed = false;
         let is_at_rest = self.queue.is_empty();
+        if self.first_displayed_at.is_none() {
+            self.first_pager = None;
+        }
+        if self.first_pager.is_none() {
+            let mut pagers = self.pagers.iter();
+            let first = pagers.find(|it| !it.pages.is_empty() && self.is_built(it.node));
+            self.first_pager = first.map(|it| it.state);
+        }
         for index in 0..self.pager_states.len() {
             let mut members = std::mem::take(&mut self.pager_states[index].members);
             if self.first_displayed_at.is_none() {
@@ -461,14 +470,17 @@ impl SceneState {
                 }
                 is_member
             });
+            let mut has_new = false;
             for pager in &self.pager_order {
                 let it = &self.pagers[*pager];
                 let is_new = it.state == index && !members.contains(pager);
                 if is_new && !it.pages.is_empty() && self.is_built(it.node) {
                     members.push(*pager);
+                    has_new = true;
                 }
             }
             let state = &mut self.pager_states[index];
+            has_changed |= has_new && std::mem::take(&mut state.is_paused);
             state.ruler = members.last().copied().unwrap_or(state.ruler);
             state.members = members;
             let ruler = &self.pagers[state.ruler];
@@ -480,6 +492,7 @@ impl SceneState {
                 state.path = (0..ruler.pages.len()).collect();
             }
         }
+        has_changed
     }
 
     /// Works out the path and the completion of pagers with branching.

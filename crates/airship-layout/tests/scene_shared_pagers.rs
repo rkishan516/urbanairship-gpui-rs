@@ -339,3 +339,128 @@ fn a_report_names_the_page_that_came_last_on_screen() {
     stage.tap("next B");
     assert_eq!(page_of_last_tap(&mut stage), Some("A2".into()));
 }
+
+/// A tour with buttons that stop it and let it go on, and a label that shows
+/// while its views hear of a pause.
+fn told_tour(identifier: &str, letter: &str, pages: Vec<Value>) -> Value {
+    let pause = |name: &str, command: &str| {
+        button(
+            &format!("{name} {letter}"),
+            json!({ "button_click": [command] }),
+        )
+    };
+    let mut tour = tour(identifier, letter, pages);
+    tour["view"] = column(vec![
+        tour["view"].clone(),
+        pause("stop", "pager_pause"),
+        pause("go", "pager_resume"),
+        pause_label(letter),
+    ]);
+    tour
+}
+
+fn pause_label(name: &str) -> Value {
+    let is_paused = json!({
+        "scope": ["$pagers", "current"], "key": "paused", "value": { "equals": true },
+    });
+    let hint =
+        json!({ "visibility": { "default": false, "invert_when_state_matches": is_paused } });
+    label(&format!("{name} hears a pause"), hint)
+}
+
+/// Who hears of a pause, of the views outside and those in A and in B.
+fn hearing(stage: &Stage) -> Vec<&'static str> {
+    let hears = |it: &&str| stage.is_visible(&format!("{it} hears a pause"));
+    ["outside", "A", "B"].into_iter().filter(hears).collect()
+}
+
+#[test]
+fn every_view_hears_whether_the_first_pager_is_paused() {
+    let all = ["outside", "A", "B"];
+    for (a, b) in [("one", "two"), ("", "two"), ("one", "")] {
+        let a = told_tour(a, "A", pages("A", 2));
+        let b = told_tour(b, "B", pages("B", 2));
+        let mut stage = opened(column(vec![pause_label("outside"), a, b]));
+        stage.tap("stop B");
+        assert_eq!(hearing(&stage), Vec::<&str>::new());
+        stage.tap("stop A");
+        assert_eq!(hearing(&stage), all);
+        stage.tap("go B");
+        assert_eq!(hearing(&stage), all);
+        stage.tap("go A");
+        assert_eq!(hearing(&stage), Vec::<&str>::new());
+    }
+
+    // The outer one is the first.
+    let mut outer = pages("A", 2);
+    outer[0]["view"] = column(vec![
+        label("A1 text", json!({})),
+        told_tour("two", "B", pages("B", 2)),
+    ]);
+    let a = told_tour("one", "A", outer);
+    let mut stage = opened(column(vec![pause_label("outside"), a]));
+    stage.tap("stop B");
+    assert_eq!(hearing(&stage), Vec::<&str>::new());
+    stage.tap("stop A");
+    assert_eq!(hearing(&stage), all);
+}
+
+#[test]
+fn the_pager_that_was_on_screen_first_tells_of_its_pause_even_when_it_is_off() {
+    let a = told_tour("one", "A", pages("A", 2));
+    let b = told_tour("two", "B", pages("B", 2));
+    let is_off =
+        json!({ "default": true, "invert_when_state_matches": key_equals("off", json!(true)) });
+    let mut stage = opened(with_state(column(vec![
+        pause_label("outside"),
+        with(a, json!({ "visibility": is_off })),
+        b,
+        setter("off", "off", json!(true)),
+        setter("on", "off", json!(false)),
+    ])));
+    stage.tap("off");
+    stage.tap("stop B");
+    assert_eq!(hearing(&stage), Vec::<&str>::new());
+    stage.tap("on");
+    assert_eq!(hearing(&stage), Vec::<&str>::new());
+    stage.tap("stop A");
+    assert_eq!(hearing(&stage), ["outside", "A", "B"]);
+    stage.tap("off");
+    stage.tap("go B");
+    assert_eq!(hearing(&stage), ["outside", "A", "B"]);
+}
+
+#[test]
+fn a_pager_that_starts_off_tells_of_its_pause_after_the_others() {
+    let is_on =
+        json!({ "default": false, "invert_when_state_matches": key_equals("on", json!(true)) });
+    let a = told_tour("one", "A", pages("A", 2));
+    let mut stage = opened(with_state(column(vec![
+        pause_label("outside"),
+        with(a, json!({ "visibility": is_on })),
+        told_tour("two", "B", pages("B", 2)),
+        setter("on", "on", json!(true)),
+    ])));
+    stage.tap("on");
+    stage.tap("stop A");
+    assert_eq!(hearing(&stage), Vec::<&str>::new());
+    stage.tap("stop B");
+    assert_eq!(hearing(&stage), ["outside", "A", "B"]);
+}
+
+#[test]
+fn a_pause_ends_when_one_of_them_comes_back() {
+    for (name, is_going_on) in [("one", true), ("two", false)] {
+        let a = told_tour("one", "A", pages("A", 2));
+        let b = tour(name, "B", pages("B", 2));
+        let mut stage = opened(with_switch(a, b));
+        stage.tap("stop A");
+        stage.tap("off");
+        assert!(position(&stage, "A").is_paused);
+        stage.tap("on");
+        assert_eq!(position(&stage, "A").is_paused, !is_going_on);
+        stage.take();
+        stage.wait(1.0);
+        assert_eq!(ran(&mut stage), ["late B1"]);
+    }
+}

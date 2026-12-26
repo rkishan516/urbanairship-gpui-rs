@@ -245,7 +245,7 @@ Beside its own keys, a predicate sees:
 | `$forms.current.status.type` | `valid`, `invalid`, `pending_validation`, `validating`, `error`, `submitted` |
 | `$forms.current.data.type` | `form` or `nps`, then with `score_id`, as on Android. Web has neither. |
 | `$forms.current.data.children.<id>` | `{type, value, status: {type}}`, without `value` while nothing is chosen. An untouched text is `""` (null on Android). A submitted child form is a `form` or `nps_form` with `{children}` as its value. |
-| `$pagers.current.paused` | boolean |
+| `$pagers.current.paused` | boolean, of the pager that was switched on first |
 | `$video.current` | `playing`, `muted`. Both true without a controller, and in one until something switches them, as on web. |
 | `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |
 | `$grids.current.conditions` | the values that `grid_state` picked for the grid's width |
@@ -447,6 +447,9 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
 - Pagers without an identifier turn together too. Their pages are neither viewed nor completed in any
   report, have no summary and are no part of the context. Only the first page runs its
   `automated_actions`, each time it is shown.
+- `$pagers.current.paused` tells of one pager to all views, also to those inside another one: the one
+  that was switched on first, an outer one before one inside it. It stays the first when it is switched
+  off. A pause ends when the pager, or another one of its identifier, is switched on again.
 - Pagers of one identifier with `branching` walk one path here. Web 2.25.2 counts their pages on across
   both, and "previous" can then do nothing.
 - Inputs outside every form share nothing. On web a text input or a switch there fails when it is used.

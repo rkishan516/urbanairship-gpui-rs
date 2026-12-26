@@ -58,11 +58,11 @@ impl SceneState {
             context.insert(key.into(), current.into());
         };
         put("$forms", self.form_payload(scope.form));
-        let pager = self.pagers.get(scope.pager.unwrap_or(0));
-        let pager = pager.map(|it| &self.pager_states[it.state]);
+        // One pager speaks for all, also to views inside another one.
+        let is_paused = |it: usize| self.pager_states[it].is_paused;
         put(
             "$pagers",
-            json!({ "paused": pager.is_some_and(|it| it.is_paused) }),
+            json!({ "paused": self.first_pager.is_some_and(is_paused) }),
         );
         put("$video", self.videos.payload(scope.video));
         put(
