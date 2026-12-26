@@ -115,6 +115,7 @@ impl TextShape {
         held: &mut Vec<Arc<WrappedLineLayout>>,
         window: &Window,
     ) -> Vec<WrappedLine> {
+        let joined = joined(&line.text);
         let edges = edges(&line.unwrapped_layout);
         let x = |at| {
             let after = edges.partition_point(|(index, _)| *index < at);
@@ -141,7 +142,8 @@ impl TextShape {
             let marks = (before.len(), before.len() + words, after.len());
             let mut layout = without_marks(&part.unwrapped_layout, marks, row.len());
             if self.letter_spacing != px(0.) {
-                layout = spaced(&layout, row, self.letter_spacing);
+                let is_joined = |at| is_in(&joined, start + at);
+                layout = spaced(&layout, row, self.letter_spacing, is_joined);
             }
             let layout = Arc::new(WrappedLineLayout {
                 unwrapped_layout: Arc::new(layout),
