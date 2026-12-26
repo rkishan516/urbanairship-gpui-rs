@@ -269,6 +269,25 @@ def has_ground_around(picture, place, ground):
         for left, top in beside)
 
 
+def inside_of_circle(picture, place, box):
+    """The part of a picture in a box, in which the fill of a circle that fills its place goes on
+    where the box holds a corner of its line."""
+    x, y, w, h = place
+    part = picture.crop(box)
+    middle = x + w / 2 - round(box[0]) - 0.5, y + h / 2 - round(box[1]) - 0.5
+    beyond = {at: math.dist(at, middle) - min(w, h) / 2 + OUTLINE
+              for at in itertools.product(range(part.width), range(part.height))}
+    beside = [part.getpixel(at) for at, by in beyond.items() if -1 < by <= 0]
+    if not beside:
+        return part
+    fill = max(set(beside), key=lambda colour: (beside.count(colour), colour))
+    if beside.count(fill) >= shapes.GROUND_SHARE * len(beside):
+        for at, by in beyond.items():
+            if by > 0:
+                part.putpixel(at, fill)
+    return part
+
+
 def outlines_of(pictures, place, has_ring):
     """The outlines of a control in two pictures, or None when one of them has none inside the
     rectangle of the control. A focus ring may reach into the control by a pixel, and a soft edge

@@ -1118,9 +1118,9 @@ class Pictures(unittest.TestCase):
                           ink or WHITE, round(fine * side * scale / 10), "curve")
         return made.resize(SIZE, Image.Resampling.BOX)
 
-    def compare_small(self, kind, side, one, other, ring=False):
+    def compare_small(self, kind, side, one, other, ring=False, **members):
         shown = tree((kind, 20, 20, side, side, True))
-        shown["nodes"][0]["text"] = ""
+        shown["nodes"][0].update(text="", path="0", **members)
         shown["rings"] = [{"path": "0", "x": 20, "y": 20, "w": side, "h": side, "style": "auto",
                            "width": 1, "offset": 0, "color": "#101010ff"}] if ring else []
         code, _report, err = self.compare(
@@ -1158,6 +1158,27 @@ class Pictures(unittest.TestCase):
                 code, err = self.compare_small(
                     kind, 40, one, self.small_control(kind, 40, scale, True, mark=0, **look), True)
                 self.assertEqual(code, 1, err)
+
+    def test_a_radio_that_fills_its_place_equals_itself(self):
+        """The Web SDK draws its circle a quarter of a pixel further in than scene_shot. Beside a
+        focus ring the arc has no ground to tell its line from."""
+        for side, ground, ring in itertools.product(
+                (16, 20, 24, 32, 40), (WHITE, STAGE), (False, True)):
+            def radio(is_snapped=True, **look):
+                return self.small_control(
+                    "radio", side, 1, is_snapped, ground=ground, ring=ring, **look)
+
+            for name, other, code in (
+                ("on whole pixels", radio(), 0),
+                ("a line of another colour", radio(line=(64, 144, 200), ink=(0, 80, 200)), 1),
+                ("a much thicker line", radio(thick=4), 1),
+                ("no dot", radio(mark=0), 1),
+            ):
+                with self.subTest(side=side, ground=ground, ring=ring, name=name):
+                    found, err = self.compare_small(
+                        "radio", side, radio(False, wider=-0.5), other, ring, radius=[side / 2] * 4,
+                        tag="svg")
+                    self.assertEqual(found, code, err)
 
     def test_another_mark_or_outline_of_a_scaled_control_is_above(self):
         for kind, side, scale in itertools.product(

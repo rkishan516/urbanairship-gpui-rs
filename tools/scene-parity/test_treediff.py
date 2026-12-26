@@ -642,6 +642,44 @@ class Trees(unittest.TestCase):
                             for it in report["differing"]]
                     self.assertEqual(told, [("ring", "Close", ["radius"])] * differs)
 
+    def test_the_ring_of_a_drawn_control_follows_its_square_box(self):
+        """The Web SDK draws the circle of a radio in an svg, whose ring the browser rounds by 4."""
+        at = {"path": "1", "x": 68, "y": 274, "w": 40, "h": 40}
+        circle = {"background": "#ffffffff", "radius": [20] * 4}
+        web = {**tree(node("radio", "", *(at[it] for it in "xywh"), path="1", **circle,
+                           tag="svg")), "rings": [{**at, **AUTO}]}
+        for corner, code in ((4, 0), (21, 1)):
+            with self.subTest(corner=corner):
+                here = tree(node("radio", "", *(at[it] for it in "xywh"), **circle), *(
+                    node("container", None, 68 - by, 274 - by, 40 + 2 * by, 40 + 2 * by,
+                         radius=[corner] * 4) for by in (2, 1)))
+                found, _report, err = self.diff(web, here)
+                self.assertEqual(found, code, err)
+
+    def test_the_inner_line_of_a_ring_may_be_told_on_a_control_without_a_fill(self):
+        """scene_shot gives a control the corners of the line that lies within a pixel of it when no
+        fill does, and lists the outer line alone."""
+        at = {"path": "1", "x": 68, "y": 274, "w": 40, "h": 40}
+        place = [at[it] for it in "xywh"]
+        for kind in ("checkbox", "radio"):
+            web = {**tree(node(kind, "", *place, radius=[0] * 4, tag="svg")),
+                   "rings": [{**at, **AUTO}]}
+            for name, corner, members, by, code in (
+                ("the outer line", 4, {}, 2, 0),
+                ("no corners on the control", 0, {}, 2, 1),
+                ("a control with a fill", 4, {"background": "#ffffffff"}, 2, 1),
+                ("a line that is no part of a ring", 4, {}, 6, 1),
+            ):
+                with self.subTest(kind=kind, name=name):
+                    here = tree(
+                        node("container", None, 68 - by, 274 - by, 40 + 2 * by, 40 + 2 * by,
+                             radius=[4] * 4),
+                        node(kind, "", *place, radius=[corner] * 4, **members))
+                    found, report, err = self.diff(web, here)
+                    self.assertEqual(found, code, err)
+                    if not code:
+                        self.assertEqual([it["in"] for it in report["rings"]], ["both"])
+
     def test_a_focus_ring_whose_corners_cannot_be_told_is_counted(self):
         web, here = self.ringed({**AUTO, "path": "elsewhere"}), self.boxed(2, 1, radius=13)
         code, report, _err = self.diff(web, here)

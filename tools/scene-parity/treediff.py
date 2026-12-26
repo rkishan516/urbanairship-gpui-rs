@@ -196,8 +196,9 @@ def reaches_of(ring):
 def ring_corners(ring, owner, box):
     """The corners that this outline has on its element when `box` is painted for it, or None when
     the corners of the element are not known. A browser rounds its own ring on a square element
-    too, and follows the corners of the element with any other outline."""
-    reaches = corners(owner.get("radius")) if owner else None
+    too, and follows the corners of the element with any other outline. An svg is square, whatever
+    is drawn in it."""
+    reaches = corners(0 if owner.get("tag") == "svg" else owner.get("radius")) if owner else None
     if reaches is None:
         return None
     by, = reaches_of(ring)[0] if ring.get("style") != "auto" else (1,)
@@ -249,9 +250,22 @@ class Side:
                         and is_near(self.rects[at], edge, room)]
                 if near:
                     found.append(max(near, key=lambda at: closeness(self.rects[at], edge)))
-            if len(found) == len(reaches):
+            if len(found) == len(reaches) or (
+                    len(found) == 1 and self.has_line_of_ring(ring, found[0])):
                 return found
         return []
+
+    def has_line_of_ring(self, ring, outer):
+        """Whether the control in this ring was given the corners of the inner line of the ring,
+        which scene_shot does when no fill lies within a pixel of the control."""
+        return ring.get("style") == "auto" and any(
+            self.kinds[at] in CONTROLS and self.rects[at] is not None
+            and is_near(self.rects[at], rect(ring), 1)
+            and is_near(self.rects[outer], grown(self.rects[at], 2), 1)
+            and colour(node.get("background")) is None and any(map(any, told))
+            and told == corners(self.nodes[outer].get("radius"))
+            for at, node in enumerate(self.nodes)
+            if (told := corners(node.get("radius"))) and None not in told)
 
     def owner_of(self, ring):
         """The node that this tree lists for the element of its outline."""

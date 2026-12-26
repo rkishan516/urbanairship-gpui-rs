@@ -86,6 +86,8 @@ CORNER_SHARE = 0.05
 # rings one pixel rounder or partly covered, 9 to 33 percent were more than PICTURE_DISTANCE off.
 RING_REACH = 3
 RING_SHARE = 0.04
+# The middle of a circle gives lines of up to 0.79 of its side, and its focus ring some of 0.92.
+ARC_SHARE = 0.85
 # The smallest square of something else, outside all that is judged on its own, that is a mark. The
 # edge of a shape that lies a pixel off, and its corner with another curve, are thinner.
 MARK_SIDE = 5
@@ -303,8 +305,9 @@ def compare_drawings(trees, drawings, reference, candidate, tolerance):
     compared, on_picture, not_judged = [], [], []
     for node, place, box in drawings:
         named = {"kind": node["kind"], **dict(zip("xywh", place)), "box": list(box)}
-        one, other = (shapes.Drawing(picture.crop(box), tolerance)
-                      for picture in (reference, candidate))
+        one, other = (shapes.Drawing(
+            outlines.inside_of_circle(picture, place, box) if is_circle(node, place)
+            else picture.crop(box), tolerance) for picture in (reference, candidate))
         if not (one.is_judged and other.is_judged):
             found = shapes.OnPicture((reference, candidate), box)
             apart_by, _outside = found.compare()
@@ -411,16 +414,30 @@ def has_focus_ring(trees, place):
     return False
 
 
-def without_outlines(lines, outlined):
+def is_circle(node, place):
+    """Whether the tree tells that a radio is drawn as a circle that fills its place."""
+    radii = node.get("radius")
+    return node["kind"] == "radio" and node.get("tag") == "svg" and isinstance(radii, list) and all(
+        isinstance(it, (int, float)) and it >= min(place[2:]) / 2 for it in radii)
+
+
+def without_outlines(lines, outlined, trees):
     """The lines without those of the outlines that `compare_outlines` has measured. A line that
     lies between the pixels has no pixel of its own colour that tells how thick it is, and the
-    outline in a focus ring has no ground beside it."""
+    outline in a focus ring has no ground beside it. The arcs of a circle in a focus ring are left
+    to `compare_pictures`."""
     within = [(node["x"] + 1, node["y"] + 1, node["w"] - 2, node["h"] - 2) for node in outlined
               if node["line"]["reference"] or node["line"]["candidate"]]
-    return {listed: [
-        it for it in found
-        if not any(holds(place, [it["line"][side] for side in "xywh"]) for place in within)]
-        for listed, found in lines.items()}
+    circles = [place for tree in trees for node, place in shown(tree, ("radio",))
+               if is_circle(node, place) and has_focus_ring(trees, place)]
+
+    def is_left_out(line):
+        place = [line[side] for side in "xywh"]
+        return any(holds(it, place) for it in within) or any(
+            holds(it, place) and max(place[2:]) < ARC_SHARE * min(it[2:]) for it in circles)
+
+    return {listed: [it for it in found if not is_left_out(it["line"])]
+            for listed, found in lines.items()}
 
 
 def compare_outlines(trees, reference, candidate, tolerance):
@@ -737,6 +754,8 @@ def compare_rings(trees, distance):
             place = [ring.get(member) for member in ("x", "y", "w", "h")]
             owner = owners.get(ring.get("path"), {})
             radii = owner.get("radius")
+            if radii and owner.get("tag") == "svg":
+                radii = [0] * 4
             if not (isinstance(radii, list) and len(radii) == 4
                     and all(isinstance(value, (int, float)) for value in [*place, *radii])):
                 continue
@@ -1478,7 +1497,7 @@ def main(argv=None):
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
         lines = compare_lines(line_places(only_trees, places, both), reference, candidate)
-        lines = without_outlines(lines, outlined)
+        lines = without_outlines(lines, outlined, only_trees)
         small = [
             it for it in compare_pictures(only_trees, text, reference, candidate)
             if not any(is_same_place([it[side] for side in "xywh"], other)
