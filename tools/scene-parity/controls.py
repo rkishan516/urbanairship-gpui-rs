@@ -35,17 +35,25 @@ UNEXPLAINED, UNEXPLAINED_IN_RING, UNEXPLAINED_BOX = 18, 10, 24
 NOT_IN_ITS_PLACE = 3
 # A round look that leaves over no more than this tells all that is there.
 EXPLAINED = 3
-# How far two looks of one control may be apart. The Web SDK and scene_shot draw the same control up
-# to 1.8 pixels apart in size.
-SIZE_PLAY, OFFSET_PLAY, CORNER_PLAY = 1.81, 0.75, 0.75
+# How far two looks of one control may be apart. Of 704 equal ones of the Web SDK and scene_shot, 95
+# in 100 are within 0.32 pixels in size and all within 0.22 in place, but 5 have corners that are
+# 0.87 to 1.01 rounder or less round.
+SIZE_PLAY, OFFSET_PLAY, CORNER_PLAY = 0.9, 0.5, 1.05
+# A soft edge is explained by a thin line as well as by a somewhat larger outline without one. So the
+# sizes may be this far apart where the lines are not equally thick.
+SIZE_PLAY_BY_LINE, OTHER_LINE = 1.4, 0.3
 LINE_PLAY, DOT_PLAY, COLOUR_PLAY = 0.5, 1.6, 4
-# A soft line of two pixels in one colour is about one of 1.5 pixels in a stronger one.
-COLOUR_BY_LINE = 8
+# The colours of equally thick lines of equal controls are up to 7 apart, and a soft line of two
+# pixels in one colour is about one of 1.5 pixels in a stronger one.
+COLOUR_OF_LINE, COLOUR_BY_LINE = 3, 8
+# Two lines thinner than this never cover a whole pixel, so that a thinner one in a stronger colour
+# looks the same. They are told apart by their contrast times their thickness.
+THIN_LINE, INK_PLAY = 1.25, 20
 # Another line, dot or colour counts when the pixels are this much further from it than from the own.
 LEAST_RISE = 11
 # Without a pixel that shows only the fill, its colour is known less well.
 CLEAR_RISE = 25
-# With equally thick lines nothing but the colour can raise it. Equal controls reach 9.0 there.
+# With equally thick lines nothing but the colour can raise it.
 SAME_LINE, LEAST_RISE_OF_COLOUR = 0.1, 9.2
 # A dot smaller than 3 pixels in only one picture raises that by less.
 SMALL_DOT, LEAST_RISE_OF_DOT = 3, 4.5
@@ -57,20 +65,22 @@ SHAPE_APART, SMALL_SHAPE_APART = 0.335, 0.42
 # How far a single pixel of two marks may be apart, and that of a control without a mark.
 PEAK, FOREIGN_PEAK, FOREIGN_PEAK_INSIDE = 62, 30, 28
 # The same for two controls whose outlines, fills and lines are the same.
-SAME_PEAK, SMALL_SAME_PEAK = 40, 30
+SAME_PEAK, SMALL_SAME_PEAK = 52, 40
 SAME_SHAPE, FAINTER = 0.1, 0.85
 # From this peak on a fainter mark is told in outlines that differ too. Equal marks reach 56.
 FAINTER_PEAK = 60
 # Close below the limits.
-DOUBTFUL_PEAK, DOUBTFUL_SIZE = 55, 1.6
+DOUBTFUL_PEAK, DOUBTFUL_SIZE = 55, 0.8
 # The digits of a score lie deeper in it than this. Its look has to leave less over than a control's
 # and to fill most of its place, because without a line and a fill only the digits are there.
 DEPTH_OF_DIGITS = 5.5
 UNEXPLAINED_SCORE, LEAST_OF_SCORE = 12, 0.6
-# The cells of a score may lie as far apart as treediff.py lets any two places.
-OFFSET_PLAY_OF_SCORE = 1
-# A dot has no more than a line and a fill. In 350 equal dots the size was up to 1.2 px apart.
-SIZE_PLAY_OF_DOT = 1.25
+# The cells of a score may lie as far apart as treediff.py lets any two places. Equal ones are up to
+# 1.0 pixels apart in size.
+SIZE_PLAY_OF_SCORE, OFFSET_PLAY_OF_SCORE = 1.25, 1
+# A dot has no more than a line and a fill. In 350 equal dots the size was up to 1.2 px and
+# the place up to 0.7 px apart.
+SIZE_PLAY_OF_DOT, OFFSET_PLAY_OF_DOT, CORNER_PLAY_OF_DOT = 1.25, 0.75, 0.75
 # From this size on the colour of a mark has whole pixels.
 LEAST_SIZE_OF_INK = 22
 CLEAR = (128, 128, 128)
@@ -700,12 +710,18 @@ class Difference:
         return min(side for look in self.looks for side in look.size)
 
     @property
+    def size_play(self):
+        if self.is_score:
+            return SIZE_PLAY_OF_SCORE
+        return SIZE_PLAY_BY_LINE if abs(self.line) > OTHER_LINE else SIZE_PLAY
+
+    @property
     def offset_play(self):
         return OFFSET_PLAY_OF_SCORE if self.is_score else OFFSET_PLAY
 
     @property
     def is_other_size(self):
-        return max(map(abs, self.size)) > SIZE_PLAY
+        return max(map(abs, self.size)) > self.size_play
 
     @property
     def is_other_corner(self):
@@ -714,6 +730,17 @@ class Difference:
     @property
     def is_other_line(self):
         return self.rise > LEAST_RISE and abs(self.line) > LINE_PLAY
+
+    @property
+    def has_same_ink_of_line(self):
+        """Whether both lines are thin and differ no more than a softer drawing of one does."""
+        lines = [look.lengths[LINE] for look in self.looks]
+        parts = [look.colours[part] for part in (0, 1) for look in self.looks]
+        if max(lines) >= THIN_LINE or None in parts:
+            return False
+        apart = max(abs((a - (c + d) / 2) * lines[0] - (b - (c + d) / 2) * lines[1])
+                    for a, b, c, d in zip(*parts))
+        return apart <= INK_PLAY * max(lines)
 
     @property
     def other_dot(self):
@@ -730,11 +757,12 @@ class Difference:
         """The names of the parts with another colour, each with how far it is off."""
         if self.rise <= (LEAST_RISE_OF_COLOUR if abs(self.line) < SAME_LINE else LEAST_RISE):
             return []
-        by_line = {"edge": COLOUR_BY_LINE * abs(self.line),
+        by_line = {"edge": COLOUR_OF_LINE + COLOUR_BY_LINE * abs(self.line),
                    "fill": 0 if self.has_clear_fill or self.rise > CLEAR_RISE else 255}
         parts = zip(("edge", "fill", "dot"), self.colours, *(it.colours for it in self.looks))
         return [(name, off, one, other) for name, off, one, other in parts
-                if one and other and off > limit + by_line.get(name, 0)]
+                if one and other and off > limit + by_line.get(name, 0)
+                and not (name == "edge" and self.has_same_ink_of_line)]
 
     @property
     def is_doubtful(self):

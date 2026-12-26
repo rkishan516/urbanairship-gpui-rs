@@ -1026,6 +1026,27 @@ class Pictures(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(report["pictures"][0]["share"], 0, "a pixel of play")
 
+    def test_a_small_change_of_the_track_of_a_toggle_is_told(self):
+        def toggle(track, thumb=WHITE):
+            made = picture((0, 0, *SIZE, (238, 242, 248)))
+            draw = ImageDraw.Draw(made)
+            draw.rounded_rectangle((44, 37, 69, 46), 5, track)
+            draw.ellipse((42, 34, 57, 49), thumb)
+            return made
+
+        shown = self.save("tree.json", tree(("toggle", 35, 28, 50, 28, True)))
+        for name, other, expected in (
+                ("the same", toggle((176, 184, 192)), 0), ("2 off", toggle((178, 186, 194)), 0),
+                ("12 off", toggle((188, 196, 204)), 1), ("24 off", toggle((152, 160, 168)), 1),
+                ("another thumb", toggle((176, 184, 192), (243, 243, 243)), 1)):
+            with self.subTest(name=name):
+                code, _report, err = self.compare(
+                    toggle((176, 184, 192)), other, "--reference-tree", shown,
+                    "--max-ink-distance", "32")
+                self.assertEqual(code, expected, err)
+                if expected:
+                    self.assertRegex(err, "a colour of toggle .* is [0-9]+ off")
+
     def test_the_line_at_the_edge_of_a_control_is_not_taken_for_its_ground(self):
         def box(ink, *blocks):
             return picture((40, 30, 24, 24, ink), (43, 33, 18, 18, WHITE), *blocks)
@@ -1086,7 +1107,7 @@ class Pictures(unittest.TestCase):
                       line=(0, 80, 200), by=0.0, wider=0.0, chosen=True, ring=False, thick=2,
                       corner=4, shape=None):
         """A checkbox with a check or a radio with a dot whose outline is `scale` of its place at
-        20,20. One program draws it between the pixels and the other on whole ones."""
+        20,20. Both programs draw it between the pixels, but not at the very same place."""
         fine = 10
         made = Image.new("RGB", (SIZE[0] * fine, SIZE[1] * fine), ground)
         draw = ImageDraw.Draw(made)
@@ -1094,7 +1115,7 @@ class Pictures(unittest.TestCase):
         def around(length):
             start, end = 20 + (side - length) / 2 + by, 20 + (side + length) / 2 + by
             if snapped:
-                start, end = round(start), round(end)
+                start, end = round(2 * start) / 2, round(2 * end) / 2
             return [round(fine * start)] * 2 + [round(fine * end) - 1] * 2
 
         outline, width = around(side * scale + wider), round(thick * fine)
@@ -1429,6 +1450,12 @@ class Pictures(unittest.TestCase):
                 ("an arrow", {"shape": "arrow"}, "the mark of .* is another drawing"),
             ))
 
+    def test_an_outline_that_is_a_little_larger_or_smaller_is_told(self):
+        for (kind, change), chosen in itertools.product((("checkbox", 1.5), ("radio", -1.5)),
+                                                        (True, False)):
+            self.check_changes(kind, 24, 0.8, WHITE, {"line": (74, 82, 92)}, (
+                (f"{change} px", {"wider": change}, "the outline of .* px wide"),), chosen)
+
     def test_the_corners_of_a_small_checkbox_are_judged(self):
         for side, scale, chosen in itertools.product((16, 24), (0.8, 1), (True, False)):
             self.check_changes("checkbox", side, scale, WHITE, {}, (
@@ -1451,7 +1478,7 @@ class Pictures(unittest.TestCase):
             self.check_changes("radio", side, scale, WHITE, {"line": (138, 146, 156)}, (
                 # A focus ring covers a line of one pixel but for its corners.
                 ("a thinner line", {"thick": 1},
-                 "the line around .* px thick|a frame around .* px thinner"),
+                 "the line around .* px thick|a frame around .* px thinner|the outline of .* px wide"),
                 ("a thicker line", {"thick": 3}, "the line around .* px thick"),
                 ("a line of another colour", {"line": (90, 146, 200), "ink": (138, 146, 156)},
                  "the colour of the edge of .* is .* off"),
@@ -1504,6 +1531,7 @@ class Pictures(unittest.TestCase):
         for name, one, other, said in (
             ("on whole pixels", soft, self.pager_dot(10), None),
             ("a ring on whole pixels", ringed, self.pager_dot(10, WHITE, **ring), None),
+            ("six tenths of a pixel to the right", soft, self.pager_dot(9.6, x=60.6), None),
             ("smaller", soft, self.pager_dot(8), "9.56 px high in the reference and 7.94 px in the"),
             ("gone", soft, self.pager_dot(0), "is 59 off (#c4cad2, #ffffff)"),
             ("another colour", soft, self.pager_dot(10, (188, 202, 210)),

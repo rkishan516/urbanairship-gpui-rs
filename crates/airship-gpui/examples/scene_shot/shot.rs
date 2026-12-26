@@ -7,12 +7,14 @@ use std::path::Path;
 
 use airship_gpui::ui::text_baseline;
 use gpui::{
-    App, Bounds, FontStyle, FontWeight, Hsla, ScaledPixels, SharedString, Window, font, px,
+    App, Bounds, FontStyle, FontWeight, Hsla, MonochromeSprite, PaintedPath, PolychromeSprite,
+    PrimitiveBatch, Quad, ScaledPixels, SharedString, SubpixelSprite, Window, font, px,
 };
 use image::{RgbImage, RgbaImage};
 
 use crate::{
     args::Viewport,
+    shapes,
     tree::{Corners, Glyph, PaintedQuad, QuadPart, Rect, Rows, TextStyle},
 };
 
@@ -160,26 +162,35 @@ fn bytes_of(colour: Hsla) -> [u8; 4] {
 fn glyphs_of(window: &Window) -> Vec<Glyph> {
     let scale = f64::from(window.scale_factor());
     let scene = window.rendered_scene();
-    let plain = scene
-        .monochrome_sprites
-        .iter()
-        .map(|it| (it.bounds, it.content_mask, Some(it.color), None, it.order));
-    let smoothed = scene
-        .subpixel_sprites
-        .iter()
-        .map(|it| (it.bounds, it.content_mask, Some(it.color), None, it.order));
-    let coloured = scene.polychrome_sprites.iter().map(|it| {
-        (
-            it.bounds,
-            it.content_mask,
-            None,
-            Some(it.corner_radii),
-            it.order,
-        )
+    let sprites = scene.batches().zip(0..).flat_map(|(batch, order)| {
+        let plain =
+            |it: &MonochromeSprite| (it.bounds, it.content_mask, Some(it.color), None, order);
+        let smoothed =
+            |it: &SubpixelSprite| (it.bounds, it.content_mask, Some(it.color), None, order);
+        let coloured = |it: &PolychromeSprite| {
+            (
+                it.bounds,
+                it.content_mask,
+                None,
+                Some(it.corner_radii),
+                order,
+            )
+        };
+        match batch {
+            PrimitiveBatch::MonochromeSprites { range, .. } => {
+                scene.monochrome_sprites[range].iter().map(plain).collect()
+            }
+            PrimitiveBatch::SubpixelSprites { range, .. } => {
+                scene.subpixel_sprites[range].iter().map(smoothed).collect()
+            }
+            PrimitiveBatch::PolychromeSprites { range, .. } => scene.polychrome_sprites[range]
+                .iter()
+                .map(coloured)
+                .collect(),
+            _ => Vec::new(),
+        }
     });
-    plain
-        .chain(smoothed)
-        .chain(coloured)
+    sprites
         .filter_map(|(bounds, mask, color, radii, order)| {
             let mask = rect_of(mask.bounds, scale);
             Some(Glyph {
@@ -193,27 +204,65 @@ fn glyphs_of(window: &Window) -> Vec<Glyph> {
         .collect()
 }
 
+/// The rectangles of the last frame, from the lowest to the highest. A box between two pixels is
+/// painted as paths, and those count too. GPUI keeps the order of a path for itself, so the order
+/// here is the place in the row of what GPUI paints.
 fn parts_of(window: &Window) -> Vec<QuadPart> {
     let scale = f64::from(window.scale_factor());
     let rect = |bounds| rect_of(bounds, scale);
-    window
-        .painted_quads()
-        .into_iter()
-        .map(|quad| {
-            let widths = quad.border_widths;
-            let has_width = [widths.top, widths.right, widths.bottom, widths.left]
-                .into_iter()
-                .any(|width| f64::from(width) > 0.0);
-            QuadPart {
-                rect: rect(quad.bounds),
-                background: quad.background.as_solid().map(bytes_of),
-                radius: corners_of(quad.corner_radii, scale),
-                bordered: has_width && !quad.border_color.is_transparent(),
-                mask: rect(quad.content_mask.bounds),
-                order: quad.order,
-            }
+    let scene = window.rendered_scene();
+    let part_of_quad = |quad: &Quad, order: u32| {
+        let widths = quad.border_widths;
+        let line = [widths.top, widths.right, widths.bottom, widths.left]
+            .into_iter()
+            .map(|width| f64::from(width) / scale)
+            .fold(0.0, f64::max);
+        QuadPart {
+            rect: rect(quad.bounds),
+            background: quad.background.as_solid().map(bytes_of),
+            radius: corners_of(quad.corner_radii, scale),
+            line: if quad.border_color.is_transparent() {
+                0.0
+            } else {
+                line
+            },
+            mask: rect(quad.content_mask.bounds),
+            order,
+        }
+    };
+    let part_of_path = |path: &PaintedPath, order: u32| {
+        let (paint, shape) = shapes::read(path);
+        let shape = shape?;
+        let colour = paint.color.as_solid().map(bytes_of);
+        Some(QuadPart {
+            rect: shape.rect.scaled(1.0 / scale),
+            background: match shape.line {
+                Some(_) => Some([0; 4]),
+                None => colour,
+            },
+            radius: shape.radius.map(|radius| radius / scale),
+            line: shape.line.unwrap_or(0.0) / scale,
+            mask: rect(paint.content_mask.bounds),
+            order,
         })
-        .collect()
+    };
+    let mut parts = Vec::new();
+    for (batch, order) in scene.batches().zip(0..) {
+        match batch {
+            PrimitiveBatch::Quads(range) => {
+                parts.extend(scene.quads[range].iter().map(|it| part_of_quad(it, order)));
+            }
+            PrimitiveBatch::Paths(range) => {
+                parts.extend(
+                    scene.paths[range]
+                        .iter()
+                        .filter_map(|it| part_of_path(it, order)),
+                );
+            }
+            _ => {}
+        }
+    }
+    parts
 }
 
 #[cfg(test)]

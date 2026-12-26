@@ -13,6 +13,7 @@ mod result;
 mod runner;
 mod scene_file;
 mod sdk;
+mod shapes;
 mod shot;
 mod stage;
 mod tree;

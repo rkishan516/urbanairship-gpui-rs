@@ -355,20 +355,21 @@ def pair_up(reference, candidate, room):
     free_candidate = [at for at in range(len(candidate.nodes)) if at not in taken_candidate]
     found = [(a, b, True) for a, b in pairs]
 
-    # The same kind and text at another place in the order.
-    for at in list(free_reference):
-        if not reference.texts[at]:
-            continue
-        twin = next(
-            (other for other in free_candidate
-             if candidate.kinds[other] == reference.kinds[at]
-             and candidate.texts[other] == reference.texts[at]),
-            None,
-        )
-        if twin is not None:
-            found.append((at, twin, False))
-            free_reference.remove(at)
-            free_candidate.remove(twin)
+    # The same kind and text at another place in the order, the nearest first. What only one side
+    # shows is the last choice.
+    twins = sorted(
+        (not are_shown_alike(reference, a, candidate, b),
+         -closeness(reference.rects[a], candidate.rects[b]), a, b)
+        for a in free_reference for b in free_candidate
+        if reference.texts[a]
+        and reference.kinds[a] == candidate.kinds[b]
+        and reference.texts[a] == candidate.texts[b]
+    )
+    for *_, a, b in twins:
+        if a in free_reference and b in free_candidate:
+            found.append((a, b, False))
+            free_reference.remove(a)
+            free_candidate.remove(b)
 
     # The same kind at the same place, whatever the text.
     near = sorted(
@@ -417,9 +418,15 @@ def may_pair(reference, a, candidate, b):
     if (reference.kinds[a] != candidate.kinds[b]
             or reference.texts[a] != candidate.texts[b]):
         return False
+    if reference.texts[a]:
+        return are_shown_alike(reference, a, candidate, b)
     one, other = reference.rects[a], candidate.rects[b]
-    return (bool(reference.texts[a]) or one is None or other is None
-            or overlap(one, other) >= SAME_PLACE)
+    return one is None or other is None or overlap(one, other) >= SAME_PLACE
+
+
+def are_shown_alike(reference, a, candidate, b):
+    """Whether both are on show or both are not. A hidden page of a pager can hold the same text."""
+    return is_on_show(reference.nodes[a]) == is_on_show(candidate.nodes[b])
 
 
 def are_filled_alike(reference, a, candidate, b):

@@ -721,3 +721,26 @@ fn a_name_with_a_weight_draws_that_weight_of_the_family() {
         });
     }
 }
+
+/// GPUI knows no family of the names with a weight, and draws the font of the system instead.
+#[cfg(windows)]
+#[test]
+fn a_field_is_as_high_as_the_font_that_is_drawn_wants() {
+    let field = auto(text_input("name", "text", json!({})));
+    in_real_fonts(field, |scene| {
+        let mut height = |font| {
+            scene.page.update(scene.cx, |page, cx| {
+                page.font = Some(font);
+                cx.notify();
+            });
+            scene.wait(0.5);
+            scene.at("name").size.height.as_f32()
+        };
+        let drawn_instead = height("No Such Font");
+        for font in ["Bahnschrift Light", "Sitka Small Semibold"] {
+            assert_eq!(height(font), drawn_instead, "{font}");
+        }
+        // 12.5 px above the baseline, 3.5 below it, 3 between two rows and 10 around them.
+        assert_eq!(height("Bahnschrift"), 29.);
+    });
+}

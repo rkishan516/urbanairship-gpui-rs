@@ -151,6 +151,30 @@ def layout(presentation, placement):
     }
 
 
+def score_between_pixels():
+    """Five cells of 31 by 31 whose left edges lie half a pixel off. The corners have a radius of
+    6 in the middle of the line, and of 7 at its outside."""
+    def colour(hex_code):
+        return {"default": {"type": "hex", "hex": hex_code, "alpha": 1}}
+
+    def cell(fill, line):
+        return {"shapes": [{"type": "rectangle", "color": colour(fill), "border": {
+                    "stroke_width": 2, "stroke_color": colour(line), "radius": 6}}],
+                "text_appearance": {"font_size": 14, "color": colour("#000000")}}
+
+    scene = layout("modal", {
+        "size": {"width": 400, "height": 200}, "background_color": colour("#FFFFFF")})
+    scene["view"]["items"] = [{
+        "position": {"horizontal": "center", "vertical": "top"},
+        "size": {"width": 380, "height": 31},
+        "view": {"type": "score", "identifier": "rate", "style": {
+            "type": "number_range", "start": 1, "end": 5, "spacing": 4,
+            "bindings": {"selected": cell("#3060C0", "#C06030"),
+                         "unselected": cell("#E0F0D0", "#C06030")}}},
+    }]
+    return scene
+
+
 def until(holds, seconds=75):
     deadline = time.monotonic() + seconds
     while not holds():
@@ -425,6 +449,25 @@ class SceneShot(unittest.TestCase):
         self.assertEqual([(node["kind"], node["background"]) for node in at_the_modal],
                          [("container", "#000000ff")],
                          "the black modal, and no node for its green border")
+
+    def test_the_tree_sees_boxes_that_lie_between_pixels(self):
+        scene = self.out / "score.json"
+        scene.write_text(json.dumps(score_between_pixels()), encoding="utf-8")
+
+        code, _out, err = run("--scene", scene, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        tree = json.loads((self.out / "run" / "tree-open.json").read_text(encoding="utf-8"))
+        cells = [node for node in tree["nodes"] if node["text"] in tuple("12345")]
+        self.assertEqual([node["text"] for node in cells], list("12345"), tree["nodes"])
+        for at, cell in enumerate(cells):
+            with self.subTest(cell=cell["text"]):
+                self.assertAlmostEqual(cell["x"], 154.5 + at * 35, delta=0.5)
+                self.assertAlmostEqual(cell["w"], 31, delta=0.01)
+                self.assertAlmostEqual(cell["h"], 31, delta=0.01)
+                self.assertEqual(cell["background"], "#e0f0d0ff")
+                for corner in cell["radius"]:
+                    self.assertAlmostEqual(corner, 7, delta=0.1)
 
     def test_the_tree_keeps_text_that_is_not_ascii(self):
         code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
