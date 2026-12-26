@@ -505,3 +505,19 @@ fn a_part_of_a_column_that_only_it_makes_wide_is_a_part_of_its_own_content(
         assert_eq!(red, [[left, 0., width, 20.]], "beside {what}");
     }
 }
+
+#[gpui::test]
+fn a_part_of_a_container_is_as_wide_as_its_content_beside_other_parts(cx: &mut TestAppContext) {
+    let part = colored(stack(vec![centered(blue(json!(90), json!(20)))]), "#FF0000");
+    let part = sized(json!("50%"), json!("auto"), part);
+    let whole = sized(json!("100%"), json!(10), empty("#00FF00"));
+    for (what, other, width) in [
+        ("a column", list("vertical", vec![whole.clone()]), 90.),
+        ("a container", stack(vec![centered(whole)]), 90.),
+        ("nothing", empty("#00FF00"), 45.),
+    ] {
+        let view = stack(vec![centered(part.clone()), centered(auto(other))]);
+        let [red, _] = seen(cx, cell(json!("auto"), json!("auto"), view));
+        assert_eq!(red[0][2], width, "beside {what}");
+    }
+}

@@ -1011,9 +1011,10 @@ impl<'a> Builder<'a> {
             })
             .collect();
         // Nothing says how wide a container is whose items are all parts of it.
-        let has_width = !items
-            .iter()
-            .all(|item| matches!(item.size.width, Dimension::Percent(part) if part != 100.));
+        let has_width = items.iter().any(|item| match item.size.width {
+            Dimension::Percent(part) => part == 100.,
+            _ => !self.is_of_parts(&item.size, item.view, Direction::Horizontal),
+        });
         let first_grid = self.grids.len();
         let cells = items.iter().map(|item| self.cell(*item, told, has_width));
         let cells = cells.collect();
@@ -1035,7 +1036,8 @@ impl<'a> Builder<'a> {
         let is_free = around.stated_width == Dimension::Auto;
         let is_whole = matches!(width, Dimension::Percent(part) if part == 100.);
         let is_grid = width == Dimension::Auto && holds_grid(item.view);
-        let set = if is_part(width) && is_free && !has_width {
+        let is_unknown = is_free || around.width == Dimension::Auto;
+        let set = if is_part(width) && is_unknown && !has_width {
             Dimension::Auto
         } else {
             width
