@@ -140,6 +140,35 @@ fn a_view_that_is_no_control_shares_the_press_with_what_it_is_in(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn the_label_of_a_button_has_a_tap_of_its_own(cx: &mut TestAppContext) {
+    let words = merged(label("Own"), tapped("inner"));
+    let outer = view(
+        "label_button",
+        "outer",
+        merged(tapped("outer"), json!({ "label": words })),
+    );
+    let said = |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
+    let layout = || {
+        full(with_state(list(
+            "vertical",
+            vec![
+                sized(json!("100%"), json!(20), said("outer")),
+                sized(json!("100%"), json!(20), said("inner")),
+                sized(json!(200), json!("auto"), outer.clone()),
+            ],
+        )))
+    };
+    let mut scene = Scene::settled(cx, layout());
+    let area = scene.at("outer");
+    scene.click_at(area.center());
+    assert_eq!(ran(&mut scene), (true, true));
+
+    let mut scene = Scene::settled(cx, layout());
+    scene.press("tab enter");
+    assert_eq!(ran(&mut scene), (true, false));
+}
+
+#[gpui::test]
 fn a_button_that_is_off_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContext) {
     for outer in OUTER {
         let off = inner_button(json!({ "enabled": ["form_validation"] }));
