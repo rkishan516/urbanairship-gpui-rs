@@ -229,6 +229,59 @@ fn a_text_with_room_for_one_row_does_not_wrap() {
     }
 }
 
+/// Edge gives such a text `white-space: nowrap`, which makes one space of the blanks in a row.
+#[test]
+fn blanks_are_joined_in_a_text_with_room_for_one_row() {
+    let mut cx = directwrite();
+    for (text, joined) in [
+        ("ab  cd   ef", "ab cd ef"),
+        ("ab\tcd \t ef", "ab cd ef"),
+        ("  ab cd  ", "ab cd"),
+        ("ab  cd   ef  gh  ij  kl", "ab cd ef gh ij kl"),
+        ("של  ab   של", "של ab של"),
+    ] {
+        for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+            for is_rtl in [false, true] {
+                let (letters, left) = only_row(&mut cx, text, align, is_rtl);
+                let wanted = only_row(&mut cx, joined, align, is_rtl);
+                let found = (letters.replace('\t', " "), left);
+                assert_eq!(found, wanted, "{text:?} {align:?} {is_rtl}");
+            }
+        }
+    }
+    // A break in the text keeps them, as the Web SDK clamps such a text instead.
+    let row = only_row(&mut cx, "ab  cd\nef", TextAlign::Left, false);
+    assert_eq!(row, ("ab  cd".into(), 0));
+}
+
+#[test]
+fn a_box_around_one_row_has_no_room_for_the_blanks_left_out() {
+    let mut cx = directwrite();
+    let mut width = |text: &'static str, height: f32| {
+        let drawn = DrawnText::default();
+        let shown = drawn.clone();
+        crate::stage(
+            &mut cx,
+            move |_, _| (text, height, shown),
+            |(text, height, shown), _, _| {
+                let text = RichText::new("text", [TextSpan::new(*text, SpanStyle::default())])
+                    .fill_height()
+                    .track_text(shown);
+                let area = div().font_family("Times New Roman").text_size(px(16.));
+                let area = area.line_height(px(20.)).flex_none().h(px(*height));
+                div().flex().child(area.child(text)).into_any_element()
+            },
+        );
+        let bounds = drawn.visible_bounds().expect("a text that is drawn");
+        bounds.size.width.as_f32()
+    };
+    let (joined, kept) = (width("one two", 24.), width("one   two", 48.));
+    // Two spaces of 4 px.
+    assert!((kept - joined - 8.).abs() < 1.1, "{joined} {kept}");
+    let found = width("one   two", 24.);
+    assert!((found - joined).abs() < 1.1, "{found} for {joined}");
+}
+
 /// Edge aligns the words and lets the ellipsis stand beside them.
 #[test]
 fn an_ellipsis_does_not_move_the_words_of_its_row() {

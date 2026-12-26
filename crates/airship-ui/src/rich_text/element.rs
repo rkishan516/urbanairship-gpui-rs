@@ -446,8 +446,14 @@ fn request_words(
         let (content, height) = if fills_height {
             let area = size(room, known.height);
             let content = layout.size_in(area, window);
-            // Rows for which there is no height count in a width that nothing limits.
-            let is_free = known.width.is_none() && !matches!(across, AvailableSpace::Definite(_));
+            // Rows for which there is no height count in a width that nothing limits, but not the
+            // blanks that a text of one row leaves out.
+            let is_one_row = layout
+                .source
+                .is_one_row(known.height, layout.setting.max_lines);
+            let is_free = known.width.is_none()
+                && !matches!(across, AvailableSpace::Definite(_))
+                && !is_one_row;
             let width = match is_free {
                 true => content.width.max(layout.at(room, window).width),
                 false => content.width,

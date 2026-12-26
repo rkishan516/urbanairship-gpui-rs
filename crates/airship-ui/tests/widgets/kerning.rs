@@ -225,6 +225,7 @@ fn letters_before_ellipsis(
     letters.len()
 }
 
+/// Edge with `white-space: nowrap`, as a label with room for one row has it.
 #[test]
 fn an_ellipsis_leaves_what_a_browser_leaves() {
     let mut cx = directwrite();
@@ -232,8 +233,8 @@ fn an_ellipsis_leaves_what_a_browser_leaves() {
         ("tea pot tea pot", 38., 3),
         ("tea pot tea pot", 40., 4),
         ("ab  cd   ef  gh  ij", 37., 3),
-        ("ab  cd   ef  gh  ij", 42., 4),
-        ("ab\tcd\tef\tgh", 50., 3),
+        ("ab  cd   ef  gh  ij", 42., 3),
+        ("ab\tcd\tef\tgh", 50., 4),
         // The first letter stays also where the ellipsis has no room behind it.
         ("mimimimimimi", 20., 1),
         // Letters in front of the ellipsis keep the form that joins them to the next.

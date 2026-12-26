@@ -245,14 +245,18 @@ impl Flow {
         window: &Window,
     ) -> Self {
         let Size { width, height } = area;
-        let fitting =
-            height.map(|it| ((it + HEIGHT_TOLERANCE) / source.block.line_height).max(1.) as usize);
-        let max_lines = fitting.into_iter().chain(max_lines).min();
-        let max_lines = max_lines.unwrap_or(usize::MAX);
         let mut broken = Vec::new();
         let truncated;
-        // The Web SDK does not wrap a text that has room for one row only.
-        if max_lines == 1 && !source.text.is_empty() && !source.text.contains('\n') {
+        // The Web SDK gives a text that has room for one row only `white-space: nowrap`.
+        let is_one_row = source.is_one_row(height, max_lines);
+        let max_lines = source.most_rows(height, max_lines);
+        let joined = if is_one_row {
+            source.with_blanks_joined()
+        } else {
+            None
+        };
+        let source = joined.as_ref().unwrap_or(source);
+        if is_one_row {
             let row = source.whole_row(window);
             truncated = width.is_some_and(|width| row.width > width + TOLERANCE);
             broken.push(row);
@@ -641,6 +645,52 @@ impl Source {
             .iter()
             .find(|run| run.range.contains(&offset))
             .unwrap_or(&self.runs[self.runs.len() - 1])
+    }
+
+    /// How many rows are shown in this height.
+    fn most_rows(&self, height: Option<Pixels>, max_lines: Option<usize>) -> usize {
+        let fitting =
+            height.map(|it| ((it + HEIGHT_TOLERANCE) / self.block.line_height).max(1.) as usize);
+        let most = fitting.into_iter().chain(max_lines).min();
+        most.unwrap_or(usize::MAX)
+    }
+
+    /// Whether the text has room for one row only and no line break, so that it does not wrap.
+    pub(super) fn is_one_row(&self, height: Option<Pixels>, max_lines: Option<usize>) -> bool {
+        self.most_rows(height, max_lines) == 1 && !self.text.is_empty() && !self.text.contains('\n')
+    }
+
+    /// The same with one space for all the spaces and tabs that follow each other, and with none in
+    /// front of the first word, or `None` if that is no different. Each byte keeps its place: those
+    /// left out become a `\r`, which takes no room.
+    fn with_blanks_joined(&self) -> Option<Self> {
+        let mut is_after_blank = true;
+        let words = self.trim_end(0..self.text.len());
+        let joined = self.text[words.clone()].chars().map(|it| {
+            let is_blank = matches!(it, ' ' | '\t');
+            let is_left_out = is_blank && is_after_blank;
+            is_after_blank = is_blank;
+            match (is_blank, is_left_out) {
+                (_, true) => '\r',
+                (true, false) => ' ',
+                (false, false) => it,
+            }
+        });
+        let mut text: String = joined.collect();
+        if text == self.text[words.clone()] {
+            return None;
+        }
+        text.push_str(&self.text[words.end..]);
+        Some(Self {
+            // The blanks left out are no ends of a paragraph.
+            order: Order::of(&self.text.replace('\t', " "), self.order.is_rtl),
+            text: text.into(),
+            joined: self.joined.clone(),
+            runs: self.runs.clone(),
+            block: self.block.clone(),
+            marks: self.marks.clone(),
+            longest_word: OnceCell::new(),
+        })
     }
 
     fn trim_end(&self, range: Range<usize>) -> Range<usize> {
