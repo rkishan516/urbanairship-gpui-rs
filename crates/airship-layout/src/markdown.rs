@@ -4,6 +4,7 @@
 //! HTML tag stays as it was typed, and so do line breaks. A marker without a
 //! partner is ordinary text.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Text that is styled in one way.
@@ -77,8 +78,9 @@ pub fn plain(text: &str) -> Vec<Run> {
 }
 
 pub fn parse(source: &str) -> Vec<Run> {
+    let source = with_plain_line_starts(source);
     let mut parser = Parser {
-        source,
+        source: &source,
         at: 0,
         addresses_from: 0,
         pieces: Vec::new(),
@@ -90,6 +92,20 @@ pub fn parse(source: &str) -> Vec<Run> {
     }
     parser.resolve_emphasis(0);
     merge(parser.pieces.into_iter().map(|it| it.run).collect())
+}
+
+/// Every line end as `\n`, and every tab before the text of a line as four spaces.
+fn with_plain_line_starts(source: &str) -> Cow<'_, str> {
+    if !source.contains(['\t', '\r']) {
+        return source.into();
+    }
+    let source = source.replace("\r\n", "\n").replace('\r', "\n");
+    let line = |line: &str| {
+        let text = line.trim_start_matches([' ', '\t']);
+        let start = &line[..line.len() - text.len()];
+        start.replace('\t', "    ") + text
+    };
+    source.split_inclusive('\n').map(line).collect()
 }
 
 /// Drops empty runs and joins neighbours that look the same.

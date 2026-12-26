@@ -584,7 +584,8 @@ and entities are plain text, as in the web SDK. Links go to http, https, mailto,
 scheme shows as text, and one without words shows nothing. `markdown.appearance` styles links (`anchor`)
 and highlights (`highlight`). A link without a colour is #0000EE, and #FF0000 while it is pressed, and
 only `styles` gives it a line. iOS draws a highlight without a colour in rgb(255, 214, 10) at 30
-percent. A style colour names an entry of `references.colors`; an unknown name keeps the label's colour.
+percent. A style colour names an entry of `references.colors`; an unknown name keeps the label's colour. A tab
+before the text of a line counts as four spaces.
 
 An address is read up to 4096 bytes, with its title. A longer one is no link. At most 32 marks can
 be open at once, not counting emphasis; the oldest then becomes text.
