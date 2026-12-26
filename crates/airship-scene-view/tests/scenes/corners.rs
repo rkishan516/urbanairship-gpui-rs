@@ -595,3 +595,38 @@ fn a_layout_can_be_tapped_on_its_border(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// A press of a browser is as large as a pixel, which goes right and down from its place, and hits
+/// what any part of it lies on.
+#[gpui::test]
+fn a_press_hits_an_arc_with_its_whole_pixel(cx: &mut TestAppContext) {
+    // Where an arc of this radius passes the diagonal.
+    for (radius, arc) in [(50, 14.64), (30, 8.79), (45, 13.18), (20, 5.86)] {
+        let look = json!({ "border": { "radius": radius } });
+        let button = sized(
+            json!(100),
+            json!(100),
+            merged(button("go", json!({})), look),
+        );
+        let layout = in_square(list("vertical", vec![button]));
+        let mut scene = Scene::settled(cx, layout);
+        let pixel = 1. / scene.cx.update(|window, _| window.scale_factor());
+        let own = scene.at("go");
+        scene.reports();
+        let mut hits = |inset: f32| {
+            scene.click_at(own.origin + point(px(inset), px(inset)));
+            taps(&mut scene) == 1
+        };
+        let around = [
+            arc - pixel - 0.1,
+            arc - pixel + 0.1,
+            100. - arc - 0.1,
+            100. - arc + 0.1,
+        ];
+        assert_eq!(
+            around.map(&mut hits),
+            [false, true, true, false],
+            "{radius}"
+        );
+    }
+}

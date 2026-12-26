@@ -75,9 +75,16 @@ impl RoundedRect {
     }
 
     fn contains(&self, point: Point<Pixels>) -> bool {
+        self.contains_part_of(point, px(0.))
+    }
+
+    /// Whether it contains `point` and a part of the pixel of this size right and below of it. A
+    /// browser presses with the whole pixel.
+    fn contains_part_of(&self, point: Point<Pixels>, pixel: Pixels) -> bool {
         let Bounds { origin, size } = self.bounds;
         let (left, top) = (point.x - origin.x, point.y - origin.y);
         let (right, bottom) = (size.width - left, size.height - top);
+        let (left, top) = (left + pixel, top + pixel);
         let is_in = |radius: Pixels, across: Pixels, down: Pixels| {
             let across = f32::from(radius - across).max(0.);
             let down = f32::from(radius - down).max(0.);
@@ -367,6 +374,7 @@ pub struct Reach(Rc<RefCell<Shapes>>);
 
 #[derive(Default)]
 struct Shapes {
+    pixel: Pixels,
     /// What the boxes around leave in sight.
     mask: Bounds<Pixels>,
     around: Vec<RoundedRect>,
@@ -376,10 +384,11 @@ struct Shapes {
 
 impl Reach {
     pub fn contains(&self, point: Point<Pixels>) -> bool {
-        let Shapes { mask, around, own } = &*self.0.borrow();
-        mask.contains(&point)
-            && around.iter().all(|shape| shape.contains(point))
-            && own.iter().any(|shape| shape.contains(point))
+        let shapes = self.0.borrow();
+        let is_in = |shape: &RoundedRect| shape.contains_part_of(point, shapes.pixel);
+        shapes.mask.contains(&point)
+            && shapes.around.iter().all(is_in)
+            && shapes.own.iter().any(is_in)
     }
 
     /// Whether the element can be pressed there although the place is outside of its bounds.
@@ -390,6 +399,7 @@ impl Reach {
 
     fn note(&self, own: RoundedRect, content: Option<RoundedRect>, window: &Window) {
         self.0.replace(Shapes {
+            pixel: px(1. / window.scale_factor()),
             mask: window.content_mask().bounds,
             around: outlines(),
             own: [own].into_iter().chain(content).collect(),
