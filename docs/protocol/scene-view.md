@@ -208,6 +208,14 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
   also when it is outside of the area.
 - Ctrl+A takes the page that is on screen. The Web SDK also takes the text of the next page, which nobody sees.
 - A banner whose text is dragged stays where it is.
+- Chinese, Japanese and Thai words come from a dictionary in Edge. Here a double click takes one character of
+  such a text, or a run of katakana. Words with an underscore at their start or end, a Roman number sign after a
+  full stop, and two flags in a row are also cut in another way than in Edge.
+- After a double click on the first word of a wrapped row, a drag to the end of the row above empties the selection
+  in Edge, and it often stays empty as the drag goes on. Here the drag goes on selecting. By words, a drag in a
+  text from right to left with words from left to right can end at another word than in Edge.
+- The mark of a row that wraps at a tab and also changes its direction can end 3 to 6 px before that of Edge. The
+  text that is copied is the same.
 - `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
 
 ## Where the focus goes

@@ -14,10 +14,10 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 | Status | Rows |
 | --- | --- |
 | yes | 131 |
-| different | 52 |
+| different | 53 |
 | no | 1 |
 | no, browser only | 7 |
-| All | 191 |
+| All | 192 |
 <!-- /counts -->
 
 `python docs/parity_counts.py` counts the rows of this page and writes this table. With `--check` it changes nothing, and fails if the table is out of date. A row can stand for several names.
@@ -232,6 +232,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Pages with `color-scheme: dark` | `HostStyle::scrollbar_colors` | different | Such a page also gives a scene dark inputs and another color for selected text. Here an app can change only the scroll bar |
 | Letter spacing, `kerning` | Drawn by the SDK | yes | |
 | Line breaking and soft hyphens | Drawn by the SDK | different | Rows break as in Edge 159, with these limits. Khmer, Lao and some Burmese texts break between other words, because the dictionary is another one. A soft hyphen at the end of a row is always drawn as "-", also in a font with a hyphen of its own. Arabic letters do not join where the style changes inside a word. A tab at the start of a line of markdown ends at a tab stop, where the Web SDK draws four spaces |
+| Selecting the text of a scene | `HostStyle::selectable_text` | different | With the mouse and Ctrl+A, as in Edge 159. A double click in Chinese, Japanese or Thai text takes one character or a run of katakana, where Edge takes a word of its dictionary. [Selecting text](protocol/scene-view.md#selecting-text) names the other limits |
 | Transitions of banners and modals | Drawn by the SDK | different | They look and last as on the web. An exit ends after 60 seconds at the latest. Meanwhile your app takes clicks and the wheel, as on the web |
 | The app beside a banner | Drawn by `AirshipLayer` | different | It takes clicks as usual. On the web, the element around a banner takes every click, until the way out is over |
 | Pages of a scene that turn by a drag, a button or a clock | Drawn by the SDK | different | With the distances, the speed, the slide and the holds of the Web SDK, also for a pager on a page of another one. Keys and the wheel turn no page there either. If the user wants reduced motion the page changes at once here, on the web it still slides and passes over clicks meanwhile. A dropdown keeps a drag that starts on it. Letting go always ends a hold, also outside of the window. So does a window that is hidden, and a drag that moves the banner around the pages. That one reports no hold, and of its release only the going on of the story runs. On the web, a story that such a hold has paused can stand still for ever |
