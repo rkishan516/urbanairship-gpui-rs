@@ -40,7 +40,7 @@ impl PreferenceCenters {
 
     /// Any feature that is on will do. While all are off this fails with `FeatureDisabled`, as in
     /// the Web SDK. It names the contacts, which preference centers are mostly about. It fails with
-    /// [`Error::MissingChannel`](airship_core::Error::MissingChannel) while there is no channel and
+    /// [`Error::MissingChannel`] while there is no channel and
     /// none is being created.
     pub async fn list(&self) -> Result<Vec<PreferenceCenter>> {
         if !self.remote.is_data_collection_enabled() {

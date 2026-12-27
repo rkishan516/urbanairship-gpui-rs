@@ -87,8 +87,8 @@ impl AdditionalAudienceChecker {
     /// True when the automation may be shown. Also true, without a request, when `config` is
     /// absent or disabled, the check is bypassed or there is no url to ask.
     ///
-    /// [`Error::InvalidValue`] means the url is at a host that is not trusted. After any other
-    /// error, hold the automation and check again later.
+    /// [`Error::InvalidValue`](airship_core::Error::InvalidValue) means the url is at a host that
+    /// is not trusted. After any other error, hold the automation and check again later.
     pub async fn check(
         &self,
         config: Option<&AdditionalAudienceCheckConfig>,
