@@ -4,8 +4,8 @@ use super::SceneState;
 use crate::markdown::{self, Run};
 use crate::model::{
     BackgroundMedia, Border, ButtonContent, ButtonImage, FloatingIcon, GridConfig, Icon, ImageUrl,
-    ItemConfig, Label, LayoutColor, MarkdownOptions, Media, NodeId, Override, Rgba, Shadow,
-    StackItem, TextAppearance, UrlOverrides, UrlSelector, ViewKind, resolve_url,
+    ItemConfig, Label, LayoutColor, LocalizedText, MarkdownOptions, Media, NodeId, Override, Rgba,
+    Shadow, StackItem, TextAppearance, UrlOverrides, UrlSelector, ViewKind, resolve_url,
 };
 use crate::name;
 use crate::predicate::applies;
@@ -41,6 +41,20 @@ pub struct Description<'a> {
     pub text: &'a str,
     /// Localisation keys, the preferred one first.
     pub refs: Vec<&'a str>,
+}
+
+impl<'a> Description<'a> {
+    fn plain(text: &'a String) -> Self {
+        let refs = Vec::new();
+        Self { text, refs }
+    }
+
+    fn translated(text: &'a LocalizedText) -> Self {
+        Self {
+            text: &text.fallback,
+            refs: keys(&text.refs, text.r#ref.as_ref()),
+        }
+    }
 }
 
 impl SceneState {
@@ -86,36 +100,34 @@ impl SceneState {
         self.overridden(node, &common.overrides.shadow, common.shadow.as_ref())
     }
 
-    /// The name of a view for assistive technology. As on the web, a translated
-    /// description goes before a plain one, except on a score, and an override
-    /// of one of them replaces both.
-    pub fn description(&self, node: NodeId) -> Option<Description<'_>> {
-        let view = self.view(node)?;
+    /// What can name a view for assistive technology, the preferred one first.
+    /// The first that has any words counts. As on the web, a translated
+    /// description goes before a plain one, except on a score.
+    ///
+    /// Overrides go before both. The Web SDK applies them only to a
+    /// `stack_image_button` and the image of a stack, so other views keep a
+    /// name there that no longer fits what they show.
+    pub fn descriptions(&self, node: NodeId) -> Vec<Description<'_>> {
+        let Some(view) = self.view(node) else {
+            return Vec::new();
+        };
         let common = &view.common;
         let overrides = &common.overrides;
-        let plain = self.overridden(node, &overrides.content_description, None);
-        let translated = self.overridden(node, &overrides.localized_content_description, None);
-        let (plain, translated) = if plain.is_some() || translated.is_some() {
-            (plain, translated)
-        } else {
-            (
-                common.content_description.as_ref(),
-                common.localized_content_description.as_ref(),
-            )
-        };
-        let plain = plain.map(|text| Description {
-            text,
-            refs: Vec::new(),
-        });
-        let translated = translated.map(|it| Description {
-            text: &it.fallback,
-            refs: keys(&it.refs, it.r#ref.as_ref()),
-        });
+        let changed = [
+            self.overridden(node, &overrides.localized_content_description, None)
+                .map(Description::translated),
+            self.overridden(node, &overrides.content_description, None)
+                .map(Description::plain),
+        ];
+        let own = [
+            (common.localized_content_description.as_ref()).map(Description::translated),
+            (common.content_description.as_ref()).map(Description::plain),
+        ];
+        let mut sources = [changed, own];
         if matches!(view.kind, ViewKind::Score(_)) {
-            plain.or(translated)
-        } else {
-            translated.or(plain)
+            sources.iter_mut().for_each(|it| it.reverse());
         }
+        sources.into_iter().flatten().flatten().collect()
     }
 
     /// `label` as part of the view `node`.

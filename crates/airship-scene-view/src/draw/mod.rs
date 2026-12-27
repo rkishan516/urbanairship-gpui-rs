@@ -215,7 +215,7 @@ impl SceneView {
         let is_bare = state.border(view.id).is_none()
             && state.background_color(view.id).is_none()
             && state.shadow(view.id).is_none()
-            && state.description(view.id).is_none()
+            && state.descriptions(view.id).is_empty()
             && !state.is_tappable(view.id);
         if is_bare {
             return self.draw(child, slot, window, cx);
@@ -595,9 +595,9 @@ impl SceneView {
 
     /// What assistive technology calls `node`, unless the layout says nothing.
     fn description(&self, node: NodeId) -> Option<SharedString> {
-        let description = self.state.description(node)?;
-        let words = self.words(&description.refs, description.text);
-        (!words.is_empty()).then_some(words)
+        let descriptions = self.state.descriptions(node).into_iter();
+        let mut words = descriptions.map(|it| self.words(&it.refs, it.text));
+        words.find(|it| !it.is_empty())
     }
 
     /// The first of `refs` that the host can translate, or else `text`.
