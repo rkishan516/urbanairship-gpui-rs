@@ -14,10 +14,10 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 | Status | Rows |
 | --- | --- |
 | yes | 131 |
-| different | 53 |
+| different | 54 |
 | no | 1 |
 | no, browser only | 7 |
-| All | 192 |
+| All | 193 |
 <!-- /counts -->
 
 `python docs/parity_counts.py` counts the rows of this page and writes this table. With `--check` it changes nothing, and fails if the table is out of date. A row can stand for several names.
