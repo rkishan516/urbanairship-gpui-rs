@@ -1256,7 +1256,9 @@ async fn storage_keeps_the_install_and_signing_out_leaves_the_contact() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn git_ignores_the_directories_that_the_tool_creates() {
     let bench = Bench::new().await;
-    let flow = bench.flow("start", json!(["contacts"]), json!([{"op": "create"}]));
+    let idle = json!({"op": "wait_for", "what": "idle", "timeout_ms": 15000});
+    let steps = json!([{"op": "create"}, idle]);
+    let flow = bench.flow("start", json!(["contacts"]), steps);
     let recording = bench.storage("recordings/first");
     let install = bench.storage("installs/first");
 
@@ -1274,7 +1276,9 @@ async fn git_ignores_the_directories_that_the_tool_creates() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_directory_that_existed_before_gets_no_gitignore() {
     let bench = Bench::new().await;
-    let flow = bench.flow("start", json!(["contacts"]), json!([{"op": "create"}]));
+    let idle = json!({"op": "wait_for", "what": "idle", "timeout_ms": 15000});
+    let steps = json!([{"op": "create"}, idle]);
+    let flow = bench.flow("start", json!(["contacts"]), steps);
     let install = bench.storage("install");
     fs::create_dir(&install).unwrap();
 
