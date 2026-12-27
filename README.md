@@ -1,5 +1,7 @@
 # Airship for GPUI
 
+[![CI](https://github.com/rkishan516/urbanairship-gpui-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/rkishan516/urbanairship-gpui-rs/actions/workflows/ci.yml)
+
 An Airship client for desktop apps written in Rust with [GPUI](https://crates.io/crates/gpui). It gives such an app what the Airship Web SDK gives a website: channels and contacts, custom events, feature flags, push notifications, scenes, embedded views, preference centers, and subscription forms. Everything the user sees is drawn with GPUI.
 
 This is an unofficial project. Airship did not make it and does not support it.
@@ -8,7 +10,7 @@ It follows version 2.25.2 of the Web SDK, and registers the app as a `web` chann
 
 ## Status
 
-- The crates are version 0.1.0 and are not published on crates.io.
+- The crates are version 0.1.0 and are not published on crates.io. Cargo takes them from this repository.
 - **Only a part has been tested against Airship's live service.** A few runs against one test project in the EU data center covered the channel, a named user, tags, attributes, events, a scene in a window with its reports, and sign-out. Pushes, forms and preference centers were not among them. The tests and the demo run against `airship-mock-server`, a stand-in written for this project. Try your own test project before you rely on anything.
 - It has been built and tested on Windows only.
 
@@ -18,15 +20,17 @@ Read [Limits](#limits) before you choose this SDK for a product.
 
 You need Rust 1.95 or newer, and an Airship project with a configured web channel. The values you need are in `snippet.html` of the SDK bundle that the Airship dashboard offers for download: `appKey`, `token`, and for push `vapidPublicKey`.
 
-Depend on the crate in your copy of this repository:
+Depend on the crate in this repository:
 
 ```toml
 [dependencies]
-airship-gpui = { path = "path/to/this/repository/crates/airship-gpui" }
+airship-gpui = { git = "https://github.com/rkishan516/urbanairship-gpui-rs" }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 tracing-subscriber = "0.3"
 ```
+
+Cargo keeps the commit it finds first in your `Cargo.lock`. To choose one yourself, add `rev = "<commit>"`.
 
 The features of `gpui_platform` are for macOS and Linux. Without them, GPUI draws no text on macOS and opens no window on Linux.
 
@@ -328,6 +332,10 @@ Scenes have the focus rings and scroll bars of a browser, also in text fields fo
 ### Web pages and videos
 
 GPUI has no web view and no video player. On Windows the crate `airship-webview` adds both. It shows HTML messages, and the web pages and videos of a scene, inside the window of your app. It needs the WebView2 runtime, which is part of Windows 11.
+
+```toml
+airship-webview = { git = "https://github.com/rkishan516/urbanairship-gpui-rs" }
+```
 
 ```rust
 use airship_gpui::{Config, Options};
