@@ -8,7 +8,7 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 | different | Works, and differs as the note says |
 | no | Not there. "Browser only" in the note means that it has no meaning in a desktop app |
 
-"yes" means that the code does what Airship documents. Nothing has been tested against the live service.
+"yes" means that the code does what Airship documents. Only a part has been tested against the live service, see the [status](../README.md#status).
 
 <!-- counts -->
 | Status | Rows |

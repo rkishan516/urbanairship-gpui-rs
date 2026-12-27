@@ -9,7 +9,7 @@ It follows version 2.25.2 of the Web SDK, and registers the app as a `web` chann
 ## Status
 
 - The crates are version 0.1.0 and are not published on crates.io.
-- **Nothing here has been tested against Airship's live service.** The tests and the demo run against `airship-mock-server`, a stand-in written for this project. Try your own test project before you rely on anything.
+- **Only a part has been tested against Airship's live service.** A few runs against one test project in the EU data center covered the channel, a named user, tags, attributes, events, a scene in a window with its reports, and sign-out. Pushes, forms and preference centers were not among them. The tests and the demo run against `airship-mock-server`, a stand-in written for this project. Try your own test project before you rely on anything.
 - It has been built and tested on Windows only.
 
 Read [Limits](#limits) before you choose this SDK for a product.
@@ -95,7 +95,7 @@ What to know about these lines:
 
 ## From here to a message, a preference center, and a push
 
-To see all three without an account, [run the demo](#run-the-demo) first. Then try them in your app. Nobody has done these steps with the live service yet, so expect surprises, above all in the last one:
+To see all three without an account, [run the demo](#run-the-demo) first. Then try them in your app. Of these steps only the second has been done with the live service, so expect surprises, above all in the last one:
 
 1. Start the program above. It prints the id of its channel. Keep the id, because you can use it to send to this one app.
 2. **A message.** Make a scene or an in-app message for web channels in the Airship dashboard. Give it a trigger that your app reaches, such as the start of the app or a screen, and an audience that contains your channel. Publish it, and start the program again. The message appears in the `AirshipLayer`. For a screen trigger, report the screen as in [Custom events and screens](#custom-events-and-screens).
@@ -640,7 +640,7 @@ The notes in [docs/protocol](docs/protocol) describe what the SDK sends and expe
 
 Unconfirmed against Airship's service:
 
-- Requests that the live check does not make. The [live check](crates/airship/examples/live_check) ran against a test project in the EU data center: channel, named user, tags, attributes, remote data, events, a scene handed to the app, and sign-out. The other formats come from the documentation and from the behavior of the public SDKs.
+- Requests that the live check does not make. The [live check](crates/airship/examples/live_check) ran against a test project in the EU data center: channel, named user, tags, attributes, remote data, events, a scene that was shown and closed with its reports, and sign-out. The other formats come from the documentation and from the behavior of the public SDKs.
 - Push delivery to an autopush endpoint, as described [above](#push-notifications).
 - Audience rules, frequency limits, message variants, and the preference center model. The Web SDK documentation covers them only in part, so they follow Airship's mobile SDKs.
 
