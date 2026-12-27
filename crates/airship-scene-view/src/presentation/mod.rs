@@ -233,6 +233,7 @@ impl SceneView {
             panel.place.scroll = Some(self.panel_scroll());
         }
         let scroll = panel.place.scroll.clone();
+        self.cuts_panel = scroll.is_some();
         let corners = panel.border.corners();
         let border_width = panel.border.stroke_width.unwrap_or(0.).max(0.);
         let limits_down = panel.place.limits.height;
@@ -360,7 +361,7 @@ impl SceneView {
 
     /// Whether the keyboard gets to a banner to scroll it, as nothing in it takes the focus.
     fn is_banner_stop(&self) -> bool {
-        let can_scroll = self.panel_scroll.handle().max_offset().y > px(0.);
+        let can_scroll = self.cuts_panel && self.panel_scroll.handle().max_offset().y > px(0.);
         self.state.is_message_tappable() || (can_scroll && !self.draws_stop.get())
     }
 

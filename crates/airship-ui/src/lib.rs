@@ -38,7 +38,7 @@ pub use focus::FocusScope;
 #[doc(hidden)]
 pub use focus::{
     focus_first, is_focus_before_scope, keeps_focus, not_focused_first, pressing_key,
-    shows_focus_ring,
+    shown_on_focus, shown_on_tab, shows_focus_ring,
 };
 pub use focus_ring::FocusRing;
 #[doc(hidden)]

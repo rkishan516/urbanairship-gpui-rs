@@ -114,6 +114,33 @@ fn the_rings_of_a_pager_and_its_controller_lie_below_the_page(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_pager_does_not_cut_its_ring(cx: &mut TestAppContext) {
+    let border = json!({ "radius": 12, "stroke_width": 4, "stroke_color": hex("#336699") });
+    for (border, out, ring) in [(json!({}), 0., 1.5), (border, 4., 0.5)] {
+        let mut cx = cx.clone();
+        let pages = json!([page("only", json!({ "view": empty("#EEEEEE") }))]);
+        let pager = json!({ "type": "pager", "items": pages, "border": border });
+        let mut pager = sized(json!("100%"), json!(80), pager);
+        pager["margin"] = json!({ "start": 20, "top": 20 });
+        let rows = vec![sized(json!("100%"), json!(60), empty("#CC2222")), pager];
+        let view = json!({
+            "type": "pager_controller", "identifier": "pages", "view": list("vertical", rows),
+        });
+        let mut scene = Scene::settled(&mut cx, modal_of(view));
+        let pages = scene.at("pages");
+        let outside = [
+            pages.origin + point(px(-out - ring), px(30.)),
+            pages.origin + point(px(30.), px(-out - ring)),
+            pages.bottom_left() + point(px(30.), px(out + ring)),
+        ];
+        assert_eq!(outside.map(|at| scene.shows_line_at(at)), [false; 3]);
+        scene.press("a");
+        scene.press("tab");
+        assert_eq!(outside.map(|at| scene.shows_line_at(at)), [true; 3]);
+    }
+}
+
+#[gpui::test]
 fn a_focused_input_has_a_paler_border_and_no_ring(cx: &mut TestAppContext) {
     let border = json!({ "border": { "stroke_width": 1, "stroke_color": hex("#336699") } });
     let choice = json!({
