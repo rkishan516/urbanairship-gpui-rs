@@ -572,7 +572,7 @@ impl Render for TextInput {
             .cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .child(TextElement(cx.entity()))
-            .children(shown_on_focus(&self.focus, window))
+            .children(shown_on_focus(&self.focus, window, cx))
     }
 }
 

@@ -251,7 +251,9 @@ impl RenderOnce for Button {
         } else {
             Repeats::Nothing
         };
-        let shown = is_stop.then(|| shown_on_focus(&focus, window)).flatten();
+        let shown = is_stop
+            .then(|| shown_on_focus(&focus, window, cx))
+            .flatten();
         let reach = self.reach;
         let changes = !self.disabled && (self.hover.is_some() || self.pressed.is_some());
         let clipped = |base| {

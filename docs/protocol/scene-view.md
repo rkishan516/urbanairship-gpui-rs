@@ -30,6 +30,23 @@ nothing to scroll is as high as its content or its `max_height`, even in a lower
 says which end is cut off, and in the center both are. The Web SDK does the same. It also lets one that
 scrolls grow past the window to a `max_height` in points, which hides what stands below. Here it does not.
 
+A banner with an `auto` height and a `max_height` scrolls when its layout is higher than that. Its bar is
+beside the layout, so one with an `auto` width gets wider by the bar. A modal and any panel with a stated
+height only cut off the rest. The wheel does not move them, but what gets the focus from the keyboard or on
+opening is brought into view, also if it is a scroll layout. A `scroll_layout` that has no room left between
+the boxes above and below it is as high as its content, up to the window. In a panel with a stated height
+it takes its room from the window too, so the panel can cut it off. These differ from the Web SDK:
+
+- A margin below 0 counts as 0, and a minimum that is larger than the free room is cut to that room.
+- A lone carriage return in a Markdown label breaks the line.
+- The wheel moves a banner also over a text and over a scroll layout that shows all of its content. One turn
+  moves only one of two areas that are in each other.
+- A `scroll_layout` that a panel of a stated height cuts off stays below the views after it. In the Web SDK it
+  covers those that are no layout, such as a button.
+- An embedded scene whose height is a part of its element stays in that element, and its `scroll_layout`
+  scrolls. In the Web SDK the scene grows to its content, and the element cuts it off.
+- The scrollbar is cut off at round corners.
+
 They come and go like in the Web SDK, on the CSS curves `ease-in` and `ease-out`:
 
 | Transition | Modal | Banner |

@@ -687,7 +687,7 @@ impl Render for Select {
         .on_action(cx.listener(Self::step))
         .on_action(cx.listener(Self::type_space))
         .on_action(|_: &Ignore, _, _| {})
-        .children(shown_on_focus(&self.focus, window))
+        .children(shown_on_focus(&self.focus, window, cx))
         .when_some(self.open.as_ref(), |root, open| {
             root.child(self.render_options(open, window, cx))
         })

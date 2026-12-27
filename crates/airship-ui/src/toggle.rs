@@ -228,7 +228,8 @@ impl RenderOnce for Toggle {
         }
         let is_marked = shows_focus_ring(&self.id, &focus, window, cx);
         let ring = is_marked.then(|| self.style.focus_ring.into());
-        let control = round_clip(control.children(shown_on_focus(&focus, window))).focus_ring(ring);
+        let control =
+            round_clip(control.children(shown_on_focus(&focus, window, cx))).focus_ring(ring);
         let wanted = self.kind == Kind::Radio || !self.checked;
         let changes = wanted != self.checked;
         base.track_focus(&focus)

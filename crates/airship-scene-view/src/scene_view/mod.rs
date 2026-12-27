@@ -125,6 +125,8 @@ pub struct SceneView {
     hold_due: Option<Task<()>>,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollState>,
+    /// Of the panel itself, for a layout that is higher than it may be.
+    pub(crate) panel_scroll: ScrollState,
     pub(crate) composites: HashMap<(NodeId, usize), Composite>,
     pub(crate) images: HashMap<(NodeId, usize), RetainedImage>,
     /// The media that the page waits for.
@@ -192,6 +194,7 @@ impl SceneView {
             phase,
             window: window.window_handle(),
             is_on_page: true,
+            panel_scroll: ScrollState::with_focus(focus.clone()),
             focus,
             banner: BannerMotion::default(),
             is_press_taken: false,

@@ -47,7 +47,7 @@ pub(crate) use image::RetainedImage;
 pub(crate) use input::Controls;
 pub(crate) use label::LabelRuns;
 pub(crate) use pager::PagerMotion;
-pub(crate) use panel_room::{Limits, PanelRoom};
+pub(crate) use panel_room::{Limits, PanelRoom, PanelScroll};
 pub(crate) use placed::{GridWidths, SceneWidth};
 
 use self::list::as_list;
@@ -591,7 +591,7 @@ impl SceneView {
             .unwrap_or_else(|| SharedString::from(text.to_owned()))
     }
 
-    fn is_rtl(&self) -> bool {
+    pub(crate) fn is_rtl(&self) -> bool {
         self.state.environment().is_rtl()
     }
 
