@@ -23,7 +23,7 @@ use gpui::{
 
 use super::choice::line_of_page;
 use super::css::{Measure, Place, Sides, Wish, is_too_long};
-use super::panel_room::{self, PanelRoom};
+use super::panel_room::{self, PanelRoom, PanelScroll};
 use super::rows::mask_of;
 use super::web_tree::{Leaf, Told, Ways, WebTree};
 use crate::scene_view::SceneView;
@@ -240,13 +240,14 @@ impl Plan {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let high = high.unwrap_or(window.viewport_size().height.into());
+        let around = window.viewport_size().height.into();
+        let high = high.unwrap_or(around);
         let room = Some((width, height, high));
         if self.room.replace(room) == room {
             return;
         }
         let mut gauge = self.gauge(window, cx);
-        let places = (self.web.borrow_mut()).solve((width, height), (0., high), &mut gauge);
+        let places = (self.web.borrow_mut()).solve((width, height), (high, around), &mut gauge);
         *self.places.borrow_mut() = places;
     }
 
@@ -547,11 +548,15 @@ impl SceneView {
         Ways {
             scale: window.scale_factor(),
             is_rtl: self.is_rtl(),
-            bar: match self.host_style.scrollbar_width {
-                ScrollbarWidth::Auto => 15.,
-                ScrollbarWidth::Thin => 10.,
-                ScrollbarWidth::None => 0.,
-            },
+            bar: self.bar_width(),
+        }
+    }
+
+    pub(crate) fn bar_width(&self) -> f32 {
+        match self.host_style.scrollbar_width {
+            ScrollbarWidth::Auto => 15.,
+            ScrollbarWidth::Thin => 10.,
+            ScrollbarWidth::None => 0.,
         }
     }
 
@@ -982,8 +987,28 @@ impl Outermost {
         !self.slot.height.is_known()
     }
 
+    fn scroll(&self) -> Option<&PanelScroll> {
+        self.panel.as_ref()?.0.scroll.as_ref()
+    }
+
+    /// How high the layout can be over the window. In an element, only GPUI knows that.
+    fn high(&self, scale: f32) -> Option<f32> {
+        let (panel, border) = self.panel.as_ref()?;
+        (!panel.is_element).then(|| panel.most_height(*border, scale))
+    }
+
+    /// Finds out whether a layout of this height scrolls, and how wide its bar is then.
+    fn bar_beside(&self, height: f32, scale: f32) -> Option<f32> {
+        let (panel, border) = self.panel.as_ref()?;
+        let scroll = panel.scroll.as_ref()?;
+        let is_too_long = is_too_long(height, panel.most_height(*border, scale));
+        scroll.is_too_long.set(is_too_long);
+        is_too_long.then_some(scroll.bar)
+    }
+
     fn request_room(&mut self, plan: &Rc<Plan>, window: &mut Window, cx: &mut App) -> LayoutId {
         let mut wish = Size::default();
+        let room = self.width;
         if !self.slot.width.is_known() {
             let mut gauge = plan.gauge(window, cx);
             let most = plan.web.borrow_mut().width(&mut gauge);
@@ -993,7 +1018,14 @@ impl Outermost {
         }
         // A part of a height that nothing says is as high as the content.
         if !matches!(self.slot.height, Extent::Points(_)) {
-            plan.solve((self.width, None), None, window, cx);
+            let high = self.high(window.scale_factor());
+            plan.solve((self.width, None), high, window, cx);
+            let height = plan.place(plan.root).height;
+            if let Some(bar) = self.bar_beside(height, window.scale_factor()) {
+                let most = self.content_width.unwrap_or(f32::INFINITY);
+                self.width = (room - bar).max(0.).min(most);
+                plan.solve((self.width, None), high, window, cx);
+            }
             wish.height = px(plan.place(plan.root).height);
         }
         let mut element = self.slot.apply(gpui::div());
@@ -1046,16 +1078,20 @@ impl Outermost {
 
     fn lay_out(&self, plan: &Rc<Plan>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let (mut width, mut height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+        let scroll = self.scroll();
+        let unmoved = scroll.map_or(bounds, |it| it.unmoved(bounds));
+        let taken = scroll.map_or(0., PanelScroll::taken);
         let panel = self.panel.as_ref().map(|(panel, border)| {
             let drawn = panel_room::Drawn {
-                bounds,
+                bounds: unmoved,
                 border: *border,
                 scale: window.scale_factor(),
             };
             (panel, drawn)
         });
         if let Some((panel, drawn)) = panel {
-            width = panel.length(Axis::Horizontal, drawn).unwrap_or(width);
+            let whole = panel.length(Axis::Horizontal, drawn);
+            width = whole.map_or(width, |whole| whole - taken);
             height = panel.length(Axis::Vertical, drawn).unwrap_or(height);
         }
         // The bounds are in whole pixels, in which the last word may not fit.
@@ -1065,9 +1101,10 @@ impl Outermost {
         }
         let mut content = None;
         if self.hugs_height() {
-            plan.solve((width, None), None, window, cx);
+            let high = self.high(window.scale_factor());
+            plan.solve((width, None), high, window, cx);
             content = Some(plan.place(plan.root).height);
-            if content.is_some_and(|it| it > height + 0.5) {
+            if high.is_none() && content.is_some_and(|it| it > height + 0.5) {
                 plan.solve((width, None), Some(height), window, cx);
             }
         } else {
@@ -1080,7 +1117,8 @@ impl Outermost {
         let mut origin = bounds.origin;
         if let Some((panel, drawn)) = panel {
             let content = content.filter(|it| (it - height).abs() < pixel);
-            origin = panel.origin(size(width, content.unwrap_or(height)), drawn);
+            let exact = size(width + taken, content.unwrap_or(height));
+            origin = panel.origin(exact, drawn) + (bounds.origin - unmoved.origin);
         }
         plan.origins.borrow_mut().insert(plan.root, origin);
     }

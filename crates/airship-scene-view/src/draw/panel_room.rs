@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use airship_ui::ScrollState;
 use gpui::{Along, Axis, Bounds, Edges, Pixels, Point, Size, Window, point, px};
 
 /// The room that a panel is placed in.
@@ -27,6 +28,41 @@ pub(crate) struct PanelRoom {
     pub limits: Size<Limits>,
     /// Whether `around` is an element, which can be as high as the panel.
     pub is_element: bool,
+    /// What moves the layout if it is higher than the panel can be.
+    pub scroll: Option<PanelScroll>,
+}
+
+/// How a panel scrolls that is as high as its layout, up to a limit.
+#[derive(Clone)]
+pub(crate) struct PanelScroll {
+    pub state: ScrollState,
+    /// How wide the bar is, once there is one.
+    pub bar: f32,
+    /// Whether the bar is at the left.
+    pub is_rtl: bool,
+    /// Whether the layout is too high, which is known when it asks for its room.
+    pub is_too_long: Rc<Cell<bool>>,
+}
+
+impl PanelScroll {
+    /// How much narrower the bar makes the layout.
+    pub fn taken(&self) -> f32 {
+        match self.is_too_long.get() {
+            true => self.bar,
+            false => 0.,
+        }
+    }
+
+    /// Where the layout would be drawn without the bar and at its start.
+    pub fn unmoved(&self, mut bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let bar = px(self.taken());
+        bounds.origin.y -= self.state.handle().offset().y;
+        bounds.size.width += bar;
+        if self.is_rtl {
+            bounds.origin.x -= bar;
+        }
+        bounds
+    }
 }
 
 /// Between which lengths one side of a panel is, with the line around it.
@@ -88,18 +124,39 @@ impl PanelRoom {
             share: Size::default(),
             limits: Size::default(),
             is_element: false,
+            scroll: None,
         }
     }
 
     /// How long the layout in the panel is, if that does not follow from the layout.
     pub fn length(&self, axis: Axis, drawn: Drawn) -> Option<f32> {
         let whole = f32::from(self.around.get().size.along(axis));
-        let share = self.share.along(axis);
-        let length = share.map_or(f32::INFINITY, |share| share * whole);
-        let length = self.limits.along(axis).hold(length) - 2. * drawn.border() / drawn.scale;
-        // Something else can limit it.
+        let limits = self.limits.along(axis);
+        // Without a share the layout says it, unless a limit does.
+        let wanted = match self.share.along(axis) {
+            Some(share) => [share * whole; 2],
+            None => [f32::INFINITY, 0.],
+        };
         let known = f32::from(drawn.bounds.size.along(axis));
-        ((length - known).abs() * drawn.scale < 1.).then_some(length)
+        (wanted.into_iter())
+            .map(|length| limits.hold(length) - 2. * drawn.border() / drawn.scale)
+            .find(|length| (length - known).abs() * drawn.scale < 1.)
+    }
+
+    /// How high the layout in the panel can be before it is cut, or else what the window leaves.
+    pub fn most_height(&self, border: Pixels, scale: f32) -> f32 {
+        let drawn = Drawn {
+            bounds: Bounds::default(),
+            border,
+            scale,
+        };
+        self.limits.height.hold(self.free_height()) - 2. * drawn.border() / scale
+    }
+
+    /// What the margins leave of the height around the panel.
+    fn free_height(&self) -> f32 {
+        let margins = self.margin.top + self.margin.bottom;
+        f32::from(self.around.get().size.height - margins).max(0.)
     }
 
     /// Where the layout in the panel begins, if it is this large.

@@ -59,6 +59,7 @@ impl SceneView {
             share: size(share(placement.size.width), share(placement.size.height)),
             limits: Size::default(),
             is_element: true,
+            scroll: None,
         };
         let panel = Panel {
             size: ConstrainedSize {

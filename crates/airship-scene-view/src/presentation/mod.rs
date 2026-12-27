@@ -7,25 +7,29 @@ mod modal;
 mod passable;
 mod transition;
 
+use std::rc::Rc;
+
 use airship_layout::model::{
     AccessibilityActionKind, Border, ConstrainedSize, Dimension, LayoutColor, Margin, NodeId,
     Presentation, Shadow, Size,
 };
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
-use airship_ui::{FocusRing, RoundClip, focus_ring_layer, round_clip, shows_focus_ring};
+use airship_ui::{
+    FocusRing, RoundClip, ScrollArea, focus_ring_layer, round_clip, shows_focus_ring,
+};
 use gpui::{
-    Anchored, AnyElement, App, Bounds, Context, Corners, Div, FocusHandle, Hsla, KeyDownEvent,
-    Length, Modifiers, MouseButton, MouseDownEvent, Pixels, Stateful, Window, anchored, canvas,
-    div, point, prelude::*, px, relative,
+    Anchored, AnyElement, App, Axis, Bounds, Context, Corners, Div, FocusHandle, Hsla,
+    KeyDownEvent, Length, Modifiers, MouseButton, MouseDownEvent, Pixels, Stateful, Window,
+    anchored, canvas, div, point, prelude::*, px, relative,
 };
 
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::ease;
 
-use crate::draw::{Limits, PanelRoom, SceneWidth, can_scroll};
+use crate::draw::{Limits, PanelRoom, PanelScroll, SceneWidth, can_scroll};
 use crate::scene_view::{Phase, PressOn, SceneView};
-use crate::style::{self, Extent, Shrink, Slot};
+use crate::style::{self, Extent, Shrink, Sides, Slot};
 
 /// Where the user pressed last beside the controls of a banner or an embedded scene. As on the
 /// web, the tab key goes on from there.
@@ -220,6 +224,15 @@ impl SceneView {
             }
             (_, None) => SceneWidth::OfHost(window.viewport_size().width.into()),
         };
+        let view = self.state.layout().view.clone();
+        let hugs = !slot.within_wrapper().height.is_known();
+        // In the Web SDK, a layout can make its box higher than the window. What scrolls in the
+        // layout takes the room that the rest of it leaves.
+        let outgrows_window = hugs && panel.room.is_some();
+        if outgrows_window && size.max_height.is_some() {
+            panel.place.scroll = Some(self.panel_scroll());
+        }
+        let scroll = panel.place.scroll.clone();
         let corners = panel.border.corners();
         let border_width = panel.border.stroke_width.unwrap_or(0.).max(0.);
         let limits_down = panel.place.limits.height;
@@ -234,13 +247,23 @@ impl SceneView {
         let background = panel.background.as_ref();
         let background = background.map(|it| style::hsla(self.state.color(it)));
         inside.behind = background.filter(Hsla::is_opaque);
-        let view = self.state.layout().view.clone();
-        let hugs = !inside.height.is_known();
-        let scrolls = hugs && can_scroll(&view);
-        if scrolls {
+        if hugs && !outgrows_window && can_scroll(&view) {
             inside.shrink = Shrink::ToRoom;
         }
+        if scroll.is_some() && self.is_banner() && self.panel_scroll.has_bar() {
+            inside.corners = Sides {
+                top: true,
+                bottom: true,
+                left: !self.is_rtl(),
+                right: self.is_rtl(),
+            }
+            .corners(inside.corners);
+        }
         let content = self.draw(&view, inside, window, cx);
+        let content = match scroll {
+            Some(scroll) => content.map(|it| self.draw_panel_scroll(scroll, it, window, cx)),
+            None => content,
+        };
 
         let mut element = div()
             .id("panel")
@@ -249,8 +272,6 @@ impl SceneView {
             .flex()
             .flex_col();
         element = style::round(drawn.apply(element), corners);
-        // In the Web SDK, content that cannot scroll makes its box higher than the window.
-        let outgrows_window = hugs && !scrolls && panel.room.is_some();
         let limits = element.style();
         let within_width = |it| limit(it, panel.room.map(Room::across));
         let within_height = |it| limit(it, panel.room.map(Room::down));
@@ -299,11 +320,55 @@ impl SceneView {
         round_clip(element).focus_ring_outside(ring)
     }
 
+    /// How the panel scrolls if its layout is higher than the panel can be. As on the web, only a
+    /// banner has a bar then.
+    fn panel_scroll(&self) -> PanelScroll {
+        PanelScroll {
+            state: self.panel_scroll.clone(),
+            bar: if self.is_banner() {
+                self.bar_width()
+            } else {
+                0.
+            },
+            is_rtl: self.is_rtl(),
+            is_too_long: Rc::default(),
+        }
+    }
+
+    fn draw_panel_scroll(
+        &mut self,
+        scroll: PanelScroll,
+        content: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_banner = self.is_banner();
+        if is_banner {
+            self.add_scroll_area(Axis::Vertical, &scroll.state);
+        }
+        let is_too_long = scroll.is_too_long;
+        ScrollArea::new("panel-scroll", Axis::Vertical, &scroll.state, window, cx)
+            .fills_panel(true)
+            .can_use(is_banner)
+            .rtl(scroll.is_rtl)
+            .bar_width(self.host_style.scrollbar_width)
+            .bar_colors(self.host_style.scrollbar_colors)
+            .is_too_long(move || Some(is_too_long.get()))
+            .child(content)
+            .into_any_element()
+    }
+
+    /// Whether the keyboard gets to a banner to scroll it, as nothing in it takes the focus.
+    fn is_banner_stop(&self) -> bool {
+        let can_scroll = self.panel_scroll.handle().max_offset().y > px(0.);
+        self.state.is_message_tappable() || (can_scroll && !self.draws_stop.get())
+    }
+
     /// The ring of the scene as a whole, while it has the keyboard itself.
     fn panel_ring(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusRing> {
         let is_stop = match self.state.layout().presentation {
             Presentation::Modal(_) => !self.draws_stop.get(),
-            Presentation::Banner(_) => self.state.is_message_tappable(),
+            Presentation::Banner(_) => self.is_banner_stop(),
             Presentation::Embedded(_) => false,
         };
         let is_marked = is_stop && shows_focus_ring(&"panel".into(), &self.focus, window, cx);

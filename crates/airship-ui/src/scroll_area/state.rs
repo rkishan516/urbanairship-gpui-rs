@@ -53,7 +53,12 @@ pub(super) enum Press {
 
 impl ScrollState {
     pub fn new(cx: &mut App) -> Self {
-        Self(Rc::new(Inner::new(cx.focus_handle())))
+        Self::with_focus(cx.focus_handle())
+    }
+
+    /// Keys scroll the area while `focus` or something in it has the focus.
+    pub fn with_focus(focus: FocusHandle) -> Self {
+        Self(Rc::new(Inner::new(focus)))
     }
 
     /// GPUI's handle, for the offset and how far it can go.

@@ -102,8 +102,9 @@ impl SceneView {
         };
         let is_tappable = self.state.is_message_tappable();
         let is_open = matches!(self.phase, Phase::Shown { .. });
-        let panel = self
-            .draw_panel(panel, window, cx)
+        let panel = self.draw_panel(panel, window, cx);
+        let is_stop = self.is_banner_stop();
+        let panel = panel
             .occlude()
             .role(if is_tappable {
                 Role::Button
@@ -111,7 +112,7 @@ impl SceneView {
                 Role::Region
             })
             .aria_label(self.title())
-            .track_focus(&self.focus.clone().tab_stop(is_tappable))
+            .track_focus(&self.focus.clone().tab_stop(is_stop))
             .on_key_down(cx.listener(Self::press_key))
             .left(appearance.shift.x)
             .top(appearance.shift.y + drag)

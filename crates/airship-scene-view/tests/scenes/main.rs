@@ -23,6 +23,7 @@ mod images;
 mod incomplete;
 mod inference;
 mod lists;
+mod long_panels;
 mod lost_presses;
 mod modal;
 mod nested_pagers;

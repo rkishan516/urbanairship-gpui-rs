@@ -22,7 +22,7 @@ use gpui::{
     Styled, Window, div, fill, point, prelude::FluentBuilder, px, size,
 };
 
-use crate::focus::shows_focus_ring;
+use crate::focus::{shows_focus_ring, wants_to_show};
 use crate::focus_ring::FocusRing;
 use crate::round_clip::round_clip;
 use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
@@ -62,6 +62,8 @@ pub struct ScrollArea {
     on_bar: Option<BarHandler>,
     goes_first: bool,
     is_too_long: Option<Rc<dyn Fn() -> Option<bool>>>,
+    is_panel: bool,
+    can_use: bool,
     child: Option<AnyElement>,
 }
 
@@ -87,6 +89,8 @@ impl ScrollArea {
             on_bar: None,
             goes_first: false,
             is_too_long: None,
+            is_panel: false,
+            can_use: true,
             child: None,
         }
     }
@@ -141,6 +145,20 @@ impl ScrollArea {
         self
     }
 
+    /// The area is all of a box that has the focus of `state` itself, and that gets wider by the
+    /// bar if its content says how wide it is.
+    pub fn fills_panel(mut self, is_panel: bool) -> Self {
+        self.is_panel = is_panel;
+        self
+    }
+
+    /// Whether the user can scroll the area. Otherwise it has no bar and moves only to show what
+    /// gets the focus, like `overflow: hidden` in CSS.
+    pub fn can_use(mut self, can_use: bool) -> Self {
+        self.can_use = can_use;
+        self
+    }
+
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.child = Some(child.into_any_element());
         self
@@ -148,6 +166,15 @@ impl ScrollArea {
 
     fn is_vertical(&self) -> bool {
         self.axis == Axis::Vertical
+    }
+
+    fn sizes(&self) -> Option<Sizes> {
+        Sizes::of(self.width).filter(|_| self.can_use)
+    }
+
+    /// Whether the layout says that the content is longer than the area.
+    fn told(&self) -> Option<bool> {
+        self.is_too_long.as_ref().and_then(|it| it())
     }
 
     fn listen_to_keys(&self, window: &mut Window) {
@@ -211,7 +238,7 @@ impl ScrollArea {
                 control.origin = control.origin.apply_along(self.axis, |at| at - moved);
             }
             window.request_autoscroll(control);
-        } else if state.focus.is_focused(window) && window.last_input_was_keyboard() {
+        } else if !self.is_panel && wants_to_show(&state.focus, window, cx) {
             window.request_autoscroll(shown);
         } else if let Some(earlier) = earlier {
             window.request_autoscroll(earlier);
@@ -326,20 +353,23 @@ impl Element for ScrollArea {
             })
             .overflow_hidden()
             .track_scroll(&self.state.0.handle)
-            .track_focus(&self.state.0.focus.clone().tab_stop(true))
+            .when(!self.is_panel, |it| {
+                it.track_focus(&self.state.0.focus.clone().tab_stop(true))
+            })
             .children(content.map(Room))
             .into_any_element();
         let region_id = region.request_layout(window, cx);
         // A bar below makes an area higher that is as high as its content.
-        let below = Sizes::of(self.width)
-            .filter(|_| !is_vertical && self.state.has_bar())
-            .map_or(0., |sizes| sizes.bar);
+        let bar = |has_bar| self.sizes().filter(|_| has_bar).map_or(0., |it| it.bar);
+        let below = bar(!is_vertical && self.state.has_bar());
+        let beside = bar(is_vertical && self.is_panel && self.told() == Some(true));
         let around = StyleRefinement::default()
             .flex()
             .flex_col()
             .min_h_0()
             .w_full()
-            .pb(px(below));
+            .pb(px(below))
+            .pr(px(beside));
         let around = if self.fills_height {
             around.h_full()
         } else {
@@ -368,15 +398,12 @@ impl Element for ScrollArea {
             .content
             .map(|id| window.layout_bounds(id).size)
             .unwrap_or_default();
-        let told = self
-            .is_too_long
-            .as_ref()
-            .and_then(|is_too_long| is_too_long());
         // A browser has nothing to scroll to in content without an area.
-        let is_too_long = told
+        let is_too_long = self
+            .told()
             .unwrap_or_else(|| content.along(self.axis) > bounds.size.along(self.axis))
             && content.along(self.axis.invert()) > px(0.);
-        let sizes = Sizes::of(self.width).filter(|_| is_too_long);
+        let sizes = self.sizes().filter(|_| is_too_long);
         if self.state.has_bar() != sizes.is_some() && !self.is_vertical() {
             window.request_animation_frame();
         }
@@ -410,8 +437,10 @@ impl Element for ScrollArea {
         cx: &mut App,
     ) {
         // Before the content, so that an area inside this one hears of an event first.
-        listen_to_wheel(self.axis, &self.state.0, &placed.whole, Vec::new(), window);
-        self.listen_to_keys(window);
+        if self.can_use {
+            listen_to_wheel(self.axis, &self.state.0, &placed.whole, Vec::new(), window);
+            self.listen_to_keys(window);
+        }
         let bar = placed.bar.as_mut().map(|(track, bar)| {
             track.paint(window, cx);
             let active = bar.active(self.axis, &self.state.0, window);

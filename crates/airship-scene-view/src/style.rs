@@ -294,6 +294,7 @@ pub(crate) fn rounder(one: CornerRadius, other: CornerRadius) -> CornerRadius {
     }
 }
 
+/// The room that `margin` keeps clear at each side.
 pub(crate) fn edges(margin: Margin, is_rtl: bool) -> Edges<Pixels> {
     let (left, right) = left_and_right(margin, is_rtl);
     Edges {

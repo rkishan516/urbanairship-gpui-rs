@@ -293,12 +293,12 @@ impl WebTree {
         }
     }
 
-    /// Where the boxes are in a room of this size, which starts `top` below the edge of a window
-    /// that is `window` high.
+    /// Where the boxes are in a room of this size, if the layout can be `high` in a window that is
+    /// `window` high.
     pub fn solve(
         &mut self,
         (width, height): (f32, Option<f32>),
-        (top, window): (f32, f32),
+        (high, window): (f32, f32),
         measure: &mut dyn Measure,
     ) -> Vec<Place> {
         let is_part = |script: &&Script| matches!(script, Script::PartsOfColumn { .. });
@@ -308,7 +308,7 @@ impl WebTree {
         for _ in 0..PASSES {
             let mut has_changed = false;
             for script in self.scripts.iter().filter(is_part) {
-                has_changed |= script.run(&mut self.tree, &places, (top, window), measure);
+                has_changed |= script.run(&mut self.tree, &places, (high, window), measure);
             }
             if !has_changed {
                 break;
@@ -321,7 +321,7 @@ impl WebTree {
                 if pass >= PASSES && !matches!(script, Script::Window { .. }) {
                     continue;
                 }
-                has_changed |= script.run(&mut self.tree, &places, (top, window), measure);
+                has_changed |= script.run(&mut self.tree, &places, (high, window), measure);
             }
             if !has_changed {
                 break;
@@ -370,7 +370,7 @@ impl Script {
         &self,
         tree: &mut Tree,
         places: &[Place],
-        (top, window): (f32, f32),
+        (high, window): (f32, f32),
         measure: &mut dyn Measure,
     ) -> bool {
         let mut has_changed = false;
@@ -469,18 +469,27 @@ impl Script {
                 }
             }
             Self::Window { scroll, below } => {
-                let mut free = window - top - places[*scroll].y;
+                // Every other box in the columns takes whole pixels here.
+                let mut free = high - places[*scroll].y;
                 for Below { column, after } in below {
                     let own = tree.layout(*column);
                     let children = tree.children(*column);
                     let at = children.iter().position(|it| it == after).unwrap_or(0);
                     free -= tree.layout(*after).margin.bottom + own.padding.bottom;
+                    for above in &children[..at] {
+                        let height = places[*above].height;
+                        free += height - height.round();
+                    }
                     for next in &children[at + 1..] {
-                        free -= places[*next].height + tree.layout(*next).margin.down() + own.gap;
+                        let height = places[*next].height.round();
+                        free -= height + tree.layout(*next).margin.down() + own.gap;
                     }
                 }
+                // Without any room, the Web SDK takes it for one that it has not measured, and lets
+                // the scroll layout be as high as the window.
+                let most = if free > 0. { free } else { window };
                 has_changed |= tree.change(*scroll, |own| {
-                    set(&mut own.max_height, Length::Points(free.max(0.).round()));
+                    set(&mut own.max_height, Length::Points(most));
                 });
             }
             Self::Least { column, items, gap } => {

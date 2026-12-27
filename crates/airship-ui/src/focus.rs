@@ -78,6 +78,11 @@ struct ReachedByTab(Option<WeakFocusHandle>);
 
 impl Global for ReachedByTab {}
 
+/// What [`focus_first`] has focused last.
+struct FocusedFirst(Option<WeakFocusHandle>);
+
+impl Global for FocusedFirst {}
+
 /// Whether tab gave the focus that `focus` got just now. Says so once.
 pub(crate) fn came_by_tab(focus: &FocusHandle, cx: &mut App) -> bool {
     if !cx.has_global::<ReachedByTab>() {
@@ -260,9 +265,11 @@ pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
         step_within(container, Window::focus_next, window, cx);
         if window.focused(cx) == first {
             window.focus(container, cx);
-            return;
+            break;
         }
     }
+    let focused = window.focused(cx).map(|focus| focus.downgrade());
+    cx.set_global(FocusedFirst(focused));
 }
 
 fn step_within(
@@ -443,10 +450,23 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
         })
 }
 
+/// Whether `focus` is focused, and got it from the keyboard or from [`focus_first`].
+pub(crate) fn wants_to_show(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    let is_first = || {
+        let first = cx.try_global::<FocusedFirst>();
+        first.is_some_and(|it| it.0.as_ref().is_some_and(|it| it == focus))
+    };
+    focus.is_focused(window) && (window.last_input_was_keyboard() || is_first())
+}
+
 /// Something to lay over a control that asks the scroll areas around it to show it.
-/// Nothing while `focus` is not focused or the mouse was used last.
-pub(crate) fn shown_on_focus(focus: &FocusHandle, window: &Window) -> Option<impl IntoElement> {
-    let is_wanted = focus.is_focused(window) && window.last_input_was_keyboard();
+/// Nothing while `focus` is not focused, or got it from the mouse.
+pub(crate) fn shown_on_focus(
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> Option<impl IntoElement> {
+    let is_wanted = wants_to_show(focus, window, cx);
     let marker = || {
         canvas(
             |bounds, window, _| window.request_autoscroll(bounds),
