@@ -114,6 +114,25 @@ fn the_rings_of_a_pager_and_its_controller_lie_below_the_page(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_pager_with_a_tap_is_one_stop_with_its_ring_below_the_page(cx: &mut TestAppContext) {
+    let tap = json!({ "event_handlers": [
+        { "type": "tap", "state_actions": [{ "type": "set", "key": "k", "value": "x" }] },
+    ] });
+    let pages = vec![page("only", json!({ "view": empty("#EEEEEE") }))];
+    let mut scene = Scene::settled(cx, modal_of(tour(tap, pages, vec![label("Below")])));
+    scene.press("a");
+    assert_eq!(scene.stop(), "controller");
+    scene.press("tab");
+    assert_eq!(scene.lines_around("pages"), BROWSER_RING);
+    let inside = scene.at("pages").origin + point(px(0.5), px(50.));
+    assert_eq!(scene.color_at(inside), 0xeeeeee);
+    scene.press("tab");
+    assert!(scene.stop().starts_with("page:"), "{}", scene.stop());
+    scene.press("tab");
+    assert_eq!(scene.stop(), "controller");
+}
+
+#[gpui::test]
 fn a_pager_does_not_cut_its_ring(cx: &mut TestAppContext) {
     let border = json!({ "radius": 12, "stroke_width": 4, "stroke_color": hex("#336699") });
     for (border, out, ring) in [(json!({}), 0., 1.5), (border, 4., 0.5)] {
