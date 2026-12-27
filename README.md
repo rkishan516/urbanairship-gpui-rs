@@ -12,7 +12,7 @@ It follows version 2.25.2 of the Web SDK, and registers the app as a `web` chann
 
 - The crates are version 0.1.0 and are not published on crates.io. Cargo takes them from this repository.
 - **Only a part has been tested against Airship's live service.** A few runs against one test project in the EU data center covered the channel, a named user, tags, attributes, events, a scene in a window with its reports, and sign-out. Pushes, forms and preference centers were not among them. The tests and the demo run against `airship-mock-server`, a stand-in written for this project. Try your own test project before you rely on anything.
-- It has been built and tested on Windows only.
+- It has been tested on Windows only. For macOS and Linux, CI builds an app with it, and nobody has run one.
 
 Read [Limits](#limits) before you choose this SDK for a product.
 
@@ -637,7 +637,8 @@ The notes in [docs/protocol](docs/protocol) describe what the SDK sends and expe
 
 | | Windows | macOS | Linux |
 | --- | --- | --- | --- |
-| Built and tested | Yes | No | No |
+| Built | Yes | Yes | Yes |
+| Tested | Yes | No | No |
 | System notifications | Text, pictures, buttons, and sound | Only from an app bundle, untested | Untested |
 
 - On macOS and Linux, for an app in a package on Windows, and with `SystemSharedWithApp`, GPUI sends the system notifications. They carry a title, a text, and buttons, and the SDK does not learn that one was dismissed.
