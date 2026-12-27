@@ -113,23 +113,36 @@ fn the_rings_of_a_pager_and_its_controller_lie_below_the_page(cx: &mut TestAppCo
     }
 }
 
+/// The Web SDK never runs the tap handlers of a pager. It is one stop, as without them.
 #[gpui::test]
-fn a_pager_with_a_tap_is_one_stop_with_its_ring_below_the_page(cx: &mut TestAppContext) {
+fn a_tap_handler_of_a_pager_does_nothing(cx: &mut TestAppContext) {
     let tap = json!({ "event_handlers": [
         { "type": "tap", "state_actions": [{ "type": "set", "key": "k", "value": "x" }] },
     ] });
     let pages = vec![page("only", json!({ "view": empty("#EEEEEE") }))];
-    let mut scene = Scene::settled(cx, modal_of(tour(tap, pages, vec![label("Below")])));
+    let tapped = visible_when(label("Tapped"), "k", json!("x"));
+    let below = vec![tapped, merged(button("go", json!({})), tap.clone())];
+    let mut scene = Scene::settled(cx, modal_of(with_state(tour(tap, pages, below))));
     scene.press("a");
     assert_eq!(scene.stop(), "controller");
     scene.press("tab");
     assert_eq!(scene.lines_around("pages"), BROWSER_RING);
     let inside = scene.at("pages").origin + point(px(0.5), px(50.));
     assert_eq!(scene.color_at(inside), 0xeeeeee);
-    scene.press("tab");
-    assert!(scene.stop().starts_with("page:"), "{}", scene.stop());
-    scene.press("tab");
-    assert_eq!(scene.stop(), "controller");
+    for key in ["enter", "space"] {
+        scene.press(key);
+        assert!(!scene.has("Tapped"), "{key}");
+    }
+    scene.click("pages");
+    assert!(!scene.has("Tapped"));
+    let stops = scene.round();
+    assert_eq!(
+        stops.iter().filter(|it| *it == "pager").count(),
+        1,
+        "{stops:?}"
+    );
+    scene.click("go");
+    assert!(scene.has("Tapped"));
 }
 
 #[gpui::test]

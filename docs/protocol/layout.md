@@ -175,7 +175,9 @@ occur on a desktop. The scene platform defaults to `web`.
 Every view may have `border`, `background_color`, `shadow`, `visibility`, `event_handlers`, `enabled`,
 `state_triggers`, `view_overrides`, `content_description`, `localized_content_description` and
 `accessibility_hidden`. As on the web, a screen reader hears `localized_content_description` when a
-view has both descriptions, except on a `score`. An override of one of them replaces both.
+view has both descriptions, except on a `score`. One without any words does not count. An override of one
+of them goes before both. On the web that is so only for `stack_image_button` and `stack_image_view`, and
+other views keep their first name.
 
 | Type | Own members |
 | --- | --- |
@@ -396,8 +398,8 @@ form the other two always do. A name that is not listed here is passed over. All
 Buttons go by it, and so do the tap handlers of every other view. An input does not: a text input,
 dropdown, toggle, checkbox, radio button, score or toggle layout with `enabled` can be used all the time
 and is not dimmed, until its form is submitted. Only its tap handlers wait. Those of a score run beside
-its numbers, also after the submission. A web view, a video and a player of YouTube or Vimeo never run
-tap handlers of their own. `enabled` on a form, or on
+its numbers, also after the submission. A pager, a web view, a video and a player of YouTube or Vimeo never
+run tap handlers of their own. Taps on a pager are for its `gestures`. `enabled` on a form, or on
 the controller of checkboxes, radio buttons or a score, holds nothing back. This too is as on web.
 
 A click on a control inside something else that takes taps runs only the control, as on the web. A

@@ -1171,7 +1171,7 @@ fn a_screen_reader_counts_the_numbers_of_a_score(cx: &mut TestAppContext) {
     assert_eq!(scene.outline("RadioGroup"), wanted);
 }
 
-/// As on the web.
+/// The Web SDK names this button "Close" in spite of the override, see `docs/parity.md`.
 #[gpui::test]
 fn a_translated_description_goes_before_a_plain_one(cx: &mut TestAppContext) {
     let told = json!({
@@ -1184,7 +1184,17 @@ fn a_translated_description_goes_before_a_plain_one(cx: &mut TestAppContext) {
     changed["view_overrides"]["content_description"] = json!([{ "value": "Changed" }]);
     let mut plain = told.clone();
     plain["localized_content_description"].take();
-    for (button, wanted) in [(told, "Close"), (changed, "Changed"), (plain, "Plain")] {
+    let mut wordless = told.clone();
+    wordless["localized_content_description"]["fallback"] = json!("");
+    let mut cleared = told.clone();
+    cleared["view_overrides"]["content_description"] = json!([{ "value": "" }]);
+    for (button, wanted) in [
+        (told, "Close"),
+        (changed, "Changed"),
+        (plain, "Plain"),
+        (wordless, "Plain"),
+        (cleared, "Close"),
+    ] {
         let mut scene = Scene::open(cx, full(column(vec![button])));
         assert_eq!(scene.names_of("Button"), ["Host", wanted]);
     }
