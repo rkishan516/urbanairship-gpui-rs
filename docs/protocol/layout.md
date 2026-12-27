@@ -174,7 +174,8 @@ occur on a desktop. The scene platform defaults to `web`.
 
 Every view may have `border`, `background_color`, `shadow`, `visibility`, `event_handlers`, `enabled`,
 `state_triggers`, `view_overrides`, `content_description`, `localized_content_description` and
-`accessibility_hidden`.
+`accessibility_hidden`. As on the web, a screen reader hears `localized_content_description` when a
+view has both descriptions, except on a `score`. An override of one of them replaces both.
 
 | Type | Own members |
 | --- | --- |

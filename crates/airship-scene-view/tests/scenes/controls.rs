@@ -1171,6 +1171,35 @@ fn a_screen_reader_counts_the_numbers_of_a_score(cx: &mut TestAppContext) {
     assert_eq!(scene.outline("RadioGroup"), wanted);
 }
 
+/// As on the web.
+#[gpui::test]
+fn a_translated_description_goes_before_a_plain_one(cx: &mut TestAppContext) {
+    let told = json!({
+        "type": "label_button", "identifier": "close", "label": label("Close test"),
+        "content_description": "Plain",
+        "localized_content_description": { "ref": "no_such_key", "fallback": "Close" },
+        "event_handlers": [{ "type": "tap", "state_actions": [] }],
+    });
+    let mut changed = told.clone();
+    changed["view_overrides"]["content_description"] = json!([{ "value": "Changed" }]);
+    let mut plain = told.clone();
+    plain["localized_content_description"].take();
+    for (button, wanted) in [(told, "Close"), (changed, "Changed"), (plain, "Plain")] {
+        let mut scene = Scene::open(cx, full(column(vec![button])));
+        assert_eq!(scene.names_of("Button"), ["Host", wanted]);
+    }
+}
+
+#[gpui::test]
+fn a_score_prefers_its_plain_description(cx: &mut TestAppContext) {
+    let words = json!({
+        "content_description": "Rating",
+        "localized_content_description": { "ref": "no_such_key", "fallback": "Other" },
+    });
+    let mut scene = Scene::open(cx, asked(merged(rating(json!({})), words)));
+    assert_eq!(scene.outline("RadioGroup")[0], "RadioGroup Rating");
+}
+
 #[gpui::test]
 fn a_score_takes_more_than_a_hundred_numbers(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, asked(rating(wrapped(119, json!(10)))));
