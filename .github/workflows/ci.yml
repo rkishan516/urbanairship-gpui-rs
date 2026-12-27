@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  # Line tables are enough for a backtrace, and keep the disk of a runner from filling up.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: Format, clippy, docs
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: python docs/parity_counts.py --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo doc --locked --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    name: Test ${{ matrix.part }} (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: core
+            packages: >-
+              -p airship -p airship-analytics -p airship-audience -p airship-automation
+              -p airship-channel -p airship-core -p airship-layout -p airship-mock-server
+              -p airship-push -p airship-remote
+          - part: ui
+            packages: >-
+              -p airship-forms -p airship-gpui -p airship-preference-view
+              -p airship-scene-view -p airship-ui -p airship-webview
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part }}
+      - run: cargo test --locked --no-fail-fast ${{ matrix.packages }}
+
+  tools:
+    name: Test the comparison tools (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p airship-gpui --example scene_shot
+      - run: cargo build --locked -p airship-mock-server
+      - name: Name the built programs
+        run: |
+          target="$(cygpath -m "$GITHUB_WORKSPACE")/target/debug"
+          echo "SCENE_SHOT_BIN=$target/examples/scene_shot.exe" >> "$GITHUB_ENV"
+          echo "MOCK_SERVER_BIN=$target/airship-mock-server.exe" >> "$GITHUB_ENV"
+      - run: node --test
+        working-directory: tools/web-reference
+      - run: node --test
+        if: ${{ !cancelled() }}
+        working-directory: tools/wire-parity
+      - run: python -X utf8 -m unittest
+        if: ${{ !cancelled() }}
+        working-directory: tools/scene-parity
+
+  use-as-crate:
+    name: Use as a crate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - if: runner.os == 'Linux'
+        run: bash .github/scripts/linux-packages.sh
+      - run: rustup toolchain install
+      - name: Make an app that takes the crate from GitHub
+        env:
+          REPOSITORY: ${{ github.event.pull_request.head.repo.clone_url || format('{0}/{1}', github.server_url, github.repository) }}
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python .github/scripts/make_consumer.py "$RUNNER_TEMP/app" "$REPOSITORY" "$REVISION"
+      - run: cp rust-toolchain.toml "$RUNNER_TEMP/app/"
+      - run: cargo build
+        working-directory: ${{ runner.temp }}/app
