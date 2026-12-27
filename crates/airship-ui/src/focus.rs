@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::{
     AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, Global, InteractiveElement,
     IntoElement, KeyContext, KeyboardButton, KeyboardClickEvent, Keystroke, Modifiers, MouseButton,
-    StatefulInteractiveElement, Styled, WeakFocusHandle, Window, actions, canvas,
+    StatefulInteractiveElement, Styled, WeakFocusHandle, Window, WindowId, actions, canvas,
 };
 
 use crate::keys;
@@ -78,10 +78,23 @@ struct ReachedByTab(Option<WeakFocusHandle>);
 
 impl Global for ReachedByTab {}
 
-/// What [`focus_first`] has focused last.
-struct FocusedFirst(Option<WeakFocusHandle>);
+/// What [`focus_first`] has focused, until its window has drawn a scroll area. The areas around it
+/// show it then, also if the focus has moved on to a page by itself.
+struct FocusedFirst {
+    window: WindowId,
+    focus: WeakFocusHandle,
+}
 
 impl Global for FocusedFirst {}
+
+/// Once the scroll areas of the window have their places. A later focus on the same control is not
+/// the first one.
+pub(crate) fn forget_focused_first(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    if (cx.try_global::<FocusedFirst>()).is_some_and(|it| it.window == id) {
+        cx.remove_global::<FocusedFirst>();
+    }
+}
 
 /// Whether tab gave the focus that `focus` got just now. Says so once.
 pub(crate) fn came_by_tab(focus: &FocusHandle, cx: &mut App) -> bool {
@@ -250,17 +263,21 @@ pub fn not_focused_first<E: InteractiveElement>(element: E) -> E {
     element.key_context(NOT_FIRST)
 }
 
-/// Focuses the first tab stop in `container` that is not in [`not_focused_first`], or `container`
-/// itself if it has none.
+/// Focuses the first tab stop in `container` that is not in [`not_focused_first`] and that does not
+/// `comes_later`, or `container` itself if it has none.
 #[doc(hidden)]
-pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
+pub fn focus_first(
+    container: &FocusHandle,
+    comes_later: impl Fn(&FocusHandle) -> bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     window.focus(container, cx);
     step_within(container, Window::focus_next, window, cx);
     let first = window.focused(cx);
-    while window
-        .context_stack()
-        .iter()
-        .any(|it| it.contains(NOT_FIRST))
+    while first.is_some()
+        && (window.focused(cx).is_some_and(|it| comes_later(&it))
+            || (window.context_stack().iter()).any(|it| it.contains(NOT_FIRST)))
     {
         step_within(container, Window::focus_next, window, cx);
         if window.focused(cx) == first {
@@ -268,8 +285,12 @@ pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
             break;
         }
     }
-    let focused = window.focused(cx).map(|focus| focus.downgrade());
-    cx.set_global(FocusedFirst(focused));
+    if let Some(focus) = window.focused(cx) {
+        cx.set_global(FocusedFirst {
+            window: window.window_handle().window_id(),
+            focus: focus.downgrade(),
+        });
+    }
 }
 
 fn step_within(
@@ -450,30 +471,42 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
         })
 }
 
-/// Whether `focus` is focused, and got it from the keyboard or from [`focus_first`].
+/// Whether `focus` got the focus from the keyboard or from [`focus_first`].
 pub(crate) fn wants_to_show(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
-    let is_first = || {
-        let first = cx.try_global::<FocusedFirst>();
-        first.is_some_and(|it| it.0.as_ref().is_some_and(|it| it == focus))
-    };
-    focus.is_focused(window) && (window.last_input_was_keyboard() || is_first())
+    let first = cx.try_global::<FocusedFirst>();
+    focus.is_focused(window) && window.last_input_was_keyboard()
+        || first.is_some_and(|it| it.focus == *focus)
 }
 
 /// Something to lay over a control that asks the scroll areas around it to show it.
 /// Nothing while `focus` is not focused, or got it from the mouse.
-pub(crate) fn shown_on_focus(
+#[doc(hidden)]
+pub fn shown_on_focus(
     focus: &FocusHandle,
     window: &Window,
     cx: &App,
-) -> Option<impl IntoElement> {
-    let is_wanted = wants_to_show(focus, window, cx);
-    let marker = || {
-        canvas(
-            |bounds, window, _| window.request_autoscroll(bounds),
-            |_, _, _, _| (),
-        )
-    };
-    is_wanted.then(|| marker().absolute().inset_0())
+) -> Option<impl IntoElement + use<>> {
+    wants_to_show(focus, window, cx).then(shown)
+}
+
+/// Like [`shown_on_focus`], for what also takes the focus by itself. Only tab brings it into view.
+#[doc(hidden)]
+pub fn shown_on_tab(
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> Option<impl IntoElement + use<>> {
+    let reached = cx.try_global::<ReachedByTab>();
+    let is_reached = reached.is_some_and(|it| it.0.as_ref().is_some_and(|it| it == focus));
+    (is_reached && wants_to_show(focus, window, cx)).then(shown)
+}
+
+fn shown() -> impl IntoElement {
+    let marker = canvas(
+        |bounds, window, _| window.request_autoscroll(bounds),
+        |_, _, _, _| (),
+    );
+    marker.absolute().inset_0()
 }
 
 /// Whether the control `id` with this focus shows its focus ring.

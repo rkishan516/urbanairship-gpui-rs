@@ -22,7 +22,7 @@ use gpui::{
     Styled, Window, div, fill, point, prelude::FluentBuilder, px, size,
 };
 
-use crate::focus::{shows_focus_ring, wants_to_show};
+use crate::focus::{forget_focused_first, shows_focus_ring, wants_to_show};
 use crate::focus_ring::FocusRing;
 use crate::round_clip::round_clip;
 use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
@@ -436,6 +436,7 @@ impl Element for ScrollArea {
         window: &mut Window,
         cx: &mut App,
     ) {
+        forget_focused_first(window, cx);
         // Before the content, so that an area inside this one hears of an event first.
         if self.can_use {
             listen_to_wheel(self.axis, &self.state.0, &placed.whole, Vec::new(), window);

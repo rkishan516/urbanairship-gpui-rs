@@ -248,3 +248,123 @@ fn a_part_of_a_pixel_in_the_least_width_of_a_modal_is_kept(cx: &mut TestAppConte
     let red = scene.boxes("shade", RED)[0];
     assert_eq!([red[0], red[2]], [217., 287.]);
 }
+
+/// Only the focus on opening brings it into view, not a press on what is partly out of sight.
+#[gpui::test]
+fn a_press_on_what_had_the_first_focus_moves_nothing(cx: &mut TestAppContext) {
+    let ok = |name| row(40, button(name, json!({})));
+    let gap = || row(65, empty("#FF0000"));
+    let view = list("vertical", vec![ok("one"), gap(), ok("two"), gap()]);
+    let mut scene = open(cx, "modal", low(), view);
+    let panel = scene.at("panel");
+    let top = |scene: &mut Scene<'_>| scene.at("one").top() - panel.top();
+    scene.press("tab");
+    scene.wait(0.1);
+    let before = top(&mut scene);
+    assert_eq!(before, px(-25.));
+    scene.click_at(panel.origin + point(px(150.), px(8.)));
+    scene.wait(0.1);
+    assert_eq!(scene.focused(), "one label");
+    assert_eq!(top(&mut scene), before);
+}
+
+fn pages() -> Value {
+    let pager = json!({ "type": "pager", "items": [
+        { "identifier": "a", "view": empty("#00FF00") },
+        { "identifier": "b", "view": empty("#0000FF") },
+    ] });
+    json!({ "type": "pager_controller", "identifier": "pages", "view": pager })
+}
+
+/// The dialog gives the focus to the pager and shows it, and then the page takes the focus.
+#[gpui::test]
+fn a_modal_shows_the_pager_that_it_focuses(cx: &mut TestAppContext) {
+    let view = list(
+        "vertical",
+        vec![row(200, empty("#FF0000")), row(60, pages())],
+    );
+    let mut scene = open(cx, "modal", low(), view);
+    assert_eq!(scene.boxes("panel", GREEN), [[0., 60., 300., 60.]]);
+}
+
+/// A page that takes the focus by itself moves nothing, also if a key turned it. Tab does.
+#[gpui::test]
+fn only_tab_brings_a_page_into_view(cx: &mut TestAppContext) {
+    let next = button("next", json!({ "button_click": ["pager_next"] }));
+    let pager = pages()["view"].clone();
+    let rows = vec![
+        row(60, pager),
+        row(200, empty("#FF0000")),
+        row(40, next),
+        row(40, empty("#112233")),
+    ];
+    let view = json!({
+        "type": "pager_controller", "identifier": "pages", "view": list("vertical", rows),
+    });
+    let mut scene = open(cx, "banner", low(), view);
+    assert_eq!(scene.boxes("panel", GREEN), [[0., 0., 285., 60.]]);
+    scene.press("tab");
+    scene.wait(0.1);
+    let shown = scene.at("next");
+    assert!(scene.boxes("panel", GREEN).is_empty());
+    scene.press("enter");
+    scene.wait(1.);
+    assert_eq!(scene.at("next"), shown);
+    scene.press("shift-tab");
+    scene.wait(0.1);
+    assert_eq!(scene.boxes("panel", BLUE), [[0., 0., 285., 60.]]);
+}
+
+/// The web gives no key to what is no control but can be tapped.
+#[gpui::test]
+fn a_box_with_a_tap_does_not_get_the_first_focus(cx: &mut TestAppContext) {
+    let view = || {
+        let tap = json!([{ "type": "tap", "state_actions": [{ "type": "set", "key": "k", "value": "x" }] }]);
+        let tapped = merged(empty("#00FF00"), json!({ "event_handlers": tap }));
+        let tapped = json!({ "type": "state_controller", "view": tapped });
+        let rows = vec![
+            row(200, empty("#FF0000")),
+            row(40, tapped),
+            row(60, empty("#0000FF")),
+        ];
+        list("vertical", rows)
+    };
+    let mut scene = open(cx, "modal", low(), view());
+    assert_eq!(scene.boxes("panel", RED), [[0., 0., 300., 120.]]);
+    scene.press("tab");
+    scene.wait(0.1);
+    assert_eq!(
+        scene.boxes("panel", GREEN),
+        [[0., 40., 300., 40.]],
+        "tab gets to it"
+    );
+    // The banner can scroll, so it comes before what the web does not stop at.
+    let mut scene = open(cx, "banner", low(), view());
+    scene.press("tab");
+    scene.wait(0.1);
+    assert_eq!(scene.focused_role(), "Region");
+    assert_eq!(scene.boxes("panel", RED), [[0., 0., 285., 120.]]);
+}
+
+#[gpui::test]
+fn a_banner_is_no_tab_stop_once_it_shows_all(cx: &mut TestAppContext) {
+    let position = json!({ "horizontal": "center", "vertical": "bottom" });
+    let of = |size: Value| json!({ "size": size, "position": position });
+    let placement = json!({
+        "default_placement": of(json!({ "width": 300, "height": "auto" })),
+        "placement_selectors": [{ "orientation": "portrait", "placement": of(low()) }],
+    });
+    for widths in [&[480.][..], &[480., 900.], &[480., 900., 480.]] {
+        let layout = layout(&banner("bottom", placement.clone(), rows()));
+        let mut scene = Scene::settled(cx, layout);
+        for width in widths {
+            scene.resize_window(*width, 640.);
+            scene.wait(0.5);
+        }
+        let is_cut = widths.last() == Some(&480.);
+        assert_eq!(scene.has("scrollbar"), is_cut, "{widths:?}");
+        scene.press("tab");
+        scene.wait(0.1);
+        assert_eq!(scene.focused_role() == "Region", is_cut, "{widths:?}");
+    }
+}

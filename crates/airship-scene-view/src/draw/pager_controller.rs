@@ -1,5 +1,5 @@
 use airship_layout::model::View;
-use airship_ui::{FocusRing, focus_ring_layer, shows_focus_ring};
+use airship_ui::{FocusRing, focus_ring_layer, shown_on_focus, shows_focus_ring};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Corners, Element, ElementId, FocusHandle,
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Role, Window, div,
@@ -34,7 +34,8 @@ impl SceneView {
             .relative()
             .size_full()
             .role(Role::Group)
-            .track_focus(&focus.tab_stop(true))
+            .track_focus(&focus.clone().tab_stop(true))
+            .children(shown_on_focus(&focus, window, cx))
             .children(ring)
             .into_any_element();
         Layered { layer, content }.into_any_element()

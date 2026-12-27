@@ -153,6 +153,10 @@ pub struct SceneView {
     pub(crate) draws_progress: bool,
     /// Whether the frame has something that takes the keyboard, so that the dialog need not.
     pub(crate) draws_stop: Cell<bool>,
+    /// The tab stops that the web does not have. They do not get the first focus.
+    pub(crate) later_stops: HashMap<NodeId, FocusHandle>,
+    /// Whether the panel can have more in it than it shows, as it is drawn now.
+    pub(crate) cuts_panel: bool,
     animation_end: Option<Task<()>>,
     departure: Option<Task<()>>,
     /// Whether the dismissal that is under way also ends the schedule.
@@ -224,6 +228,8 @@ impl SceneView {
             executor: cx.background_executor().clone(),
             draws_progress: false,
             draws_stop: Cell::default(),
+            later_stops: HashMap::new(),
+            cuts_panel: false,
             animation_end: None,
             departure: None,
             cancels_schedule: false,
@@ -541,7 +547,8 @@ impl SceneView {
             this.apply(SceneEvent::Displayed, window, cx);
             this.sync_clock(window, cx);
             if takes_focus && this.is_shown() && !this.focus.contains_focused(window, cx) {
-                focus_first(&this.focus, window, cx);
+                let comes_later = |it: &_| this.later_stops.values().any(|later| later == it);
+                focus_first(&this.focus, comes_later, window, cx);
             }
         });
     }

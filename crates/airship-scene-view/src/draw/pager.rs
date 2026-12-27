@@ -2,17 +2,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, Presentation, View, ViewKind};
-use airship_ui::{FocusRing, focus_ring_layer, shows_focus_ring};
+use airship_ui::{FocusRing, focus_ring_layer, shown_on_focus, shown_on_tab, shows_focus_ring};
 use gpui::{
-    AccessibleAction, AnyElement, Bounds, Context, Corners, FocusHandle, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Role, Window, accesskit::Live, canvas, div, prelude::*,
-    px,
+    AccessibleAction, AnyElement, Bounds, Context, FocusHandle, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Role, Window, accesskit::Live, canvas, div, prelude::*, px,
 };
 
 use super::backdrop::{self, Travel, Way};
+use super::graphic::in_pixels;
 use super::{Frame, part_id};
 use crate::scene_view::{PageTurn, SLIDE, SceneView, Track};
-use crate::style::{Extent, SQUARE, Slot};
+use crate::style::{self, Extent, SQUARE, Slot};
 
 /// What moves in a pager, apart from the state of the scene.
 #[derive(Default)]
@@ -87,8 +87,14 @@ impl SceneView {
         let page_focus = page_focus.clone();
         let id = part_id(view.id, "pages");
         let is_marked = shows_focus_ring(&id, &focus, window, cx);
-        // The pages cover it, and the frame around them cuts it.
-        let ring = is_marked.then(|| focus_ring_layer(FocusRing::Auto, Corners::default(), px(0.)));
+        let ring = is_marked.then_some(FocusRing::Auto);
+        // The pages cover it.
+        children.extend(ring.map(|ring| {
+            let radii = in_pixels(self.own_corners(view));
+            let border = self.line(view).and_then(|border| border.stroke_width);
+            let border = style::points(border.unwrap_or(0.).max(0.));
+            focus_ring_layer(ring, radii, border).into_any_element()
+        }));
         let mut pages = div()
             .id(id)
             .debug_selector(|| "pages".into())
@@ -98,7 +104,7 @@ impl SceneView {
             .min_h_0()
             .w_full()
             .when(inside.height.is_known(), |pages| pages.h_full())
-            .children(ring);
+            .children(shown_on_focus(&focus, window, cx));
         // The last pager that asks gets the focus. One that is new asks before those on its page,
         // one with a new page after them, and those on a page that only looks in do not.
         if last.is_none() && count > 1 {
@@ -139,6 +145,7 @@ impl SceneView {
                     .min_h_0()
                     .w_full()
                     .when(inside.height.is_known(), |page| page.h_full())
+                    .children(shown_on_tab(&page_focus, window, cx))
                     .children(current),
             );
         }
@@ -191,6 +198,7 @@ impl SceneView {
         }
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
+        frame.ring_outside = ring;
         self.frame(view, slot, frame, cx)
     }
 

@@ -37,8 +37,8 @@ use airship_layout::model::{
 };
 use airship_ui::{Button, DrawnText, FocusRing, Reach, RingLayer, not_focused_first, round_clip};
 use gpui::{
-    AnyElement, Context, Corners, ElementId, Hsla, IntoElement, Pixels, Refineable, Role,
-    SharedString, StyleRefinement, Toggled, Window, div, prelude::*,
+    AnyElement, Context, Corners, ElementId, FocusHandle, Hsla, IntoElement, Pixels, Refineable,
+    Role, SharedString, StyleRefinement, Toggled, Window, div, prelude::*,
 };
 
 pub(crate) use composite::Composite;
@@ -74,6 +74,8 @@ struct Frame {
     /// Makes the border paler than the layout has it.
     border_opacity: f32,
     ring: Option<FocusRing>,
+    /// The ring of a frame that cuts its content, and with that the layer of this ring in it.
+    ring_outside: Option<FocusRing>,
     /// For a button whose content covers its ring.
     ring_layer: Option<RingLayer>,
     /// Whether a part of the content has the look of the view and takes the pointer in its place.
@@ -107,6 +109,7 @@ impl Frame {
             toggled: None,
             border_opacity: 1.,
             ring: None,
+            ring_outside: None,
             ring_layer: None,
             is_bare: false,
             words: None,
@@ -133,7 +136,7 @@ impl SceneView {
         if !self.state.is_visible(view.id) {
             return None;
         }
-        if is_stop(view) || self.state.is_tappable(view.id) {
+        if is_stop(view) {
             self.draws_stop.set(true);
         }
         self.number_items(view);
@@ -442,8 +445,12 @@ impl SceneView {
             .children(self.pressed_place(Some(view.id)))
             .children(cover)
             .children(frame.children);
-        round_clip(element)
-            .focus_ring(frame.ring)
+        let element = round_clip(element);
+        let element = match frame.ring_outside {
+            Some(ring) => element.focus_ring_outside(Some(ring)),
+            None => element.focus_ring(frame.ring),
+        };
+        element
             .uncut_content(uncut)
             .holds_boxes(holds_views(view))
             .into_any_element()
@@ -473,9 +480,17 @@ impl SceneView {
         })
     }
 
+    /// The focus of a view that is a tab stop only here, as it can be tapped. On the web only a
+    /// pointer gets to it.
+    fn later_stop(&mut self, node: NodeId, cx: &mut Context<Self>) -> FocusHandle {
+        let focus = self.later_stops.entry(node);
+        focus.or_insert_with(|| cx.focus_handle()).clone()
+    }
+
     /// A button that taps `view`. A press on it does not drag the banner behind it.
     fn tappable(&mut self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
+        let later = (!is_stop(view)).then(|| self.later_stop(node, cx));
         let is_control = is_control(view);
         let hears_repeats =
             !is_control && !matches!(view.kind, ViewKind::Container(_) | ViewKind::Score(_));
@@ -488,6 +503,7 @@ impl SceneView {
                 role
             })
             .disabled(!self.state.is_enabled(node))
+            .when_some(later, |button, focus| button.focus_handle(&focus))
             .when(
                 matches!(view.kind, ViewKind::Button(_)),
                 Button::stop_when_disabled,

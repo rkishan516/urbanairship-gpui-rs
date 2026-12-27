@@ -264,6 +264,12 @@ Measured with the web SDK 2.25.2 in Chromium.
 - The first focus passes over all that is in a `grid_layout`, its header and footer too. If nothing else can have it,
   the dialog gets it. Tab comes to the controls in the grid afterwards. A control that is covered, cut off or has no
   width can get the first focus.
+- The first focus passes over a view that has only a tap handler and is no control. On the web that is no tab
+  stop at all. Here Tab comes to it.
+- A banner that scrolls is a tab stop itself if there is no other in it. A view that has only a tap handler
+  comes after it.
+- A page that takes the focus by itself moves nothing. Tab brings it into view, and also the pager and the
+  box of its controller.
 - The first focus passes over a `web_view`, a video and a `custom_view`. Tab comes to them afterwards. On the web it
   comes to a `web_view` only if that lies between two other tab stops of the modal.
 - A scene that closes while it has the focus gives it back to what had it before. If that was another scene that is
@@ -277,7 +283,7 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 | --- | --- |
 | button, link, checkbox, radio button, toggle, score, a banner that is one button | the ring of the browser |
 | `scroll_layout` | a line of 2 px in `rgb(0, 120, 215)` inside its edge, above its background and its scroll bar, below what is in it |
-| `pager`, `pager_controller` | the ring of the browser, below what is in it |
+| `pager`, `pager_controller` | the ring of the browser, below what is in it. The view after a `pager` covers its part of the ring. On the web it does not |
 | a page of a pager | none |
 | `text_input`, `dropdown_input` | no ring. The border has 0.7 of its opacity |
 | a modal in which nothing takes the keyboard | the ring of the browser around the whole dialog |
