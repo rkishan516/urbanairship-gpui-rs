@@ -2,7 +2,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, Presentation, View, ViewKind};
-use airship_ui::{FocusRing, focus_ring_layer, shown_on_focus, shown_on_tab, shows_focus_ring};
+use airship_ui::{
+    FocusRing, RingLayer, focus_ring_layer, shown_on_focus, shown_on_tab, shows_focus_ring,
+};
 use gpui::{
     AccessibleAction, AnyElement, Bounds, Context, FocusHandle, MouseButton, MouseDownEvent,
     MouseUpEvent, Pixels, Role, Window, accesskit::Live, canvas, div, prelude::*, px,
@@ -86,9 +88,13 @@ impl SceneView {
         let page_focus = motion.page_focus.get_or_insert_with(|| cx.focus_handle());
         let page_focus = page_focus.clone();
         let id = part_id(view.id, "pages");
-        let is_marked = shows_focus_ring(&id, &focus, window, cx);
+        // The frame of one that can be tapped is a button, which has the focus and the ring.
+        let is_button = self.state.is_tappable(view.id);
+        let button_ring = is_button.then(RingLayer::default);
+        let is_marked = !is_button && shows_focus_ring(&id, &focus, window, cx);
         let ring = is_marked.then_some(FocusRing::Auto);
         // The pages cover it.
+        children.extend((button_ring.as_ref()).map(|ring| ring.element().into_any_element()));
         children.extend(ring.map(|ring| {
             let radii = in_pixels(self.own_corners(view));
             let border = self.line(view).and_then(|border| border.stroke_width);
@@ -172,7 +178,9 @@ impl SceneView {
                     }),
                 )
         });
-        let pages = pages.role(Role::Group).track_focus(&focus.tab_stop(true));
+        let pages = pages
+            .role(Role::Group)
+            .when(!is_button, |pages| pages.track_focus(&focus.tab_stop(true)));
         let pages = pages.when(count > 1, |pages| {
             pages
                 .aria_label(format!("{} / {count}", place + 1))
@@ -199,6 +207,7 @@ impl SceneView {
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         frame.ring_outside = ring;
+        frame.ring_layer = button_ring;
         self.frame(view, slot, frame, cx)
     }
 
